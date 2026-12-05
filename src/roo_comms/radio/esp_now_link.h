@@ -25,6 +25,8 @@ class EspNowLink final : public Link {
   Address address() const override { return own_; }
   bool tune(uint8_t channel) override;
   bool send(const Address& target, const Packet& packet) override;
+  /// True after all queued ESP-NOW transmissions have completed locally.
+  bool idle();
   /// First legal Wi-Fi channel in the current country configuration.
   uint8_t first() const { return first_; }
   /// Number of consecutive legal channels.

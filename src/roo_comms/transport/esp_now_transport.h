@@ -64,6 +64,9 @@ class EspNowTransport {
   bool sendOnceAsync(const roo_io::MacAddress& addr, const void* data,
                      size_t len);
 
+  /// True once all enqueued frames have received a local radio completion.
+  bool idle();
+
   /// Broadcasts a message without waiting for delivery.
   void broadcastAsync(const void* data, size_t len);
 

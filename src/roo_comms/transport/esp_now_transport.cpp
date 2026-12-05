@@ -72,6 +72,11 @@ bool EspNowTransport::sendOnceAsync(const roo_io::MacAddress& addr,
   return sendAsyncImpl(addr, nullptr, data, len);
 }
 
+bool EspNowTransport::idle() {
+  roo::lock_guard<roo::mutex> lock(pending_send_mutex_);
+  return pending_.empty();
+}
+
 void EspNowTransport::broadcastAsync(const void* data, size_t len) {
   sendAsyncImpl(roo_io::MacAddress::Broadcast(), nullptr, data, len);
 }

@@ -5,6 +5,7 @@
 #include <algorithm>
 
 #include "roo_comms.h"
+#include "roo_comms/transport/esp_now_transport.h"
 namespace roo_comms {
 namespace radio {
 bool EspNowLink::begin() {
@@ -42,6 +43,7 @@ bool EspNowLink::send(const Address& dest, const Packet& p) {
   return p.size <= 250 && p.size > 0 &&
          SendAsync(roo_io::MacAddress(dest.data()), p.bytes.data(), p.size);
 }
+bool EspNowLink::idle() { return Transport().idle(); }
 bool EspNowLink::receive(Received& packet) {
   roo::lock_guard<roo::mutex> lock(mutex_);
   if (queued_ == 0) return false;

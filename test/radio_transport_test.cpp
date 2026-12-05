@@ -13,13 +13,17 @@ TEST(SecureTransport, PeerLifetime) {
   uint8_t body = 0;
   ASSERT_TRUE(transport.sendOnceAsync(dest, &body, 1));
   ASSERT_TRUE(transport.sendOnceAsync(dest, &body, 1));
+  EXPECT_FALSE(transport.idle());
   EXPECT_TRUE(esp_now_is_peer_exist(raw));
   transport.ackSent(dest, true);
+  EXPECT_FALSE(transport.idle());
   EXPECT_TRUE(esp_now_is_peer_exist(raw));
   transport.ackSent(dest, false);
+  EXPECT_TRUE(transport.idle());
   EXPECT_FALSE(esp_now_is_peer_exist(raw));
   EspNowPeer explicit_peer(transport, dest);
   EXPECT_FALSE(transport.sendOnceAsync(dest, &body, 1));
+  EXPECT_FALSE(transport.idle());
   EXPECT_TRUE(esp_now_is_peer_exist(raw));
 }
 }  // namespace
