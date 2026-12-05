@@ -59,6 +59,34 @@ bool Seal(const Network& network, const Member& member, const Header& header,
 /// plaintext.
 bool Open(const Network& network, const Member& member, const Packet& packet,
           const Bytes<16>* request, Header& header, Bytes<206>& plaintext);
+/// Caches the five kind-specific traffic keys for one active enrollment.
+class MemberCipher {
+ public:
+  /// Borrows immutable credentials for the lifetime of this cipher.
+  MemberCipher(const Network& network, const Member& member)
+      : network_(network), member_(member) {}
+  ~MemberCipher() { crypto::Wipe(keys_, sizeof(keys_)); }
+  MemberCipher(const MemberCipher&) = delete;
+  MemberCipher& operator=(const MemberCipher&) = delete;
+
+  /// Seals a fresh attempt using its validated header, plaintext and optional
+  /// reply binding.
+  bool seal(const Header& header, const uint8_t* body, size_t size,
+            const Bytes<16>* request, Packet& out);
+
+ private:
+  friend class Endpoint;
+  friend bool Open(const Network&, const Member&, const Packet&,
+                   const Bytes<16>*, Header&, Bytes<206>&);
+  bool openVerified(const Packet& frame, const Header& verified,
+                    const Bytes<16>* request, Bytes<206>& plaintext);
+  const Bytes<16>* key(Kind kind);
+  const Network& network_;
+  const Member& member_;
+  Bytes<16> keys_[5]{};
+  uint8_t cached_ = 0;
+};
+
 /// Signs absence for a checked request after the registry confirms removal.
 bool SignAbsence(const Network& network, const Bytes<32>& seed,
                  const Packet& request, Packet& reply);

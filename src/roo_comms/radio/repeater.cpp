@@ -1,5 +1,6 @@
 #include "repeater.h"
 
+#include "frame_internal.h"
 #include "spake.h"
 namespace roo_comms {
 namespace radio {
@@ -49,7 +50,7 @@ bool Repeater::poll(uint64_t now, Packet& out) {
     }
     out = q.packet;
     q.packet.size = 0;
-    if (!Forward(network_, out)) continue;
+    if (!detail::ForwardAuthenticated(network_, out)) continue;
     forwards_[next_] = now;
     next_ = (next_ + 1) % 32;
     if (used_ < 32) ++used_;

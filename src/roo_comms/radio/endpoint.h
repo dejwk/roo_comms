@@ -103,6 +103,7 @@ class Endpoint {
   bool applied_ = false;
   bool hub_;
   Credentials credentials_;
+  MemberCipher cipher_;
   Descriptor descriptor_;
   Journal journal_;
   JournalStore& store_;

@@ -7,6 +7,7 @@ Endpoint::Endpoint(bool hub, const Credentials& c, const Descriptor& d,
                    const Journal& j, JournalStore& store, Delivery& sink)
     : hub_(hub),
       credentials_(c),
+      cipher_(credentials_.network, credentials_.member),
       descriptor_(d),
       journal_(j),
       store_(store),
@@ -76,9 +77,7 @@ bool Endpoint::report(uint64_t now, const Data& msg, Check check, Packet& out,
       !next(Kind::Notification, seq))
     return false;
   Header h{Kind::Notification, 0, 0, ask, credentials_.member.id, seq};
-  if (!Seal(credentials_.network, credentials_.member, h, body.data(), size,
-            nullptr, out))
-    return false;
+  if (!cipher_.seal(h, body.data(), size, nullptr, out)) return false;
   if (ask) {
     if (!Fingerprint(credentials_.network, out, digests_[0])) return false;
     next_check_ = now + 60000;
@@ -123,8 +122,7 @@ bool Endpoint::command(uint64_t now, const Data& msg, Packet& out,
 }
 bool Endpoint::transmit(uint8_t attempt, Packet& out) {
   Header h{pending_, 0, attempt, false, credentials_.member.id, sequence_};
-  if (!Seal(credentials_.network, credentials_.member, h, retry_body_.data(),
-            retry_size_, nullptr, out) ||
+  if (!cipher_.seal(h, retry_body_.data(), retry_size_, nullptr, out) ||
       !Fingerprint(credentials_.network, out, digests_[attempt])) {
     status_ = Status::LocalError;
     return false;
@@ -182,10 +180,8 @@ bool Endpoint::complete(uint64_t now, const Packet& p, const Header& h) {
     return false;
   }
   if (h.kind != (hub_ ? Kind::RelayResult : Kind::Recognized)) return false;
-  Header parsed;
   Bytes<206> body;
-  if (!Open(credentials_.network, credentials_.member, p, &d, parsed, body))
-    return false;
+  if (!cipher_.openVerified(p, h, &d, body)) return false;
   if (hub_) {
     Data msg;
     if (!msg.ParseFromArray(body.data(), p.size - 44) || !allowed(h.kind, msg))
@@ -209,8 +205,7 @@ bool Endpoint::ack(const Header& req, const Bytes<16>& digest,
     return false;
   if (!next(k, seq)) return false;
   Header h{k, 0, req.attempt, false, credentials_.member.id, seq};
-  return Seal(credentials_.network, credentials_.member, h, body.data(), len,
-              &digest, reply);
+  return cipher_.seal(h, body.data(), len, &digest, reply);
 }
 bool Endpoint::receive(uint64_t now, const Packet& p, Packet& reply) {
   reply.size = 0;
@@ -223,8 +218,7 @@ bool Endpoint::receive(uint64_t now, const Packet& p, Packet& reply) {
     return complete(now, p, h);
   if (hub_ == (h.kind == Kind::RelayRequest)) return false;
   Bytes<206> body;
-  if (!Open(credentials_.network, credentials_.member, p, nullptr, h, body))
-    return false;
+  if (!cipher_.openVerified(p, h, nullptr, body)) return false;
   Data msg;
   if (h.kind != Kind::Probe &&
       (!msg.ParseFromArray(body.data(), p.size - 44) || !allowed(h.kind, msg)))

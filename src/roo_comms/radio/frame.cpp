@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cstring>
 
+#include "frame_internal.h"
+
 namespace roo_comms {
 namespace radio {
 namespace {
@@ -77,7 +79,7 @@ bool Finish(const Network& n, Packet& p) {
   std::copy_n(tag.begin(), kOuter, p.bytes.begin() + p.size - kOuter);
   return true;
 }
-bool Crypt(bool seal, const Network& n, const Member& m, const Packet& p,
+bool Crypt(bool seal, const Network& n, const Bytes<16>& key, const Packet& p,
            const Bytes<16>* request, const uint8_t* input, size_t size,
            uint8_t* output, Bytes<16>& tag) {
   Bytes<44> aad;
@@ -89,17 +91,8 @@ bool Crypt(bool seal, const Network& n, const Member& m, const Packet& p,
   Bytes<12> nonce{};
   nonce[7] = p.bytes[5] >> 4;
   std::copy_n(p.bytes.begin() + 16, 4, nonce.begin() + 8);
-  Bytes<sizeof(kAead) - 1 + 9> info;
-  std::copy_n(kAead, sizeof(kAead) - 1, info.begin());
-  std::copy(m.id.begin(), m.id.end(), info.end() - 9);
-  info.back() = p.bytes[6];
-  Bytes<16> key;
-  bool ok = crypto::Derive(m.root.data(), 32, n.id.data(), 8, info.data(),
-                           info.size(), key.data(), key.size()) &&
-            crypto::Gcm(seal, key, nonce, aad.data(), aad_size, input, size,
-                        output, tag);
-  crypto::Wipe(key.data(), key.size());
-  return ok;
+  return crypto::Gcm(seal, key, nonce, aad.data(), aad_size, input, size,
+                     output, tag);
 }
 using Statement = Bytes<sizeof(kUnknown) - 1 + 28 + 16>;
 void AbsenceInput(const Network& n, const Packet& p, const Bytes<16>& req,
@@ -131,41 +124,74 @@ bool Fingerprint(const Network& n, const Packet& p, Bytes<16>& result) {
 bool Forward(const Network& n, Packet& p) {
   Header h;
   if (!Inspect(n, p, h) || h.hop >= 3) return false;
+  return detail::ForwardAuthenticated(n, p);
+}
+bool detail::ForwardAuthenticated(const Network& n, Packet& p) {
   ++p.bytes[5];
   return Finish(n, p);
 }
 bool Seal(const Network& n, const Member& m, const Header& h,
           const uint8_t* body, size_t size, const Bytes<16>* req, Packet& p) {
+  return MemberCipher(n, m).seal(h, body, size, req, p);
+}
+const Bytes<16>* MemberCipher::key(Kind kind) {
+  size_t i = static_cast<size_t>(kind) - 1;
+  if (i >= 5) return nullptr;
+  if ((cached_ & (1u << i)) == 0) {
+    Bytes<sizeof(kAead) - 1 + 9> info;
+    std::copy_n(kAead, sizeof(kAead) - 1, info.begin());
+    std::copy(member_.id.begin(), member_.id.end(), info.end() - 9);
+    info.back() = static_cast<uint8_t>(kind);
+    if (!crypto::Derive(member_.root.data(), 32, network_.id.data(), 8,
+                        info.data(), info.size(), keys_[i].data(), 16))
+      return nullptr;
+    cached_ |= 1u << i;
+  }
+  return &keys_[i];
+}
+bool MemberCipher::seal(const Header& h, const uint8_t* body, size_t size,
+                        const Bytes<16>* req, Packet& p) {
   p.size = 0;
   if (size > 206 || (size != 0 && body == nullptr) || h.hop != 0 ||
-      h.pairing != m.id || h.kind == Kind::UnknownPairing ||
+      h.pairing != member_.id || h.kind == Kind::UnknownPairing ||
       IsReply(h.kind) != (req != nullptr) || !Valid(h, size + 44))
     return false;
   Write(h, p);
   Bytes<16> tag;
   const uint8_t empty = 0;
-  if (!Crypt(true, n, m, p, req, body == nullptr ? &empty : body, size,
-             p.bytes.data() + kHeader, tag))
+  const auto* traffic = key(h.kind);
+  if (traffic == nullptr ||
+      !Crypt(true, network_, *traffic, p, req, body == nullptr ? &empty : body,
+             size, p.bytes.data() + kHeader, tag))
     return false;
   std::copy(tag.begin(), tag.end(), p.bytes.begin() + kHeader + size);
   p.size = 44 + size;
-  return Finish(n, p);
+  return Finish(network_, p);
 }
 bool Open(const Network& n, const Member& m, const Packet& p,
           const Bytes<16>* req, Header& h, Bytes<206>& plaintext) {
   Header parsed;
-  if (!Inspect(n, p, parsed) || parsed.kind == Kind::UnknownPairing ||
-      parsed.pairing != m.id || IsReply(parsed.kind) != (req != nullptr))
+  if (!Inspect(n, p, parsed) ||
+      !MemberCipher(n, m).openVerified(p, parsed, req, plaintext))
+    return false;
+  h = parsed;
+  return true;
+}
+bool MemberCipher::openVerified(const Packet& p, const Header& parsed,
+                                const Bytes<16>* req, Bytes<206>& plaintext) {
+  if (parsed.kind == Kind::UnknownPairing || parsed.pairing != member_.id ||
+      IsReply(parsed.kind) != (req != nullptr))
     return false;
   size_t size = p.size - 44;
   Bytes<16> tag;
   std::copy_n(p.bytes.begin() + kHeader + size, 16, tag.begin());
-  if (!Crypt(false, n, m, p, req, p.bytes.data() + kHeader, size,
+  const auto* traffic = key(parsed.kind);
+  if (traffic == nullptr ||
+      !Crypt(false, network_, *traffic, p, req, p.bytes.data() + kHeader, size,
              plaintext.data(), tag)) {
     crypto::Wipe(plaintext.data(), size);
     return false;
   }
-  h = parsed;
   return true;
 }
 bool SignAbsence(const Network& n, const Bytes<32>& seed, const Packet& request,
