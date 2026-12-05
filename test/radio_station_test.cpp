@@ -47,7 +47,7 @@ TEST(Station, CommissionAndRecover) {
   testing::MemoryBlobs hb, db;
   Registry hr(hb), dr(db);
   ASSERT_TRUE(hr.createHub(3));
-  ASSERT_EQ(dr.load(false), Read::Ok);
+  ASSERT_EQ(dr.load(false, Registry::Source::CurrentInstallation), Read::Ok);
   std::deque<Air> bus;
   TestLink hl(1, bus), dl(2, bus);
   Events he, de;
@@ -110,14 +110,14 @@ TEST(Station, LostEnrollmentAcrossHubRestart) {
     testing::MemoryBlobs hb, db;
     Registry hr(hb), dr(db);
     ASSERT_TRUE(hr.createHub(3));
-    ASSERT_EQ(dr.load(false), Read::Ok);
+    ASSERT_EQ(dr.load(false, Registry::Source::CurrentInstallation), Read::Ok);
     std::deque<Air> bus;
     TestLink hl(1, bus), dl(2, bus);
     Events he, de;
     std::unique_ptr<Station> hub;
     auto boot = [&] {
       hub.reset();
-      EXPECT_EQ(hr.load(true), Read::Ok);
+      EXPECT_EQ(hr.load(true, Registry::Source::CurrentInstallation), Read::Ok);
       hub = std::make_unique<Station>(true, hr, hl, he, 1, 3);
       EXPECT_TRUE(hub->begin());
     };
@@ -170,8 +170,8 @@ TEST(Station, TerminalResetPreservesItsOnlyRepeater) {
   testing::MemoryBlobs hb, rb, sb;
   Registry hr(hb), rr(rb), sr(sb);
   ASSERT_TRUE(hr.createHub(3));
-  ASSERT_EQ(rr.load(false), Read::Ok);
-  ASSERT_EQ(sr.load(false), Read::Ok);
+  ASSERT_EQ(rr.load(false, Registry::Source::CurrentInstallation), Read::Ok);
+  ASSERT_EQ(sr.load(false, Registry::Source::CurrentInstallation), Read::Ok);
   std::deque<Air> bus;
   TestLink hl(1, bus), rl(2, bus), sl(3, bus);
   Events he, re, se;

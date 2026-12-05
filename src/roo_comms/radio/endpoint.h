@@ -33,8 +33,8 @@ enum class Status {
 };
 enum class Check { None, IfDue, Now };
 
-/// Retain this scheduling hint across deep sleep. Endpoints reserve nonce space
-/// independently.
+/// Single-use RTC checkpoint. Capture only after the last send before sleep.
+/// Never restore a backup of this structure.
 struct SleepSchedule {
   Bytes<8> pairing{};
   uint32_t remaining_ms = 0;
@@ -84,10 +84,12 @@ class Endpoint {
   Status status() const { return status_; }
   /// Monotonic time of the last positive membership check in this boot.
   uint64_t recognizedAt() const { return recognized_at_; }
-  /// Saves the time to the next membership check immediately before sleep.
+  /// Captures the notification cursor and check interval immediately before
+  /// sleep.
   SleepSchedule sleepSchedule(uint64_t now) const;
 
-  /// Restores the minute cadence on wake given the actual time asleep.
+  /// Consumes the RTC checkpoint exactly once before the first send after a
+  /// scheduled timer wake. Cold boots must discard RTC memory.
   void resumeChecks(uint64_t now, uint64_t asleep_ms, SleepSchedule& retained);
 
   /// Signals failure to enqueue a freshly produced packet.

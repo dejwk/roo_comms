@@ -74,7 +74,8 @@ class Station {
   /// Exposes operation status and last recognition time for the specified
   /// device.
   const Endpoint* endpoint(const Address& device) const;
-  /// Applies a retained schedule to this terminal after a deep-sleep reset.
+  /// Consumes the retained checkpoint after a scheduled deep-sleep timer wake.
+  /// Call once after begin(), before any radio traffic from this terminal.
   void resumeChecks(uint64_t now, uint64_t asleep_ms, SleepSchedule& retained);
 
   /// Removes an enrollment and any active approval for it.

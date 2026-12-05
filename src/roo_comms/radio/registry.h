@@ -43,10 +43,12 @@ class Registry {
  public:
   /// Binds to a private namespace in @p blobs.
   explicit Registry(Blobs& blobs) : blobs_(blobs) {}
-  /// Loads a hub identity and catalog, or a terminal catalog. Missing hub
-  /// identity requires explicit creation.
+  /// A raw image carries no evidence that its head records are current.
   enum class Source { CurrentInstallation, RestoredOrUnknown };
-  Read load(bool hub, Source source = Source::CurrentInstallation);
+  /// Loads and checks every active record. Specify the externally known origin
+  /// of the head records. A raw restore or unknown origin disables the
+  /// registry.
+  Read load(bool hub, Source source);
   /// Creates a new installation in empty storage. Requires a legal radio
   /// channel.
   bool createHub(uint8_t channel);

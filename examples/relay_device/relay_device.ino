@@ -37,7 +37,9 @@ void setup() {
   pinMode(kButton, INPUT_PULLUP);
   pinMode(kOutput, OUTPUT);
   digitalWrite(kOutput, LOW);
-  if (!radio_link.begin() || registry.load(false) != Read::Ok) return;
+  if (!radio_link.begin() ||
+      registry.load(false, Registry::Source::CurrentInstallation) != Read::Ok)
+    return;
   descriptor.mutable_relay()->set_port_count(1);
   device = std::make_unique<Station>(false, registry, radio_link, events,
                                      radio_link.first(), radio_link.count());

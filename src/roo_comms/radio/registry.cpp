@@ -148,7 +148,9 @@ Read Registry::load(bool hub, Source source) {
   return Read::Ok;
 }
 bool Registry::createHub(uint8_t channel) {
-  if (channel == 0 || channel > 14 || load(true) != Read::Missing) return false;
+  if (channel == 0 || channel > 14 ||
+      load(true, Registry::Source::CurrentInstallation) != Read::Missing)
+    return false;
   std::vector<uint8_t> book;
   Read r = blobs_.read(kBook, book);
   if (r == Read::Error || (r == Read::Ok && book != std::vector<uint8_t>{1}))
@@ -163,7 +165,7 @@ bool Registry::createHub(uint8_t channel) {
   if (!blobs_.put(kBook, &version, 1) ||
       !blobs_.put(kIdentity, &id, sizeof(id)))
     return false;
-  return load(true) == Read::Ok;
+  return load(true, Registry::Source::CurrentInstallation) == Read::Ok;
 }
 bool Registry::publish(const std::vector<Entry>& entries) {
   std::vector<uint8_t> bytes(1 + sizeof(Entry) * entries.size());

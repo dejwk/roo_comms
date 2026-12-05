@@ -50,7 +50,9 @@ int64_t wallUs() {
 void setup() {
   Serial.begin(115200);
   pinMode(kButton, INPUT_PULLUP);
-  if (!radio_link.begin() || registry.load(false) != Read::Ok) return;
+  if (!radio_link.begin() ||
+      registry.load(false, Registry::Source::CurrentInstallation) != Read::Ok)
+    return;
   descriptor.mutable_sensor();
   device = std::make_unique<Station>(false, registry, radio_link, events,
                                      radio_link.first(), radio_link.count());

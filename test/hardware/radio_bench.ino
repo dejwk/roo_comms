@@ -87,7 +87,7 @@ bool command(char* cmd, uint64_t now) {
   if (!strcmp(cmd, "hub") || !strcmp(cmd, "sensor") ||
       !strcmp(cmd, "repeater")) {
     bool hub = !strcmp(cmd, "hub");
-    auto r = members.load(hub);
+    auto r = members.load(hub, Registry::Source::CurrentInstallation);
     if (r != Read::Ok && !(hub && r == Read::Missing && members.createHub(3)))
       return false;
     role = {};
