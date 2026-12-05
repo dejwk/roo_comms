@@ -224,12 +224,17 @@ bool Endpoint::receive(uint64_t now, const Packet& p, Packet& reply) {
       (!msg.ParseFromArray(body.data(), p.size - 44) || !allowed(h.kind, msg)))
     return false;
   size_t i = static_cast<size_t>(h.kind);
-  if (h.sequence < journal_.accepted[i]) return false;
+  const bool checked = h.kind == Kind::Notification && h.check;
+  if (h.sequence < journal_.accepted[i] &&
+      (!checked || journal_.accepted[i] - h.sequence >= 32))
+    return false;
+  if (checked && h.sequence < journal_.last_checked_notification) return false;
   bool fresh = h.sequence > journal_.accepted[i];
   bool command = h.kind == Kind::RelayRequest;
-  if (fresh) {
+  if (fresh || (checked && h.sequence > journal_.last_checked_notification)) {
     Journal state = journal_;
-    state.accepted[i] = h.sequence;
+    if (fresh) state.accepted[i] = h.sequence;
+    if (checked) state.last_checked_notification = h.sequence;
     if (command) {
       uint32_t mask = msg.relay_request().mask();
       state.outputs =
@@ -238,7 +243,7 @@ bool Endpoint::receive(uint64_t now, const Packet& p, Packet& reply) {
     bool changed = journal_.outputs != state.outputs;
     if (!persist(state)) return false;
     if (changed) applied_ = false;
-    if (h.kind == Kind::Notification) sink_.deliver(msg);
+    if (fresh && h.kind == Kind::Notification) sink_.deliver(msg);
   }
   if (h.kind == Kind::Notification && !h.check) return false;
   ReplyHistory& history = history_[(i - 1) / 2];

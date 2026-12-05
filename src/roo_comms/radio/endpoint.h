@@ -9,6 +9,7 @@ using Data = roo::comms::DataMessage;
 struct Journal {
   uint32_t reserved[6]{};
   uint32_t accepted[6]{};
+  uint32_t last_checked_notification = 0;
   uint32_t outputs = 0;
   uint8_t lost = 0;
 };

@@ -56,6 +56,32 @@ TEST(Endpoint, ReportsAcrossReset) {
   Endpoint reboot(false, c, role, a.j, a, a);
   EXPECT_FALSE(reboot.report(1, sample, Check::None, unused));
 }
+TEST(Endpoint, CheckedReadingCanArriveAfterNewerTelemetry) {
+  Credentials c{};
+  Descriptor d;
+  d.mutable_sensor();
+  Memory terminal_store, hub_store;
+  terminal_store.j.reserved[1] = 80;
+  Endpoint device(false, c, d, terminal_store.j, terminal_store,
+                  terminal_store);
+  Endpoint hub(true, c, d, hub_store.j, hub_store, hub_store);
+  Data reading;
+  reading.mutable_environmental_sensor_readings()
+      ->set_generic_temperature_celsius(81);
+  Packet checked, newer, reply, unused;
+  ASSERT_TRUE(device.report(0, reading, Check::Now, checked));
+  reading.mutable_environmental_sensor_readings()
+      ->set_generic_temperature_celsius(82);
+  ASSERT_TRUE(device.report(1, reading, Check::None, newer));
+  EXPECT_FALSE(hub.receive(2, newer, unused));
+  ASSERT_TRUE(hub.receive(3, checked, reply));
+  EXPECT_FALSE(hub.receive(4, checked, unused));
+  EXPECT_EQ(hub_store.j.accepted[1], 82u);
+  EXPECT_EQ(hub_store.j.last_checked_notification, 81u);
+  EXPECT_EQ(hub_store.samples, 1);
+  device.receive(5, reply, unused);
+  EXPECT_EQ(device.status(), Status::Recognized);
+}
 // Verifies lost replies, retained request digests, restart reservation and
 // atomic actuator state.
 TEST(Endpoint, RelayAndLoss) {
