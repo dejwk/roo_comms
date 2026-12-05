@@ -1,0 +1,273 @@
+#include "endpoint.h"
+
+#include <algorithm>
+namespace roo_comms {
+namespace radio {
+Endpoint::Endpoint(bool hub, const Credentials& c, const Descriptor& d,
+                   const Journal& j, JournalStore& store, Delivery& sink)
+    : hub_(hub),
+      credentials_(c),
+      descriptor_(d),
+      journal_(j),
+      store_(store),
+      sink_(sink) {
+  std::copy_n(j.reserved, 6, cursor_);
+  if (j.lost != 0) status_ = Status::PairingLost;
+}
+bool Endpoint::restoreOutputs() {
+  if (hub_ || !descriptor_.has_relay() || journal_.lost != 0) return true;
+  applied_ = sink_.apply(journal_.outputs);
+  return applied_;
+}
+bool Endpoint::persist(const Journal& next) {
+  if (!store_.save(next)) {
+    failed_ = true;
+    status_ = Status::LocalError;
+    return false;
+  }
+  journal_ = next;
+  return true;
+}
+bool Endpoint::next(Kind kind, uint32_t& number) {
+  size_t i = static_cast<size_t>(kind);
+  if (failed_ || journal_.lost != 0 || cursor_[i] == UINT32_MAX) {
+    status_ = failed_ || journal_.lost == 0 ? Status::LocalError
+                                            : Status::PairingLost;
+    return false;
+  }
+  if (cursor_[i] == journal_.reserved[i]) {
+    Journal state = journal_;
+    state.reserved[i] += std::min(uint32_t(256), UINT32_MAX - cursor_[i]);
+    if (!persist(state)) return false;
+  }
+  number = ++cursor_[i];
+  return true;
+}
+bool Endpoint::allowed(Kind kind, const Data& msg) const {
+  if (kind == Kind::Notification && descriptor_.has_sensor())
+    return msg.has_environmental_sensor_readings();
+  if (!descriptor_.has_relay()) return false;
+  uint32_t ports = descriptor_.relay().port_count();
+  if (ports < 1 || ports > 8) return false;
+  uint32_t valid = (1u << ports) - 1;
+  if (kind == Kind::RelayRequest)
+    return msg.has_relay_request() &&
+           (msg.relay_request().mask() & ~valid) == 0;
+  return msg.has_relay_response() &&
+         (msg.relay_response().state() & ~valid) == 0;
+}
+bool Endpoint::report(uint64_t now, const Data& msg, Check check, Packet& out) {
+  if (hub_ || !allowed(Kind::Notification, msg)) return false;
+  if (status_ == Status::Pending && now - start_ >= 550)
+    status_ = Status::Unconfirmed;
+  bool ask =
+      status_ != Status::Pending &&
+      (check == Check::Now ||
+       (check == Check::IfDue && (!checked_ || now - check_time_ >= 60000)));
+  Bytes<206> body;
+  size_t size;
+  uint32_t seq;
+  if (roo_pb::Serialize(msg, body.data(), body.size(), size) !=
+          roo_pb::Status::kOk ||
+      !next(Kind::Notification, seq))
+    return false;
+  Header h{Kind::Notification, 0, 0, ask, credentials_.member.id, seq};
+  if (!Seal(credentials_.network, credentials_.member, h, body.data(), size,
+            nullptr, out))
+    return false;
+  if (ask) {
+    if (!Fingerprint(credentials_.network, out, digests_[0])) return false;
+    checked_ = true;
+    check_time_ = now;
+    start_ = now;
+    pending_ = h.kind;
+    sequence_ = seq;
+    attempts_ = 1;
+    status_ = Status::Pending;
+  }
+  return true;
+}
+bool Endpoint::begin(uint64_t now, Kind k, const uint8_t* body, size_t size,
+                     Packet& out) {
+  if (status_ == Status::Pending && now - start_ < 550) return false;
+  if (!next(k, sequence_)) return false;
+  start_ = now;
+  pending_ = k;
+  retry_size_ = size;
+  std::copy_n(body, size, retry_body_.begin());
+  attempts_ = 0;
+  status_ = Status::Pending;
+  return transmit(0, out);
+}
+bool Endpoint::probe(uint64_t now, Packet& out) {
+  if (hub_ || !begin(now, Kind::Probe, retry_body_.data(), 0, out))
+    return false;
+  checked_ = true;
+  check_time_ = now;
+  return true;
+}
+bool Endpoint::command(uint64_t now, const Data& msg, Packet& out) {
+  Bytes<12> body;
+  size_t size;
+  return hub_ && allowed(Kind::RelayRequest, msg) &&
+         roo_pb::Serialize(msg, body.data(), body.size(), size) ==
+             roo_pb::Status::kOk &&
+         begin(now, Kind::RelayRequest, body.data(), size, out);
+}
+bool Endpoint::transmit(uint8_t attempt, Packet& out) {
+  Header h{pending_, 0, attempt, false, credentials_.member.id, sequence_};
+  if (!Seal(credentials_.network, credentials_.member, h, retry_body_.data(),
+            retry_size_, nullptr, out) ||
+      !Fingerprint(credentials_.network, out, digests_[attempt])) {
+    status_ = Status::LocalError;
+    return false;
+  }
+  ++attempts_;
+  return true;
+}
+bool Endpoint::poll(uint64_t now, Packet& out) {
+  if (status_ != Status::Pending) return false;
+  uint64_t elapsed = now - start_;
+  if (elapsed >= 550) {
+    status_ = Status::Unconfirmed;
+    return false;
+  }
+  if (pending_ != Kind::Notification && ((attempts_ == 1 && elapsed >= 160) ||
+                                         (attempts_ == 2 && elapsed >= 340)))
+    return transmit(attempts_, out);
+  return false;
+}
+void Endpoint::sendFailed(const Packet& p) {
+  Header h;
+  if (status_ == Status::Pending && Inspect(credentials_.network, p, h) &&
+      h.pairing == credentials_.member.id && h.kind == pending_ &&
+      h.sequence == sequence_ && h.attempt + 1 == attempts_)
+    status_ = Status::LocalError;
+}
+bool Endpoint::complete(uint64_t now, const Packet& p, const Header& h) {
+  if (status_ != Status::Pending || now - start_ >= 550 ||
+      h.attempt >= attempts_)
+    return false;
+  const auto& d = digests_[h.attempt];
+  if (h.kind == Kind::UnknownPairing) {
+    if (hub_ ||
+        !VerifyAbsence(credentials_.network, credentials_.signing_key, p,
+                       credentials_.member.id, sequence_, h.attempt, d))
+      return false;
+    Journal state = journal_;
+    state.lost = 1;
+    if (persist(state)) status_ = Status::PairingLost;
+    return false;
+  }
+  if (h.kind != (hub_ ? Kind::RelayResult : Kind::Recognized)) return false;
+  Header parsed;
+  Bytes<206> body;
+  if (!Open(credentials_.network, credentials_.member, p, &d, parsed, body))
+    return false;
+  if (hub_) {
+    Data msg;
+    if (!msg.ParseFromArray(body.data(), p.size - 44) || !allowed(h.kind, msg))
+      return false;
+    status_ = Status::RelayCompleted;
+    sink_.deliver(msg);
+  } else {
+    recognized_at_ = now;
+    status_ = Status::Recognized;
+  }
+  return false;
+}
+bool Endpoint::ack(const Header& req, const Bytes<16>& digest,
+                   const Data* result, Packet& reply) {
+  Kind k = result == nullptr ? Kind::Recognized : Kind::RelayResult;
+  Bytes<206> body;
+  size_t len = 0;
+  uint32_t seq;
+  if (result != nullptr && roo_pb::Serialize(*result, body.data(), body.size(),
+                                             len) != roo_pb::Status::kOk)
+    return false;
+  if (!next(k, seq)) return false;
+  Header h{k, 0, req.attempt, false, credentials_.member.id, seq};
+  return Seal(credentials_.network, credentials_.member, h, body.data(), len,
+              &digest, reply);
+}
+bool Endpoint::receive(uint64_t now, const Packet& p, Packet& reply) {
+  reply.size = 0;
+  Header h;
+  if (failed_ || journal_.lost != 0 || !Inspect(credentials_.network, p, h) ||
+      h.pairing != credentials_.member.id)
+    return false;
+  if (h.kind == Kind::Recognized || h.kind == Kind::RelayResult ||
+      h.kind == Kind::UnknownPairing)
+    return complete(now, p, h);
+  if (hub_ == (h.kind == Kind::RelayRequest)) return false;
+  Bytes<206> body;
+  if (!Open(credentials_.network, credentials_.member, p, nullptr, h, body))
+    return false;
+  Data msg;
+  if (h.kind != Kind::Probe &&
+      (!msg.ParseFromArray(body.data(), p.size - 44) || !allowed(h.kind, msg)))
+    return false;
+  size_t i = static_cast<size_t>(h.kind);
+  if (h.sequence < journal_.accepted[i]) return false;
+  bool fresh = h.sequence > journal_.accepted[i];
+  bool command = h.kind == Kind::RelayRequest;
+  if (fresh) {
+    Journal state = journal_;
+    state.accepted[i] = h.sequence;
+    if (command) {
+      uint32_t mask = msg.relay_request().mask();
+      state.outputs =
+          (state.outputs & ~mask) | (msg.relay_request().write() & mask);
+    }
+    bool changed = journal_.outputs != state.outputs;
+    if (!persist(state)) return false;
+    if (changed) applied_ = false;
+    if (h.kind == Kind::Notification) sink_.deliver(msg);
+  }
+  if (h.kind == Kind::Notification && !h.check) return false;
+  ReplyHistory& history = history_[(i - 1) / 2];
+  if (history.sequence != h.sequence) {
+    history = {};
+    history.sequence = h.sequence;
+  }
+  uint8_t bit = 1 << h.attempt;
+  if ((history.sent & bit) != 0 && now - history.last[h.attempt] < 2000)
+    return false;
+  Data result;
+  if (command) {
+    if (!applied_ && !restoreOutputs()) return false;
+    result.mutable_relay_response()->set_state(journal_.outputs);
+  }
+  Bytes<16> digest;
+  if (!Fingerprint(credentials_.network, p, digest) ||
+      !ack(h, digest, command ? &result : nullptr, reply))
+    return false;
+  history.sent |= bit;
+  history.last[h.attempt] = now;
+  return true;
+}
+bool AbsenceResponder::answer(uint64_t now, const Network& n,
+                              const Bytes<32>& seed, const Packet& req,
+                              Packet& reply) {
+  Header h;
+  Bytes<16> d;
+  if (!Inspect(n, req, h) || (!h.check && h.kind != Kind::Probe) ||
+      !Fingerprint(n, req, d))
+    return false;
+  Recent* slot = nullptr;
+  unsigned count = 0;
+  for (auto& r : recent_) {
+    if (!r.used || now - r.time >= 2000) {
+      slot = &r;
+      continue;
+    }
+    if (r.digest == d) return false;
+    if (now - r.time < 1000) ++count;
+  }
+  if (slot == nullptr || count >= 4 || !SignAbsence(n, seed, req, reply))
+    return false;
+  *slot = {d, now, true};
+  return true;
+}
+}  // namespace radio
+}  // namespace roo_comms
