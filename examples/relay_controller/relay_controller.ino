@@ -10,7 +10,9 @@
 using namespace roo_comms::radio;
 namespace {
 EspNowLink radio_link;
-NvsBlobs blobs("roo-v1-hub");
+PreferenceBlobs primary("roo-v1-hub"), alternate("roo-v1-hub-b"),
+    heads("roo-v1-hub-h");
+WitnessedBlobs blobs(primary, alternate, heads);
 Registry registry(blobs);
 class Events : public StationEvents {
   void candidate(const Address& mac, const Descriptor& d,

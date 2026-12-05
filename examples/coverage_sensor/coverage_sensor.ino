@@ -19,7 +19,9 @@ constexpr int kButton = 0;
 
 const char kCaseCode[] = ROO_DEVICE_CASE_CODE;
 EspNowLink radio_link;
-NvsBlobs blobs("roo-v1-device");
+PreferenceBlobs primary("roo-v1-device"), alternate("roo-v1-device-b"),
+    heads("roo-v1-device-h");
+WitnessedBlobs blobs(primary, alternate, heads);
 Registry registry(blobs);
 class Events : public StationEvents {
   void enrolled(const Address&) override {

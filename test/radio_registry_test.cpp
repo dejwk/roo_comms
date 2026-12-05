@@ -66,6 +66,40 @@ TEST(Registry, RebootAndAtomicReplacement) {
   EXPECT_FALSE(boot.ready());
   EXPECT_FALSE(boot.createHub(3));
 }
+TEST(Registry, WellFormedRollbackFailsClosed) {
+  MemoryBlobs first, second, heads;
+  WitnessedBlobs records(first, second, heads);
+  Registry hub(records);
+  ASSERT_TRUE(hub.createHub(3));
+  auto initial_first = first.values, initial_second = second.values;
+  Entry e{};
+  e.channel = 3;
+  e.device[0] = 1;
+  e.credentials.network = hub.identity().network;
+  Descriptor d;
+  d.mutable_sensor();
+  size_t size;
+  ASSERT_EQ(roo_pb::Serialize(d, e.descriptor.data(), 64, size),
+            roo_pb::Status::kOk);
+  e.descriptor_size = size;
+  ASSERT_TRUE(hub.install(e, false));
+  auto enrolled_first = first.values, enrolled_second = second.values;
+  Journal j;
+  j.reserved[2] = 256;
+  ASSERT_TRUE(hub.save(e.credentials.member.id, j));
+  first.values = enrolled_first;
+  second.values = enrolled_second;
+  EXPECT_EQ(hub.load(true), Read::Error);
+  EXPECT_FALSE(hub.ready());
+  first.values = initial_first;
+  second.values = initial_second;
+  EXPECT_EQ(hub.load(true), Read::Error);
+  EXPECT_FALSE(hub.ready());
+  // A full flash restore also rolls back the heads. Its origin must be
+  // supplied independently by the restore tool before enabling any radio.
+  EXPECT_EQ(hub.load(true, Registry::Source::RestoredOrUnknown), Read::Error);
+  EXPECT_FALSE(hub.ready());
+}
 }  // namespace
 }  // namespace radio
 }  // namespace roo_comms

@@ -18,6 +18,7 @@ cc_library(
     deps = [
         "@mbedtls",
         "@roo_pb",
+        "@roo_prefs",
         "@roo_blink",
         "@roo_collections",
         "@roo_control",

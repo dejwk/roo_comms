@@ -4,7 +4,7 @@
 #include <cstring>
 #include <type_traits>
 
-#include "nvs.h"
+#include "roo_prefs/transaction.h"
 namespace roo_comms {
 namespace radio {
 namespace {
@@ -36,35 +36,66 @@ bool ValidEntry(const Entry& e) {
           d.relay().port_count() <= 8);
 }
 }  // namespace
-Read NvsBlobs::read(const char* key, std::vector<uint8_t>& out) {
-  nvs_handle_t handle;
-  esp_err_t rc = nvs_open(name_, NVS_READONLY, &handle);
-  if (rc != ESP_OK)
-    return rc == ESP_ERR_NVS_NOT_FOUND ? Read::Missing : Read::Error;
-  size_t size = 0;
-  rc = nvs_get_blob(handle, key, nullptr, &size);
-  if (rc == ESP_OK) {
-    out.resize(size);
-    rc = nvs_get_blob(handle, key, out.data(), &size);
-  }
-  nvs_close(handle);
-  return rc == ESP_OK
+Read PreferenceBlobs::read(const char* key, std::vector<uint8_t>& out) {
+  roo_prefs::Transaction t(collection_,
+                           roo_prefs::Transaction::Mode::kReadOnly);
+  if (!t.active())
+    return t.beginResult() == roo_prefs::Store::BeginResult::kNotFound
+               ? Read::Missing
+               : Read::Error;
+  size_t len = 0;
+  auto result = t.store().readBytesLength(key, &len);
+  if (result == roo_prefs::ReadResult::kNotFound) return Read::Missing;
+  if (result != roo_prefs::ReadResult::kOk || len == 0) return Read::Error;
+  out.resize(len);
+  size_t read = 0;
+  return t.store().readBytes(key, out.data(), len, &read) ==
+                     roo_prefs::ReadResult::kOk &&
+                 read == len
              ? Read::Ok
-             : (rc == ESP_ERR_NVS_NOT_FOUND ? Read::Missing : Read::Error);
+             : Read::Error;
 }
-bool NvsBlobs::put(const char* key, const void* bytes, size_t size) {
-  nvs_handle_t handle;
-  if (nvs_open(name_, NVS_READWRITE, &handle) != ESP_OK) return false;
-  bool ok = nvs_set_blob(handle, key, bytes, size) == ESP_OK &&
-            nvs_commit(handle) == ESP_OK;
-  nvs_close(handle);
-  return ok;
+bool PreferenceBlobs::put(const char* key, const void* data, size_t size) {
+  roo_prefs::Transaction t(collection_);
+  return t.active() &&
+         t.store().writeBytes(key, data, size) == roo_prefs::WriteResult::kOk;
 }
-void NvsBlobs::erase(const char* key) {
-  nvs_handle_t handle;
-  if (nvs_open(name_, NVS_READWRITE, &handle) != ESP_OK) return;
-  if (nvs_erase_key(handle, key) == ESP_OK) nvs_commit(handle);
-  nvs_close(handle);
+void PreferenceBlobs::erase(const char* key) {
+  roo_prefs::Transaction t(collection_);
+  if (t.active()) t.store().clear(key);
+}
+Read WitnessedBlobs::read(const char* key, std::vector<uint8_t>& out) {
+  std::vector<uint8_t> head;
+  const Read result = heads_.read(key, head);
+  if (result != Read::Ok) return result;
+  Bytes<32> hash;
+  if (head.size() != 33 || head[0] > 1 ||
+      banks_[head[0]]->read(key, out) != Read::Ok ||
+      !crypto::Hash(out.data(), out.size(), hash) ||
+      !std::equal(hash.begin(), hash.end(), head.begin() + 1))
+    return Read::Error;
+  return Read::Ok;
+}
+bool WitnessedBlobs::put(const char* key, const void* data, size_t size) {
+  std::vector<uint8_t> head;
+  auto result = heads_.read(key, head);
+  if (result == Read::Error ||
+      (result == Read::Ok && (head.size() != 33 || head[0] > 1)))
+    return false;
+  uint8_t bank = result == Read::Missing ? 0 : 1 - head[0];
+  Bytes<32> hash;
+  if (!crypto::Hash(static_cast<const uint8_t*>(data), size, hash) ||
+      !banks_[bank]->put(key, data, size))
+    return false;
+  head.resize(33);
+  head[0] = bank;
+  std::copy(hash.begin(), hash.end(), head.begin() + 1);
+  return heads_.put(key, head.data(), head.size());
+}
+void WitnessedBlobs::erase(const char* key) {
+  heads_.erase(key);
+  banks_[0]->erase(key);
+  banks_[1]->erase(key);
 }
 const Entry* Registry::find(const Bytes<8>& id) const {
   for (const auto& e : entries_)
@@ -76,10 +107,11 @@ const Entry* Registry::device(const Address& mac) const {
     if (e.device == mac) return &e;
   return nullptr;
 }
-Read Registry::load(bool hub) {
+Read Registry::load(bool hub, Source source) {
   hub_ = hub;
   ready_ = false;
   entries_.clear();
+  if (source != Source::CurrentInstallation) return Read::Error;
   std::vector<uint8_t> data;
   if (hub) {
     Read r = blobs_.read(kIdentity, data);

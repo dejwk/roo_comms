@@ -2,6 +2,7 @@
 #include <vector>
 
 #include "endpoint.h"
+#include "roo_prefs.h"
 namespace roo_comms {
 namespace radio {
 enum class Read { Ok, Missing, Error };
@@ -44,7 +45,8 @@ class Registry {
   explicit Registry(Blobs& blobs) : blobs_(blobs) {}
   /// Loads a hub identity and catalog, or a terminal catalog. Missing hub
   /// identity requires explicit creation.
-  Read load(bool hub);
+  enum class Source { CurrentInstallation, RestoredOrUnknown };
+  Read load(bool hub, Source source = Source::CurrentInstallation);
   /// Creates a new installation in empty storage. Requires a legal radio
   /// channel.
   bool createHub(uint8_t channel);
@@ -87,17 +89,31 @@ class Registry {
   bool ready_ = false;
   bool hub_ = false;
 };
-/// ESP-IDF NVS backend for one radio installation.
-class NvsBlobs final : public Blobs {
+/// Checked, immediately committed blob records in one roo_prefs collection.
+class PreferenceBlobs final : public Blobs {
  public:
-  /// Selects the given NVS namespace (up to 15 characters, static lifetime).
-  explicit NvsBlobs(const char* name) : name_(name) {}
+  explicit PreferenceBlobs(const char* name) : collection_(name) {}
   Read read(const char* key, std::vector<uint8_t>& out) override;
   bool put(const char* key, const void* data, size_t size) override;
   void erase(const char* key) override;
 
  private:
-  const char* name_;
+  roo_prefs::Collection collection_;
+};
+
+/// Each authoritative head selects and hashes one of two payload banks.
+/// Keep heads on current in-place storage when restoring payload data.
+class WitnessedBlobs final : public Blobs {
+ public:
+  WitnessedBlobs(Blobs& first, Blobs& second, Blobs& heads)
+      : banks_{&first, &second}, heads_(heads) {}
+  Read read(const char* key, std::vector<uint8_t>& out) override;
+  bool put(const char* key, const void* data, size_t size) override;
+  void erase(const char* key) override;
+
+ private:
+  Blobs* banks_[2];
+  Blobs& heads_;
 };
 }  // namespace radio
 }  // namespace roo_comms

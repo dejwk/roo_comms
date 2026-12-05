@@ -27,7 +27,9 @@ struct Events : StationEvents {
   void data(const Address&, const Data&) override { ++delivered; }
   void enrolled(const Address&) override { Serial.println("ENROLLED"); }
 } events;
-NvsBlobs storage("radio-bench");
+PreferenceBlobs primary("radio-bench"), alternate("radio-bench-b"),
+    heads("radio-bench-h");
+WitnessedBlobs storage(primary, alternate, heads);
 Registry members(storage);
 std::unique_ptr<Station> station;
 Descriptor role;
