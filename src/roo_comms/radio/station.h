@@ -80,7 +80,8 @@ class Station {
 
   /// Removes an enrollment and any active approval for it.
   bool remove(const Address& device);
-  /// Performs an explicit hub registry reset, retaining recovery identity.
+  /// Resets terminal memberships while retaining repeaters and recovery
+  /// identity.
   bool reset();
 
  private:

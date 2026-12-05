@@ -103,6 +103,68 @@ TEST(Station, CommissionAndRecover) {
   ASSERT_TRUE(boot.begin());
   EXPECT_EQ(boot.endpoint(dl.mac)->status(), Status::PairingLost);
 }
+// The sleeping sensor has no direct route to the hub in either direction.
+TEST(Station, TerminalResetPreservesItsOnlyRepeater) {
+  testing::MemoryBlobs hb, rb, sb;
+  Registry hr(hb), rr(rb), sr(sb);
+  ASSERT_TRUE(hr.createHub(3));
+  ASSERT_EQ(rr.load(false), Read::Ok);
+  ASSERT_EQ(sr.load(false), Read::Ok);
+  std::deque<Air> bus;
+  TestLink hl(1, bus), rl(2, bus), sl(3, bus);
+  Events he, re, se;
+  for (bool repeater : {true, false}) {
+    Entry entry{};
+    entry.device = repeater ? rl.mac : sl.mac;
+    entry.hub = hl.mac;
+    entry.channel = 3;
+    entry.credentials.network = hr.identity().network;
+    entry.credentials.member.id[0] = entry.device[0];
+    ASSERT_TRUE(
+        crypto::PublicKey(hr.identity().seed, entry.credentials.signing_key));
+    Descriptor role;
+    if (repeater)
+      role.mutable_repeater();
+    else
+      role.mutable_sensor();
+    size_t size;
+    ASSERT_EQ(roo_pb::Serialize(role, entry.descriptor.data(), 64, size),
+              roo_pb::Status::kOk);
+    entry.descriptor_size = size;
+    ASSERT_TRUE(hr.install(entry, false));
+    ASSERT_TRUE((repeater ? rr : sr).install(entry, false));
+  }
+  Station hub(true, hr, hl, he, 1, 3), relay(false, rr, rl, re, 1, 3),
+      sensor(false, sr, sl, se, 1, 3);
+  ASSERT_TRUE(hub.begin());
+  ASSERT_TRUE(relay.begin());
+  ASSERT_TRUE(sensor.begin());
+  ASSERT_TRUE(hub.reset());
+  bool awake = false;
+  auto advance = [&](unsigned start) {
+    for (unsigned t = start; t < start + 150; ++t) {
+      relay.poll(t);
+      hub.poll(t);
+      if (awake) sensor.poll(t);
+      while (!bus.empty()) {
+        auto a = bus.front();
+        bus.pop_front();
+        if (a.source == rl.mac) {
+          hub.receive(t, 0, a.source, a.dest, 3, a.packet);
+          if (awake) sensor.receive(t, 0, a.source, a.dest, 3, a.packet);
+        } else
+          relay.receive(t, 0, a.source, a.dest, 3, a.packet);
+      }
+    }
+  };
+  ASSERT_TRUE(relay.probe(1));
+  advance(1);
+  ASSERT_EQ(relay.endpoint(rl.mac)->status(), Status::Recognized);
+  awake = true;
+  ASSERT_TRUE(sensor.probe(60000));
+  advance(60000);
+  EXPECT_EQ(sensor.endpoint(sl.mac)->status(), Status::PairingLost);
+}
 }  // namespace
 }  // namespace radio
 }  // namespace roo_comms

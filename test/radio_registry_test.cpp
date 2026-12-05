@@ -20,7 +20,12 @@ TEST(Registry, RebootAndAtomicReplacement) {
   e.device[0] = 2;
   e.credentials.network = r.identity().network;
   e.descriptor_size = 2;
-  e.descriptor[0] = 0x1a;
+  Descriptor role;
+  role.mutable_sensor();
+  size_t encoded;
+  ASSERT_EQ(roo_pb::Serialize(role, e.descriptor.data(), 64, encoded),
+            roo_pb::Status::kOk);
+  e.descriptor_size = encoded;
   Packet proof, final;
   Commission p{Step::DeviceProof, e.device, {}};
   p.size = 48;

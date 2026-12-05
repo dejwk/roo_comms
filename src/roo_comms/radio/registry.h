@@ -63,7 +63,7 @@ class Registry {
   bool install(Entry entry, bool replace);
   /// Retires a pairing. It can subsequently receive signed absence.
   bool remove(const Address& mac);
-  /// Atomically clears all memberships while retaining the hub recovery record.
+  /// Atomically retires terminal memberships while keeping enrolled repeaters.
   bool reset();
   /// Loads a member journal, suspending the registry on an inconsistent record.
   bool restore(const Bytes<8>& id, Journal& out);

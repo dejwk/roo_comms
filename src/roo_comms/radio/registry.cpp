@@ -198,14 +198,22 @@ bool Registry::remove(const Address& mac) {
 }
 bool Registry::reset() {
   if (!ready_ || !hub_) return false;
-  auto old = entries_;
-  if (!publish({})) return false;
-  for (auto& e : old)
+  std::vector<Entry> retained, retired;
+  for (const auto& entry : entries_) {
+    Descriptor descriptor;
+    if (!descriptor.ParseFromArray(entry.descriptor.data(),
+                                   entry.descriptor_size))
+      return false;
+    (descriptor.has_repeater() ? retained : retired).push_back(entry);
+  }
+  if (!publish(retained)) return false;
+  for (auto& e : retired) {
     for (uint8_t bank : {0, 1}) {
       e.bank = bank;
       auto key = JournalKey(e);
       blobs_.erase(reinterpret_cast<const char*>(key.data()));
     }
+  }
   return true;
 }
 bool Registry::restore(const Bytes<8>& id, Journal& out) {
