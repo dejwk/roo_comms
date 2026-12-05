@@ -86,9 +86,12 @@ esp_now_peer_info_t* EspNowTransport::getOrCreateAutoPeer(
   AutoPeer* auto_peer = new AutoPeer();
   auto_peer->refcount = 1;
   addr.writeTo(auto_peer->peer.peer_addr);
-  auto_peer->peer.channel = channel_;
+  auto_peer->peer.channel = 0;  // Follow the current channel during discovery.
   auto_peer->peer.encrypt = 0;  // no encryption
-  ESP_ERROR_CHECK(esp_now_add_peer(&auto_peer->peer));
+  if (esp_now_add_peer(&auto_peer->peer) != ESP_OK) {
+    delete auto_peer;
+    return nullptr;
+  }
   auto_peers_[addr] = auto_peer;
   return &auto_peer->peer;
 }
@@ -114,7 +117,10 @@ bool EspNowTransport::sendImpl(const roo_io::MacAddress& addr,
   bool autopeer = (peer == nullptr);
   {
     roo::unique_lock<roo::mutex> lock(pending_send_mutex_);
-    if (peer == nullptr) peer = getOrCreateAutoPeer(addr);
+    if (peer == nullptr) {
+      peer = getOrCreateAutoPeer(addr);
+      if (peer == nullptr) return false;
+    }
     while (true) {
       auto itr = pending_.find(addr);
       if (itr == pending_.end()) {
@@ -124,7 +130,9 @@ bool EspNowTransport::sendImpl(const roo_io::MacAddress& addr,
       pending_emptied_.wait(lock);
     }
   }
-  esp_err_t result = esp_now_send(peer->peer_addr, (const uint8_t*)data, len);
+  uint8_t destination[6];
+  addr.writeTo(destination);
+  esp_err_t result = esp_now_send(destination, (const uint8_t*)data, len);
   if (result != ESP_OK) {
     LOG(ERROR) << "ESP-NOW sending data message failed with code "
                << (int)result;
@@ -171,13 +179,18 @@ bool EspNowTransport::sendAsyncImpl(const roo_io::MacAddress& addr,
   bool autopeer = (peer == nullptr);
   while (true) {
     roo::unique_lock<roo::mutex> lock(pending_send_mutex_);
-    if (peer == nullptr) peer = getOrCreateAutoPeer(addr);
+    if (peer == nullptr) {
+      peer = getOrCreateAutoPeer(addr);
+      if (peer == nullptr) return false;
+    }
     auto itr = pending_.find(addr);
     if (itr == pending_.end()) {
       pending_[addr] = Outbox(Outbox::kAsyncPending);
+      pending_[addr].auto_refs = autopeer ? 1 : 0;
       break;
     } else if (itr->second.status == Outbox::kAsyncPending) {
       itr->second.count++;
+      if (autopeer) ++itr->second.auto_refs;
       break;
     }
 
@@ -186,7 +199,9 @@ bool EspNowTransport::sendAsyncImpl(const roo_io::MacAddress& addr,
     // failures properly.
     pending_emptied_.wait(lock);
   }
-  esp_err_t result = esp_now_send(peer->peer_addr, (const uint8_t*)data, len);
+  uint8_t destination[6];
+  addr.writeTo(destination);
+  esp_err_t result = esp_now_send(destination, (const uint8_t*)data, len);
   if (result != ESP_OK) {
     LOG(ERROR) << "ESP-NOW sending data message failed with code "
                << (int)result;
@@ -194,7 +209,9 @@ bool EspNowTransport::sendAsyncImpl(const roo_io::MacAddress& addr,
     Outbox& pending = pending_[addr];
     CHECK_EQ(Outbox::kAsyncPending, pending.status);
     pending.count--;
+    if (autopeer) --pending.auto_refs;
     if (pending.count == 0) {
+      for (int i = 0; i < pending.auto_refs; ++i) releaseAutoPeer(addr);
       pending_.erase(addr);
       pending_emptied_.notify_all();
     }
@@ -204,10 +221,6 @@ bool EspNowTransport::sendAsyncImpl(const roo_io::MacAddress& addr,
   // Not waiting for send ack.
   MLOG(roo_esp_now_transport)
       << "Sent async packet of " << len << " bytes to: " << addr;
-  if (autopeer) {
-    roo::unique_lock<roo::mutex> lock(pending_send_mutex_);
-    releaseAutoPeer(addr);
-  }
   return true;
 }
 
@@ -220,6 +233,7 @@ void EspNowTransport::ackSent(const roo_io::MacAddress& addr, bool success) {
   if (--pending.count == 0) {
     switch (pending.status) {
       case Outbox::kAsyncPending: {
+        for (int i = 0; i < pending.auto_refs; ++i) releaseAutoPeer(addr);
         pending_.erase(addr);
         break;
       }

@@ -91,6 +91,8 @@ class EspNowTransport {
     Status status;
     // Count of pending requests.
     int count;
+    // Keep auto-registered destinations alive through the last send callback.
+    int auto_refs = 0;
   };
 
   struct AutoPeer {
