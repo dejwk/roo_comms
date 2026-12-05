@@ -33,8 +33,14 @@ class Events : public StationEvents {
 } events;
 std::unique_ptr<Station> device;
 Descriptor descriptor;
-RTC_DATA_ATTR SleepSchedule retained{};
-RTC_DATA_ATTR int64_t sleep_start_us = 0;
+struct SleepState {
+  SleepSchedule schedule{};
+  int64_t start_us = 0;
+};
+#ifndef ROO_TESTING
+RTC_DATA_ATTR
+#endif
+SleepState sleep_state{};
 int64_t wallUs() {
   timeval t{};
   gettimeofday(&t, nullptr);
@@ -58,12 +64,12 @@ void setup() {
                 radio_link.address()[4], radio_link.address()[5]);
   if (esp_reset_reason() == ESP_RST_DEEPSLEEP &&
       esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER) {
-    int64_t elapsed = wallUs() - sleep_start_us;
+    int64_t elapsed = wallUs() - sleep_state.start_us;
     if (elapsed >= 0)
       device->resumeChecks(esp_timer_get_time() / 1000, elapsed / 1000,
-                           retained);
+                           sleep_state.schedule);
   }
-  retained = {};
+  sleep_state.schedule = {};
   Serial.println(
       "Open the hub window, then hold BOOT for two seconds. Press again to "
       "cancel.");
@@ -106,8 +112,8 @@ void loop() {
       sent = device->report(now, reading, Check::IfDue, ROO_CHECK_BUDGET_MS);
     }
     if (endpoint->status() != Status::Pending && radio_link.idle()) {
-      retained = endpoint->sleepSchedule(now);
-      sleep_start_us = wallUs();
+      sleep_state.schedule = endpoint->sleepSchedule(now);
+      sleep_state.start_us = wallUs();
       if (esp_sleep_enable_timer_wakeup(5000000) == ESP_OK)
         esp_deep_sleep_start();
     }
