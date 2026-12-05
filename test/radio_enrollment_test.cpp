@@ -1,0 +1,66 @@
+#include <gtest/gtest.h>
+
+#include "roo_comms/radio/enrollment.h"
+namespace roo_comms {
+namespace radio {
+namespace {
+struct MemoryEnrollment : EnrollmentStore {
+  int count = 0;
+  Credentials credentials;
+  Packet proof;
+  Packet final;
+  bool commit(const Credentials& c, const Packet& p, const Packet& f) override {
+    ++count;
+    credentials = c;
+    proof = p;
+    final = f;
+    return true;
+  }
+};
+// Verifies approval survives keypad delay, lost messages reuse exact bytes, and
+// only matching cases install keys.
+TEST(Enrollment, LossAndConfirmation) {
+  for (bool match : {true, false}) {
+    MemoryEnrollment hub_store, device_store;
+    Enrollment hub, device;
+    Address a{1}, b{2};
+    Bytes<4> pin{0, 0, 0, 42};
+    Bytes<4> entered = pin;
+    if (!match) ++entered.back();
+    Commission d{Step::Discover, b, {}};
+    d.size = 3;
+    d.fields[0] = 2;
+    d.fields[1] = 0x1a;
+    Packet discover, invite, request, proof, confirmation, final, again;
+    ASSERT_TRUE(Encode(d, discover));
+    Credentials c{};
+    c.member.root[0] = 89;
+    c.network.id[1] = 42;
+    ASSERT_TRUE(device.select(0, 120000, b, a, c.network.id, 6, discover, pin));
+    EXPECT_TRUE(device.poll(30000, again));
+    ASSERT_TRUE(hub.approve(31000, 120000, a, 6, discover, entered, c));
+    ASSERT_TRUE(hub.poll(31000, invite));
+    ASSERT_TRUE(hub.poll(32000, again));
+    EXPECT_EQ(invite.bytes, again.bytes);
+    EXPECT_FALSE(device.receive(32001, b, invite, device_store, again));
+    ASSERT_TRUE(device.receive(32001, a, invite, device_store, request));
+    ASSERT_TRUE(hub.receive(32002, b, request, hub_store, proof));
+    ASSERT_TRUE(hub.receive(32003, b, request, hub_store, again));
+    EXPECT_EQ(proof.bytes, again.bytes);
+    EXPECT_EQ(device.receive(32004, a, proof, device_store, confirmation),
+              match);
+    if (match) {
+      ASSERT_TRUE(hub.receive(32005, b, confirmation, hub_store, final));
+      ASSERT_TRUE(device.poll(33005, again));
+      EXPECT_EQ(again.bytes, hub_store.proof.bytes);
+      EXPECT_FALSE(
+          device.receive(33006, a, hub_store.final, device_store, again));
+      EXPECT_EQ(device_store.credentials.member.root, c.member.root);
+    }
+    EXPECT_EQ(hub_store.count, match ? 1 : 0);
+    EXPECT_EQ(device_store.count, match ? 1 : 0);
+  }
+}
+}  // namespace
+}  // namespace radio
+}  // namespace roo_comms
