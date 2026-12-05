@@ -106,6 +106,13 @@ def main():
     (output / "sleep.csv").write_text("remaining,sequence,checked,journal_commits,status\n" +
                                       "\n".join(line[5:] for line in wakes) + "\n")
     assert len(wakes) == 14
+    measurements = [[int(field) for field in row.split(",")[1:]] for row in wakes]
+    first_sequence = measurements[0][1]
+    assert [row[1] for row in measurements] == list(range(first_sequence, first_sequence + 14))
+    assert all(row[3] == 0 for row in measurements[1:])
+    checked_at = [i for i, row in enumerate(measurements) if row[2]]
+    assert len(checked_at) == 2 and checked_at[0] == 0 and 10 <= checked_at[1] <= 12
+    assert all(measurements[i][4] == 2 for i in checked_at)
     print("Commissioning repeater", flush=True)
     pair(hub, repeater)
     sensor.command("via")
