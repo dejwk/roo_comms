@@ -67,8 +67,7 @@ bool Endpoint::report(uint64_t now, const Data& msg, Check check, Packet& out,
     status_ = Status::Unconfirmed;
   bool ask =
       status_ != Status::Pending &&
-      (check == Check::Now ||
-       (check == Check::IfDue && (!checked_ || now - check_time_ >= 60000)));
+      (check == Check::Now || (check == Check::IfDue && now >= next_check_));
   Bytes<206> body;
   size_t size;
   uint32_t seq;
@@ -82,8 +81,8 @@ bool Endpoint::report(uint64_t now, const Data& msg, Check check, Packet& out,
     return false;
   if (ask) {
     if (!Fingerprint(credentials_.network, out, digests_[0])) return false;
-    checked_ = true;
-    check_time_ = now;
+    next_check_ = now + 60000;
+    signature_checks_ = 0;
     start_ = now;
     budget_ms_ = budget_ms;
     pending_ = h.kind;
@@ -109,8 +108,8 @@ bool Endpoint::begin(uint64_t now, Kind k, const uint8_t* body, size_t size,
 bool Endpoint::probe(uint64_t now, Packet& out, uint16_t budget_ms) {
   if (hub_ || !begin(now, Kind::Probe, retry_body_.data(), 0, out, budget_ms))
     return false;
-  checked_ = true;
-  check_time_ = now;
+  next_check_ = now + 60000;
+  signature_checks_ = 0;
   return true;
 }
 bool Endpoint::command(uint64_t now, const Data& msg, Packet& out,
@@ -145,6 +144,20 @@ bool Endpoint::poll(uint64_t now, Packet& out) {
     return transmit(attempts_, out);
   return false;
 }
+SleepSchedule Endpoint::sleepSchedule(uint64_t now) const {
+  uint64_t left = now >= next_check_ ? 0 : next_check_ - now;
+  return {credentials_.member.id,
+          static_cast<uint32_t>(std::min<uint64_t>(left, 60000))};
+}
+void Endpoint::resumeChecks(uint64_t now, uint64_t asleep_ms,
+                            const SleepSchedule& kept) {
+  if (status_ != Status::Idle || kept.pairing != credentials_.member.id ||
+      kept.remaining_ms > 60000)
+    return;
+  next_check_ =
+      now +
+      (asleep_ms >= kept.remaining_ms ? 0 : kept.remaining_ms - asleep_ms);
+}
 void Endpoint::sendFailed(const Packet& p) {
   Header h;
   if (status_ == Status::Pending && Inspect(credentials_.network, p, h) &&
@@ -158,8 +171,9 @@ bool Endpoint::complete(uint64_t now, const Packet& p, const Header& h) {
     return false;
   const auto& d = digests_[h.attempt];
   if (h.kind == Kind::UnknownPairing) {
-    if (hub_ ||
-        !VerifyAbsence(credentials_.network, credentials_.signing_key, p,
+    if (hub_ || h.sequence != sequence_ || signature_checks_ >= 4) return false;
+    ++signature_checks_;
+    if (!VerifyAbsence(credentials_.network, credentials_.signing_key, p,
                        credentials_.member.id, sequence_, h.attempt, d))
       return false;
     Journal state = journal_;

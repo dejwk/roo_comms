@@ -160,6 +160,30 @@ TEST(Endpoint, DescriptorPermissions) {
   Packet p;
   EXPECT_FALSE(terminal.report(1, msg, Check::None, p));
 }
+// Verifies an ordinary deep-sleep wake can publish without opening an early ACK
+// window.
+TEST(Endpoint, MinuteCadenceAcrossSleep) {
+  Credentials c;
+  Descriptor sensor;
+  sensor.mutable_sensor();
+  Memory a;
+  Data msg;
+  msg.mutable_environmental_sensor_readings();
+  Packet p;
+  Endpoint first(false, c, sensor, a.j, a, a);
+  ASSERT_TRUE(first.report(10, msg, Check::IfDue, p));
+  const auto kept = first.sleepSchedule(510);
+  EXPECT_EQ(kept.remaining_ms, 59500u);
+  Endpoint wake(false, c, sensor, a.j, a, a);
+  wake.resumeChecks(2, 4500, kept);
+  Header h;
+  ASSERT_TRUE(wake.report(2, msg, Check::IfDue, p));
+  ASSERT_TRUE(Inspect(c.network, p, h));
+  EXPECT_FALSE(h.check);
+  ASSERT_TRUE(wake.report(55002, msg, Check::IfDue, p));
+  ASSERT_TRUE(Inspect(c.network, p, h));
+  EXPECT_TRUE(h.check);
+}
 }  // namespace
 }  // namespace radio
 }  // namespace roo_comms

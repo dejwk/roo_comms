@@ -74,6 +74,10 @@ class Station {
   /// Exposes operation status and last recognition time for the specified
   /// device.
   const Endpoint* endpoint(const Address& device) const;
+  /// Applies a retained schedule to this terminal after a deep-sleep reset.
+  void resumeChecks(uint64_t now, uint64_t asleep_ms,
+                    const SleepSchedule& retained);
+
   /// Removes an enrollment and any active approval for it.
   bool remove(const Address& device);
   /// Performs an explicit hub registry reset, retaining recovery identity.

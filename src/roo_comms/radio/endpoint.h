@@ -31,6 +31,13 @@ enum class Status {
   RelayCompleted
 };
 enum class Check { None, IfDue, Now };
+
+/// Retain this scheduling hint across deep sleep. Endpoints reserve nonce space
+/// independently.
+struct SleepSchedule {
+  Bytes<8> pairing{};
+  uint32_t remaining_ms = 0;
+};
 /// Application callbacks run on the scheduler task after authentication and
 /// durable acceptance.
 class Delivery {
@@ -73,6 +80,13 @@ class Endpoint {
   Status status() const { return status_; }
   /// Monotonic time of the last positive membership check in this boot.
   uint64_t recognizedAt() const { return recognized_at_; }
+  /// Saves the time to the next membership check immediately before sleep.
+  SleepSchedule sleepSchedule(uint64_t now) const;
+
+  /// Restores the minute cadence on wake given the actual time asleep.
+  void resumeChecks(uint64_t now, uint64_t asleep_ms,
+                    const SleepSchedule& retained);
+
   /// Signals failure to enqueue a freshly produced packet.
   void sendFailed(const Packet& packet);
 
@@ -95,8 +109,8 @@ class Endpoint {
   Delivery& sink_;
   uint32_t cursor_[6]{};
   bool failed_ = false;
-  bool checked_ = false;
-  uint64_t check_time_ = 0;
+  uint64_t next_check_ = 0;
+  uint8_t signature_checks_ = 0;
   uint64_t recognized_at_ = 0;
   Status status_ = Status::Idle;
   Kind pending_ = Kind::Probe;
