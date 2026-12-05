@@ -1,6 +1,7 @@
 #include "endpoint.h"
 
 #include <algorithm>
+#include <cstddef>
 namespace roo_comms {
 namespace radio {
 Endpoint::Endpoint(bool hub, const Credentials& c, const Descriptor& d,
@@ -30,6 +31,7 @@ bool Endpoint::persist(const Journal& next) {
   return true;
 }
 bool Endpoint::next(Kind kind, uint32_t& number) {
+  can_resume_ = false;
   size_t i = static_cast<size_t>(kind);
   if (failed_ || journal_.lost != 0 || cursor_[i] == UINT32_MAX) {
     status_ = failed_ || journal_.lost == 0 ? Status::LocalError
@@ -144,14 +146,33 @@ bool Endpoint::poll(uint64_t now, Packet& out) {
 }
 SleepSchedule Endpoint::sleepSchedule(uint64_t now) const {
   uint64_t left = now >= next_check_ ? 0 : next_check_ - now;
-  return {credentials_.member.id,
-          static_cast<uint32_t>(std::min<uint64_t>(left, 60000))};
+  constexpr unsigned i = static_cast<unsigned>(Kind::Notification);
+  SleepSchedule state{credentials_.member.id,
+                      static_cast<uint32_t>(std::min<uint64_t>(left, 60000)),
+                      cursor_[i], journal_.reserved[i]};
+  if (hub_ || failed_ || journal_.lost ||
+      !crypto::Hash(reinterpret_cast<const uint8_t*>(&state),
+                    offsetof(SleepSchedule, checksum), state.checksum))
+    return {};
+  return state;
 }
 void Endpoint::resumeChecks(uint64_t now, uint64_t asleep_ms,
-                            const SleepSchedule& kept) {
-  if (status_ != Status::Idle || kept.pairing != credentials_.member.id ||
-      kept.remaining_ms > 60000)
+                            SleepSchedule& retained) {
+  SleepSchedule kept = retained;
+  retained = {};
+  constexpr unsigned i = static_cast<unsigned>(Kind::Notification);
+  Bytes<32> checksum;
+  if (!can_resume_) return;
+  can_resume_ = false;
+  if (hub_ || status_ != Status::Idle ||
+      kept.pairing != credentials_.member.id || kept.remaining_ms > 60000 ||
+      kept.reserved != journal_.reserved[i] || kept.cursor > kept.reserved ||
+      kept.reserved - kept.cursor >= 256 ||
+      !crypto::Hash(reinterpret_cast<const uint8_t*>(&kept),
+                    offsetof(SleepSchedule, checksum), checksum) ||
+      checksum != kept.checksum)
     return;
+  cursor_[i] = kept.cursor;
   next_check_ =
       now +
       (asleep_ms >= kept.remaining_ms ? 0 : kept.remaining_ms - asleep_ms);

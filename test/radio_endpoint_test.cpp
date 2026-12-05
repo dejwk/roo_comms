@@ -12,9 +12,11 @@ struct Memory : JournalStore, Delivery {
   Journal j{};
   int samples = 0;
   int writes = 0;
+  unsigned commits = 0;
   bool available = true;
   bool save(const Journal& v) override {
     if (!available) return false;
+    ++commits;
     j = v;
     return true;
   }
@@ -198,7 +200,7 @@ TEST(Endpoint, MinuteCadenceAcrossSleep) {
   Packet p;
   Endpoint first(false, c, sensor, a.j, a, a);
   ASSERT_TRUE(first.report(10, msg, Check::IfDue, p));
-  const auto kept = first.sleepSchedule(510);
+  auto kept = first.sleepSchedule(510);
   EXPECT_EQ(kept.remaining_ms, 59500u);
   Endpoint wake(false, c, sensor, a.j, a, a);
   wake.resumeChecks(2, 4500, kept);
@@ -208,6 +210,34 @@ TEST(Endpoint, MinuteCadenceAcrossSleep) {
   EXPECT_FALSE(h.check);
   ASSERT_TRUE(wake.report(55002, msg, Check::IfDue, p));
   ASSERT_TRUE(Inspect(c.network, p, h));
+  EXPECT_TRUE(h.check);
+}
+TEST(Endpoint, ScheduledWakesConsumeOneReservationAndColdBootSkipsTheTail) {
+  Credentials c{};
+  Descriptor d;
+  d.mutable_sensor();
+  Memory memory;
+  SleepSchedule retained{};
+  Data sample;
+  sample.mutable_environmental_sensor_readings();
+  Packet packet;
+  Header h;
+  for (unsigned wake = 0; wake < 270; ++wake) {
+    Endpoint sensor(false, c, d, memory.j, memory, memory);
+    if (wake) sensor.resumeChecks(0, 5000, retained);
+    ASSERT_TRUE(sensor.report(0, sample, Check::IfDue, packet));
+    ASSERT_TRUE(Inspect(c.network, packet, h));
+    EXPECT_EQ(h.sequence, wake + 1);
+    EXPECT_EQ(h.check, wake % 12 == 0);
+    retained = sensor.sleepSchedule(0);
+  }
+  EXPECT_EQ(memory.commits, 2u);
+  retained.cursor--;  // Damaged RTC cursor within an otherwise valid lease.
+  Endpoint cold(false, c, d, memory.j, memory, memory);
+  cold.resumeChecks(0, 5000, retained);
+  ASSERT_TRUE(cold.report(0, sample, Check::IfDue, packet));
+  ASSERT_TRUE(Inspect(c.network, packet, h));
+  EXPECT_EQ(h.sequence, 513u);
   EXPECT_TRUE(h.check);
 }
 }  // namespace

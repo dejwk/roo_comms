@@ -38,6 +38,9 @@ enum class Check { None, IfDue, Now };
 struct SleepSchedule {
   Bytes<8> pairing{};
   uint32_t remaining_ms = 0;
+  uint32_t cursor = 0;
+  uint32_t reserved = 0;
+  Bytes<32> checksum{};
 };
 /// Application callbacks run on the scheduler task after authentication and
 /// durable acceptance.
@@ -85,8 +88,7 @@ class Endpoint {
   SleepSchedule sleepSchedule(uint64_t now) const;
 
   /// Restores the minute cadence on wake given the actual time asleep.
-  void resumeChecks(uint64_t now, uint64_t asleep_ms,
-                    const SleepSchedule& retained);
+  void resumeChecks(uint64_t now, uint64_t asleep_ms, SleepSchedule& retained);
 
   /// Signals failure to enqueue a freshly produced packet.
   void sendFailed(const Packet& packet);
@@ -110,6 +112,7 @@ class Endpoint {
   JournalStore& store_;
   Delivery& sink_;
   uint32_t cursor_[6]{};
+  bool can_resume_ = true;
   bool failed_ = false;
   uint64_t next_check_ = 0;
   uint8_t signature_checks_ = 0;

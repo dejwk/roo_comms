@@ -391,7 +391,7 @@ bool Station::command(uint64_t now, const Address& device, const Data& msg,
          p->endpoint.command(now, msg, out, budget_ms) && sendEndpoint(*p, out);
 }
 void Station::resumeChecks(uint64_t now, uint64_t asleep_ms,
-                           const SleepSchedule& retained) {
+                           SleepSchedule& retained) {
   Peer* p = lookup(own_);
   if (!hub_ && p != nullptr) p->endpoint.resumeChecks(now, asleep_ms, retained);
 }
