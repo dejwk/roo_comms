@@ -11,6 +11,14 @@ class EspNowLink final : public Link {
   /// Initializes long-range station mode and reads the regulatory channel
   /// range.
   bool begin();
+  struct Received {
+    Address source;
+    Address dest;
+    uint8_t channel;
+    Packet packet;
+  };
+  /// Pops one packet with its physical metadata on the application task.
+  bool receive(Received& packet);
   /// Drains the bounded RX queue on the application task, then services
   /// scheduled work.
   void service(Station& station, uint64_t now, uint64_t utc = 0);
@@ -23,12 +31,6 @@ class EspNowLink final : public Link {
   uint8_t count() const { return count_; }
 
  private:
-  struct Received {
-    Address source;
-    Address dest;
-    uint8_t channel;
-    Packet packet;
-  };
   Address own_{};
   uint8_t first_ = 0;
   uint8_t count_ = 0;

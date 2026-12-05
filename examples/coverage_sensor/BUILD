@@ -6,4 +6,3 @@ roo_arduino_example(
     visibility = ["//visibility:public"],
     deps = ["//:roo_comms"],
 )
-

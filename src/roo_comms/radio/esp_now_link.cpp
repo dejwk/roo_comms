@@ -42,16 +42,17 @@ bool EspNowLink::send(const Address& dest, const Packet& p) {
   return p.size <= 250 && p.size > 0 &&
          SendAsync(roo_io::MacAddress(dest.data()), p.bytes.data(), p.size);
 }
+bool EspNowLink::receive(Received& packet) {
+  roo::lock_guard<roo::mutex> lock(mutex_);
+  if (queued_ == 0) return false;
+  packet = queue_[head_];
+  head_ = (head_ + 1) % 8;
+  --queued_;
+  return true;
+}
 void EspNowLink::service(Station& station, uint64_t now, uint64_t utc) {
-  for (unsigned i = 0; i < 8; ++i) {
-    Received next;
-    {
-      roo::lock_guard<roo::mutex> lock(mutex_);
-      if (queued_ == 0) break;
-      next = queue_[head_];
-      head_ = (head_ + 1) % 8;
-      --queued_;
-    }
+  Received next;
+  for (unsigned i = 0; i < 8 && receive(next); ++i) {
     station.receive(now, utc, next.source, next.dest, next.channel,
                     next.packet);
   }
