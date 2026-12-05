@@ -109,6 +109,8 @@ void loop() {
     return;
   }
   uint64_t now = esp_timer_get_time() / 1000;
+  // This standalone hub has no trusted UTC source. A restart during final
+  // enrollment delivery requires opening a new replacement pairing.
   radio_link.service(*hub, now);
   static char line[80];
   static size_t used = 0;

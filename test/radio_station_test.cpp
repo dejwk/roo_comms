@@ -103,6 +103,68 @@ TEST(Station, CommissionAndRecover) {
   ASSERT_TRUE(boot.begin());
   EXPECT_EQ(boot.endpoint(dl.mac)->status(), Status::PairingLost);
 }
+// Power fails after the hub commits a replacement but before the terminal
+// sees Enroll. Only an independently current clock can revive that receipt.
+TEST(Station, LostEnrollmentAcrossHubRestart) {
+  for (bool clock : {false, true}) {
+    testing::MemoryBlobs hb, db;
+    Registry hr(hb), dr(db);
+    ASSERT_TRUE(hr.createHub(3));
+    ASSERT_EQ(dr.load(false), Read::Ok);
+    std::deque<Air> bus;
+    TestLink hl(1, bus), dl(2, bus);
+    Events he, de;
+    std::unique_ptr<Station> hub;
+    auto boot = [&] {
+      hub.reset();
+      EXPECT_EQ(hr.load(true), Read::Ok);
+      hub = std::make_unique<Station>(true, hr, hl, he, 1, 3);
+      EXPECT_TRUE(hub->begin());
+    };
+    boot();
+    Station device(false, dr, dl, de, 1, 3);
+    ASSERT_TRUE(device.begin());
+    Descriptor role;
+    role.mutable_sensor();
+    bool dropped = false;
+    for (unsigned round = 0; round < (clock ? 2u : 3u); ++round) {
+      unsigned start = round * 40000 + 1;
+      ASSERT_TRUE(hub->openHub(start));
+      ASSERT_TRUE(device.openDevice(start, role, "0000000042", 10));
+      bool approved = false;
+      for (unsigned t = start; t < start + 22000; t += 100) {
+        device.poll(t);
+        hub->poll(t);
+        while (!bus.empty()) {
+          Air a = bus.front();
+          bus.pop_front();
+          bool from_hub = a.source == hl.mac;
+          if (round == 1 && !dropped && from_hub && a.packet.bytes[3] == 'P' &&
+              a.packet.bytes[5] == 6) {
+            dropped = true;
+            boot();
+            continue;
+          }
+          if (a.channel == (from_hub ? dl : hl).channel)
+            (from_hub ? device : *hub)
+                .receive(t, clock ? 1000000 + t : 0, a.source, a.dest,
+                         a.channel, a.packet);
+        }
+        if (!approved && he.candidates == int(round + 1)) {
+          ASSERT_TRUE(hub->approve(t, dl.mac, "0000000042", 10, round > 0));
+          approved = true;
+        }
+      }
+      ASSERT_TRUE(approved);
+      ASSERT_NE(dr.device(dl.mac), nullptr);
+      ASSERT_NE(hr.device(dl.mac), nullptr);
+      EXPECT_EQ(dr.device(dl.mac)->credentials.member.id ==
+                    hr.device(dl.mac)->credentials.member.id,
+                clock || round != 1);
+    }
+    EXPECT_TRUE(dropped);
+  }
+}
 // The sleeping sensor has no direct route to the hub in either direction.
 TEST(Station, TerminalResetPreservesItsOnlyRepeater) {
   testing::MemoryBlobs hb, rb, sb;
