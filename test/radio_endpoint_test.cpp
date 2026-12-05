@@ -1,6 +1,10 @@
 #include <gtest/gtest.h>
 
+#include <memory>
+#include <vector>
+
 #include "roo_comms/radio/endpoint.h"
+#include "roo_comms/radio/repeater.h"
 namespace roo_comms {
 namespace radio {
 namespace {
@@ -102,6 +106,59 @@ TEST(Endpoint, ShortWakeBudget) {
   EXPECT_EQ(terminal.status(), Status::Pending);
   EXPECT_FALSE(terminal.poll(55, p));
   EXPECT_EQ(terminal.status(), Status::Unconfirmed);
+}
+// Verifies 1,000 checked reports per topology with independent repeater chains
+// on the return leg.
+TEST(Endpoint, FourCoverageProfiles) {
+  Credentials c;
+  Descriptor sensor;
+  sensor.mutable_sensor();
+  Data msg;
+  msg.mutable_environmental_sensor_readings()->set_generic_temperature_celsius(
+      18);
+  for (int hops = 0; hops <= 3; ++hops) {
+    Memory a, b;
+    Endpoint terminal(false, c, sensor, a.j, a, a),
+        hub(true, c, sensor, b.j, b, b);
+    std::vector<std::unique_ptr<Repeater>> forward, reverse;
+    for (int i = 0; i < hops; ++i) {
+      forward.push_back(std::make_unique<Repeater>(c.network));
+      reverse.push_back(std::make_unique<Repeater>(c.network));
+    }
+    for (int i = 0; i < 1000; ++i) {
+      uint64_t time = 60000ULL * i;
+      Packet p, ack, unused;
+      ASSERT_TRUE(terminal.report(time, msg, Check::Now, p));
+      for (auto& relay : forward) {
+        ASSERT_TRUE(relay->receive(time, p));
+        time += 15;
+        ASSERT_TRUE(relay->poll(time, p));
+      }
+      ASSERT_TRUE(hub.receive(time, p, ack));
+      for (auto& relay : reverse) {
+        ASSERT_TRUE(relay->receive(time, ack));
+        time += 15;
+        ASSERT_TRUE(relay->poll(time, ack));
+      }
+      terminal.receive(time, ack, unused);
+      ASSERT_EQ(terminal.status(), Status::Recognized);
+    }
+    EXPECT_EQ(b.samples, 1000);
+  }
+}
+// Verifies declared sensor capabilities are enforced before transmitting.
+TEST(Endpoint, DescriptorPermissions) {
+  Credentials c;
+  Descriptor sensor;
+  sensor.mutable_sensor()->set_has_bmp280(true);
+  Memory a;
+  Endpoint terminal(false, c, sensor, a.j, a, a);
+  Data msg;
+  msg.mutable_environmental_sensor_readings()
+      ->mutable_aht20()
+      ->set_humidity_percent(20);
+  Packet p;
+  EXPECT_FALSE(terminal.report(1, msg, Check::None, p));
 }
 }  // namespace
 }  // namespace radio

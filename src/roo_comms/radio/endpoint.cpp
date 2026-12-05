@@ -44,8 +44,12 @@ bool Endpoint::next(Kind kind, uint32_t& number) {
   return true;
 }
 bool Endpoint::allowed(Kind kind, const Data& msg) const {
-  if (kind == Kind::Notification && descriptor_.has_sensor())
-    return msg.has_environmental_sensor_readings();
+  if (kind == Kind::Notification && descriptor_.has_sensor()) {
+    if (!msg.has_environmental_sensor_readings()) return false;
+    const auto& readings = msg.environmental_sensor_readings();
+    return (!readings.has_aht20() || descriptor_.sensor().has_aht20()) &&
+           (!readings.has_bmp280() || descriptor_.sensor().has_bmp280());
+  }
   if (!descriptor_.has_relay()) return false;
   uint32_t ports = descriptor_.relay().port_count();
   if (ports < 1 || ports > 8) return false;
