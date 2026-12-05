@@ -10,6 +10,7 @@ cc_library(
         ],
         exclude = ["test/**"],
     ),
+    linkopts = ["-lcrypto"],
     includes = [
         "src",
     ],
@@ -34,6 +35,15 @@ cc_test(
     name = "protocol_test",
     size = "small",
     srcs = ["test/protocol_test.cpp"],
+    deps = [
+        ":roo_comms",
+        "@googletest//:gtest_main",
+    ],
+)
+cc_test(
+    name = "radio_frame_test",
+    size = "small",
+    srcs = ["test/radio_frame_test.cpp"],
     deps = [
         ":roo_comms",
         "@googletest//:gtest_main",

@@ -52,6 +52,20 @@ message ControlMessage {
   }
 }
 
+message PairingDescriptor {
+  message EnvironmentalSensor {
+    bool has_aht20 = 1;
+    bool has_bmp280 = 2;
+  }
+  message Relay { uint32 port_count = 1; }  // 1 through 8
+  message Repeater {}
+  oneof role {
+    EnvironmentalSensor sensor = 1;
+    Relay relay = 2;
+    Repeater repeater = 3;
+  }
+}
+
 message DataMessage {
   message EnvironmentalSensorReadings {
     message AHT20 {
@@ -63,7 +77,7 @@ message DataMessage {
       optional float pressure_pa = 2;
     }
 
-    optional float generic_temperature_celcius = 1;
+    optional float generic_temperature_celsius = 1;
     AHT20 aht20 = 2;
     BMP280 bmp280 = 3;
   }
