@@ -1,0 +1,89 @@
+#include <Arduino.h>
+#include <esp_timer.h>
+
+#include <cstring>
+#include <memory>
+
+#include "roo_comms/radio/esp_now_link.h"
+
+// Provision a unique ten-digit printed code per physical board at build time.
+#ifndef ROO_DEVICE_CASE_CODE
+#define ROO_DEVICE_CASE_CODE ""
+#endif
+using namespace roo_comms::radio;
+namespace {
+constexpr int kButton = 0;
+
+const char kCaseCode[] = ROO_DEVICE_CASE_CODE;
+EspNowLink radio_link;
+NvsBlobs blobs("roo-v1-device");
+Registry registry(blobs);
+class Events : public StationEvents {
+  void enrolled(const Address&) override {
+    Serial.println("Enrolled with hub.");
+  }
+} events;
+std::unique_ptr<Station> device;
+Descriptor descriptor;
+}  // namespace
+void setup() {
+  Serial.begin(115200);
+  pinMode(kButton, INPUT_PULLUP);
+  if (!radio_link.begin() || registry.load(false) != Read::Ok) return;
+  descriptor.mutable_repeater();
+  device = std::make_unique<Station>(false, registry, radio_link, events,
+                                     radio_link.first(), radio_link.count());
+  if (!device->begin()) {
+    device.reset();
+    return;
+  }
+  Serial.printf("Station MAC: %02X:%02X:%02X:%02X:%02X:%02X\n",
+                radio_link.address()[0], radio_link.address()[1],
+                radio_link.address()[2], radio_link.address()[3],
+                radio_link.address()[4], radio_link.address()[5]);
+  Serial.println(
+      "Open the hub window, then hold BOOT for two seconds. Press again to "
+      "cancel.");
+}
+void loop() {
+  if (device == nullptr) {
+    delay(10);
+    return;
+  }
+  uint64_t now = esp_timer_get_time() / 1000;
+  radio_link.service(*device, now);
+  static bool held = false, handled = false;
+  static uint64_t down = 0, next_probe = 0;
+  if (digitalRead(kButton) == LOW) {
+    if (!held) {
+      held = true;
+      handled = device->pairing();
+      down = now;
+      if (handled) device->cancel();
+    }
+    if (!handled && now - down >= 2000) {
+      handled = true;
+      Serial.println(
+          device->openDevice(now, descriptor, kCaseCode, strlen(kCaseCode))
+              ? "Searching for ready hub."
+              : "Set this board's ten-digit case code first.");
+    }
+  } else {
+    held = false;
+  }
+  if (!device->pairing() && now >= next_probe &&
+      device->endpoint(radio_link.address()) != nullptr) {
+    device->probe(now);
+    next_probe = now + 60000;
+  }
+  static Status previous = Status::Idle;
+  auto* endpoint = device->endpoint(radio_link.address());
+  if (endpoint != nullptr && endpoint->status() != previous) {
+    previous = endpoint->status();
+    if (previous == Status::PairingLost)
+      Serial.println("Hub has removed this pairing. Pair again.");
+    if (previous == Status::Unconfirmed)
+      Serial.println("No membership reply this wake.");
+  }
+  delay(1);
+}

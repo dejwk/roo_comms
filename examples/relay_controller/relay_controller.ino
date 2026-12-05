@@ -1,133 +1,129 @@
-#include "Arduino.h"
-#include "roo_comms.h"
-#include "roo_comms/home_automation.h"
-#include "roo_io.h"
+#include <Arduino.h>
+#include <esp_timer.h>
+
+#include <cstring>
+#include <memory>
+
+#include "roo_comms/radio/esp_now_link.h"
 #include "roo_io/net/mac_address.h"
 
-#ifdef ROO_TESTING
-#include "roo_testing/buses/esp_now/fake_esp_now.h"
-#include "roo_testing/microcontrollers/esp32/fake_esp32.h"
-#endif
-
+using namespace roo_comms::radio;
 namespace {
-
-// Both physical boards must use the same Wi-Fi channel.
-constexpr uint8_t kWiFiChannel = 1;
-constexpr int kRelayIndex = 0;
-
-// On real hardware, replace this with the address printed by relay_device.
-// The default is the address of the fake relay used by the host emulator.
-const roo_io::MacAddress kRelayAddress(0x02, 0x00, 0x00, 0x00, 0x00, 0x02);
-
-// The parser expects at least the eight-byte roo_comms protocol identifier.
-constexpr size_t kProtocolPrefixSize = 8;
-
-#ifdef ROO_TESTING
-
-// -- EMULATOR SETUP
-//
-// roo_testing emulates one ESP32, not two independent ESP-NOW stacks. A
-// FakeEspNowDevice represents the relay at kRelayAddress. The production code
-// below still sends through roo_comms and receives through its regular
-// callback; only the peer is simulated.
-
-class FakeRelayDevice : public FakeEspNowDevice {
- public:
-  FakeRelayDevice() : FakeEspNowDevice(0x020000000002ULL) {}
-
-  void send(const void* data, size_t len) override {
-    roo::comms::DataMessage request;
-    if (len < kProtocolPrefixSize ||
-        !roo_comms::TryParsingAsHomeAutomationDataMessage(
-            static_cast<const uint8_t*>(data), len, request) ||
-        request.contents_case() !=
-            roo::comms::DataMessage::ContentsCase::kRelayRequest) {
-      Serial.println("[emulator relay] Ignoring an invalid relay request");
-      return;
-    }
-
-    const uint32_t mask = request.relay_request().mask();
-    const uint32_t write = request.relay_request().write();
-    state_ = (state_ & ~mask) | (write & mask);
-
-    Serial.printf("[emulator relay] State is now 0x%08lX\n",
-                  static_cast<unsigned long>(state_));
-
-    roo::comms::DataMessage response = {};
-
-    response.mutable_relay_response()->set_state(state_);
-    auto serialized = roo_comms::SerializeHomeAutomationDataMessage(response);
-    if (serialized.size > 0) {
-      respond(serialized.data, serialized.size);
-    }
+EspNowLink radio_link;
+NvsBlobs blobs("roo-v1-hub");
+Registry registry(blobs);
+class Events : public StationEvents {
+  void candidate(const Address& mac, const Descriptor& d,
+                 bool replacement) override {
+    Serial.printf(
+        "%s %s at %s. Verify MAC and case label, then type %s MAC CODE.\n",
+        replacement ? "Registered" : "New",
+        d.has_relay()    ? "relay"
+        : d.has_sensor() ? "sensor"
+                         : "repeater",
+        roo_io::MacAddress(mac.data()).asString().c_str(),
+        replacement ? "replace" : "pair");
   }
-
- private:
-  uint32_t state_ = 0;
-};
-
-struct Emulator {
-  FakeRelayDevice relay;
-
-  Emulator() { FakeEsp32().attachEspNowDevice(relay); }
-} emulator;
-
-// -- END EMULATOR SETUP
-
-#endif  // ROO_TESTING
-
-void OnMessageReceived(const roo_comms::Source& source, const void* data,
-                       size_t len) {
-  roo::comms::DataMessage response;
-  if (len < kProtocolPrefixSize ||
-      !roo_comms::TryParsingAsHomeAutomationDataMessage(
-          static_cast<const uint8_t*>(data), len, response)) {
-    Serial.println("Controller: received an invalid roo_comms message");
+  void enrolled(const Address& mac) override {
+    Serial.printf("Enrolled %s\n",
+                  roo_io::MacAddress(mac.data()).asString().c_str());
+  }
+  void data(const Address& mac, const Data& msg) override {
+    if (msg.has_relay_response())
+      Serial.printf("%s outputs = %lu\n",
+                    roo_io::MacAddress(mac.data()).asString().c_str(),
+                    static_cast<unsigned long>(msg.relay_response().state()));
+    else
+      Serial.printf("Reading from %s\n",
+                    roo_io::MacAddress(mac.data()).asString().c_str());
+  }
+} events;
+std::unique_ptr<Station> hub;
+void command(char* line, uint64_t now) {
+  char* state = nullptr;
+  char* verb = strtok_r(line, " ", &state);
+  if (verb == nullptr) return;
+  if (strcmp(verb, "open") == 0) {
+    hub->openHub(now);
+    Serial.println("Pairing open for two minutes.");
     return;
   }
-  if (response.contents_case() !=
-      roo::comms::DataMessage::ContentsCase::kRelayResponse) {
-    Serial.println(
-        "Controller: received a message that is not a relay response");
+  if (strcmp(verb, "cancel") == 0) {
+    hub->cancel();
     return;
   }
-
-  const std::string address = source.addr.asString();
-  Serial.printf("Controller: relay %s reports state 0x%08lX\n", address.c_str(),
-                static_cast<unsigned long>(response.relay_response().state()));
+  if (strcmp(verb, "reset-members") == 0) {
+    Serial.println(hub->reset() ? "Registry reset." : "Storage error.");
+    return;
+  }
+  char* arg = strtok_r(nullptr, " ", &state);
+  roo_io::MacAddress mac;
+  if (arg == nullptr || !mac.parseFrom(arg)) return;
+  Address addr;
+  mac.writeTo(addr.data());
+  if (strcmp(verb, "pair") == 0 || strcmp(verb, "replace") == 0) {
+    char* digits = strtok_r(nullptr, " ", &state);
+    if (digits != nullptr)
+      Serial.println(hub->approve(now, addr, digits, strlen(digits),
+                                  strcmp(verb, "replace") == 0)
+                         ? "Approved."
+                         : "Approval rejected.");
+    return;
+  }
+  Data msg;
+  auto* req = msg.mutable_relay_request();
+  if (strcmp(verb, "on") == 0 || strcmp(verb, "off") == 0) {
+    req->set_mask(1);
+    req->set_write(strcmp(verb, "on") == 0 ? 1 : 0);
+  } else if (strcmp(verb, "read") != 0)
+    return;
+  Serial.println(hub->command(now, addr, msg) ? "Request sent."
+                                              : "Cannot send request.");
 }
-
 }  // namespace
-
 void setup() {
   Serial.begin(115200);
-
-  roo_comms::Begin(roo_comms::kNormalMode);
-  roo_comms::SetWiFiChannel(kWiFiChannel);
-  roo_comms::SetReceiverFn(OnMessageReceived);
-
-  Serial.printf("Controller: requesting initial state from %s on channel %u\n",
-                kRelayAddress.asString().c_str(), kWiFiChannel);
-  const bool delivered =
-      roo_comms::RequestRelayState(roo_comms::Transport(), kRelayAddress);
-  Serial.printf("Controller: request delivery %s\n",
-                delivered ? "succeeded" : "failed");
-
-  // Delivery success above is the ESP-NOW acknowledgement. The relay's
-  // application-level response arrives separately in OnMessageReceived().
-  delay(1000);
+  if (!radio_link.begin()) return;
+  Read loaded = registry.load(true);
+  if (loaded == Read::Missing && registry.createHub(radio_link.first()))
+    loaded = Read::Ok;
+  if (loaded != Read::Ok) {
+    Serial.println("Cannot load hub registry.");
+    return;
+  }
+  hub = std::make_unique<Station>(true, registry, radio_link, events,
+                                  radio_link.first(), radio_link.count());
+  if (!hub->begin()) {
+    hub.reset();
+    return;
+  }
+  Serial.println(
+      "Commands: open, cancel, pair MAC CODE, replace MAC CODE, read MAC, on "
+      "MAC, off MAC, reset-members");
 }
-
 void loop() {
-  static bool enable_next = true;
-
-  Serial.printf("Controller: asking relay %d to turn %s\n", kRelayIndex,
-                enable_next ? "on" : "off");
-  const bool delivered = roo_comms::WriteRelay(
-      roo_comms::Transport(), kRelayAddress, kRelayIndex, enable_next);
-  Serial.printf("Controller: write delivery %s\n",
-                delivered ? "succeeded" : "failed");
-
-  enable_next = !enable_next;
-  delay(2000);
+  if (hub == nullptr) {
+    delay(10);
+    return;
+  }
+  uint64_t now = esp_timer_get_time() / 1000;
+  radio_link.service(*hub, now);
+  static char line[80];
+  static size_t used = 0;
+  static bool overflow = false;
+  while (Serial.available() > 0) {
+    char c = Serial.read();
+    if (c == '\r') continue;
+    if (c == '\n') {
+      line[used] = 0;
+      if (!overflow) command(line, now);
+      crypto::Wipe(line, sizeof(line));
+      used = 0;
+      overflow = false;
+    } else if (used + 1 < sizeof(line))
+      line[used++] = c;
+    else
+      overflow = true;
+  }
+  delay(1);
 }

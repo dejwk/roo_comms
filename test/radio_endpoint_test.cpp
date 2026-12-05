@@ -89,6 +89,20 @@ TEST(Endpoint, RelayAndLoss) {
   EXPECT_EQ(relay.status(), Status::LocalError);
   EXPECT_EQ(b.writes, 1);
 }
+// Verifies an application wake budget ends the check before its first retry.
+TEST(Endpoint, ShortWakeBudget) {
+  Credentials c;
+  Descriptor d;
+  d.mutable_repeater();
+  Memory a;
+  Endpoint terminal(false, c, d, a.j, a, a);
+  Packet p;
+  ASSERT_TRUE(terminal.probe(5, p, 50));
+  EXPECT_FALSE(terminal.poll(54, p));
+  EXPECT_EQ(terminal.status(), Status::Pending);
+  EXPECT_FALSE(terminal.poll(55, p));
+  EXPECT_EQ(terminal.status(), Status::Unconfirmed);
+}
 }  // namespace
 }  // namespace radio
 }  // namespace roo_comms

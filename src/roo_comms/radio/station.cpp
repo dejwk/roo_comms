@@ -369,23 +369,26 @@ void Station::poll(uint64_t now) {
   while (repeater_ != nullptr && repeater_->poll(now, out))
     link_.send(kBroadcast, out);
 }
-bool Station::report(uint64_t now, const Data& msg, Check check) {
+bool Station::report(uint64_t now, const Data& msg, Check check,
+                     uint16_t budget_ms) {
   auto* p = lookup(own_);
   Packet out;
   return registry_.ready() && p != nullptr &&
-         p->endpoint.report(now, msg, check, out) && sendEndpoint(*p, out);
-}
-bool Station::probe(uint64_t now) {
-  auto* p = lookup(own_);
-  Packet out;
-  return registry_.ready() && p != nullptr && p->endpoint.probe(now, out) &&
+         p->endpoint.report(now, msg, check, out, budget_ms) &&
          sendEndpoint(*p, out);
 }
-bool Station::command(uint64_t now, const Address& device, const Data& msg) {
+bool Station::probe(uint64_t now, uint16_t budget_ms) {
+  auto* p = lookup(own_);
+  Packet out;
+  return registry_.ready() && p != nullptr &&
+         p->endpoint.probe(now, out, budget_ms) && sendEndpoint(*p, out);
+}
+bool Station::command(uint64_t now, const Address& device, const Data& msg,
+                      uint16_t budget_ms) {
   auto* p = lookup(device);
   Packet out;
   return registry_.ready() && p != nullptr &&
-         p->endpoint.command(now, msg, out) && sendEndpoint(*p, out);
+         p->endpoint.command(now, msg, out, budget_ms) && sendEndpoint(*p, out);
 }
 bool Station::remove(const Address& mac) {
   cancel();

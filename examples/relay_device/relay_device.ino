@@ -1,147 +1,95 @@
-#include "Arduino.h"
-#include "WiFi.h"
-#include "roo_comms.h"
-#include "roo_comms/home_automation.h"
+#include <Arduino.h>
+#include <esp_timer.h>
 
-#ifdef ROO_TESTING
-#include "roo_testing/buses/esp_now/fake_esp_now.h"
-#include "roo_testing/microcontrollers/esp32/fake_esp32.h"
+#include <cstring>
+#include <memory>
+
+#include "roo_comms/radio/esp_now_link.h"
+
+// Provision a unique ten-digit printed code per physical board at build time.
+#ifndef ROO_DEVICE_CASE_CODE
+#define ROO_DEVICE_CASE_CODE ""
 #endif
-
+using namespace roo_comms::radio;
 namespace {
-
-// Must match kWiFiChannel in relay_controller.
-constexpr uint8_t kWiFiChannel = 1;
-constexpr int kRelayIndex = 0;
-
-// The parser expects at least the eight-byte roo_comms protocol identifier.
-constexpr size_t kProtocolPrefixSize = 8;
-
-#ifdef ROO_TESTING
-
-// -- EMULATOR SETUP
-//
-// This fake controller injects requests into the emulated ESP32 and receives
-// the responses sent by the production relay code below.
-
-class FakeRelayController : public FakeEspNowDevice {
- public:
-  FakeRelayController() : FakeEspNowDevice(0x020000000001ULL) {}
-
-  void requestState() {
-    Serial.println("[emulator controller] Requesting relay state");
-    request(0, 0);
+constexpr int kButton = 0;
+constexpr int kOutput = 2;  // Example logic output for the first relay port.
+const char kCaseCode[] = ROO_DEVICE_CASE_CODE;
+EspNowLink radio_link;
+NvsBlobs blobs("roo-v1-device");
+Registry registry(blobs);
+class Events : public StationEvents {
+  bool apply(uint32_t state) override {
+    digitalWrite(kOutput, (state & 1) != 0 ? HIGH : LOW);
+    return true;
   }
-
-  void writeRelay(int relay_idx, bool enabled) {
-    Serial.printf("[emulator controller] Asking relay %d to turn %s\n",
-                  relay_idx, enabled ? "on" : "off");
-    const uint32_t bit = uint32_t{1} << relay_idx;
-    request(bit, enabled ? bit : 0);
+  void enrolled(const Address&) override {
+    Serial.println("Enrolled with hub.");
   }
-
-  void send(const void* data, size_t len) override {
-    roo::comms::DataMessage response;
-    if (len < kProtocolPrefixSize ||
-        !roo_comms::TryParsingAsHomeAutomationDataMessage(
-            static_cast<const uint8_t*>(data), len, response) ||
-        response.contents_case() !=
-            roo::comms::DataMessage::ContentsCase::kRelayResponse) {
-      Serial.println(
-          "[emulator controller] Ignoring an invalid relay response");
-      return;
-    }
-
-    Serial.printf(
-        "[emulator controller] Relay reports state 0x%08lX\n",
-        static_cast<unsigned long>(response.relay_response().state()));
-  }
-
- private:
-  void request(uint32_t mask, uint32_t write) {
-    roo::comms::DataMessage request = {};
-
-    request.mutable_relay_request()->set_mask(mask);
-    request.mutable_relay_request()->set_write(write);
-    auto serialized = roo_comms::SerializeHomeAutomationDataMessage(request);
-    if (serialized.size > 0) {
-      respond(serialized.data, serialized.size);
-    }
-  }
-};
-
-struct Emulator {
-  FakeRelayController controller;
-
-  Emulator() { FakeEsp32().attachEspNowDevice(controller); }
-} emulator;
-
-// -- END EMULATOR SETUP
-
-#endif  // ROO_TESTING
-
-uint32_t relay_state = 0;
-
-void OnMessageReceived(const roo_comms::Source& source, const void* data,
-                       size_t len) {
-  roo::comms::DataMessage request;
-  if (len < kProtocolPrefixSize ||
-      !roo_comms::TryParsingAsHomeAutomationDataMessage(
-          static_cast<const uint8_t*>(data), len, request)) {
-    Serial.println("Relay: received an invalid roo_comms message");
-    return;
-  }
-  if (request.contents_case() !=
-      roo::comms::DataMessage::ContentsCase::kRelayRequest) {
-    Serial.println("Relay: received a message that is not a relay request");
-    return;
-  }
-
-  const uint32_t mask = request.relay_request().mask();
-  const uint32_t write = request.relay_request().write();
-  relay_state = (relay_state & ~mask) | (write & mask);
-
-  const std::string address = source.addr.asString();
-  Serial.printf("Relay: request from %s; state is 0x%08lX\n", address.c_str(),
-                static_cast<unsigned long>(relay_state));
-
-  roo::comms::DataMessage response = {};
-
-  response.mutable_relay_response()->set_state(relay_state);
-  auto serialized = roo_comms::SerializeHomeAutomationDataMessage(response);
-  if (serialized.size == 0 ||
-      !roo_comms::SendAsync(source.addr, serialized.data, serialized.size)) {
-    Serial.println("Relay: failed to enqueue the response");
-  }
-}
-
+} events;
+std::unique_ptr<Station> device;
+Descriptor descriptor;
 }  // namespace
-
 void setup() {
   Serial.begin(115200);
-
-  roo_comms::Begin(roo_comms::kNormalMode);
-  roo_comms::SetWiFiChannel(kWiFiChannel);
-  roo_comms::SetReceiverFn(OnMessageReceived);
-
-  Serial.printf("Relay: ready on channel %u; device MAC is %s\n", kWiFiChannel,
-                WiFi.macAddress().c_str());
-}
-
-void loop() {
-#ifdef ROO_TESTING
-  // Exercise the real relay callback with a read, followed by alternating
-  // writes. On hardware, relay_controller supplies these requests instead.
-  static bool first_request = true;
-  static bool enable_next = true;
-  if (first_request) {
-    emulator.controller.requestState();
-    first_request = false;
-  } else {
-    emulator.controller.writeRelay(kRelayIndex, enable_next);
-    enable_next = !enable_next;
+  pinMode(kButton, INPUT_PULLUP);
+  pinMode(kOutput, OUTPUT);
+  digitalWrite(kOutput, LOW);
+  if (!radio_link.begin() || registry.load(false) != Read::Ok) return;
+  descriptor.mutable_relay()->set_port_count(1);
+  device = std::make_unique<Station>(false, registry, radio_link, events,
+                                     radio_link.first(), radio_link.count());
+  if (!device->begin()) {
+    device.reset();
+    return;
   }
-#endif
-
-  delay(2000);
+  Serial.printf("Station MAC: %02X:%02X:%02X:%02X:%02X:%02X\n",
+                radio_link.address()[0], radio_link.address()[1],
+                radio_link.address()[2], radio_link.address()[3],
+                radio_link.address()[4], radio_link.address()[5]);
+  Serial.println(
+      "Open the hub window, then hold BOOT for two seconds. Press again to "
+      "cancel.");
+}
+void loop() {
+  if (device == nullptr) {
+    delay(10);
+    return;
+  }
+  uint64_t now = esp_timer_get_time() / 1000;
+  radio_link.service(*device, now);
+  static bool held = false, handled = false;
+  static uint64_t down = 0, next_probe = 0;
+  if (digitalRead(kButton) == LOW) {
+    if (!held) {
+      held = true;
+      handled = device->pairing();
+      down = now;
+      if (handled) device->cancel();
+    }
+    if (!handled && now - down >= 2000) {
+      handled = true;
+      Serial.println(
+          device->openDevice(now, descriptor, kCaseCode, strlen(kCaseCode))
+              ? "Searching for ready hub."
+              : "Set this board's ten-digit case code first.");
+    }
+  } else {
+    held = false;
+  }
+  if (!device->pairing() && now >= next_probe &&
+      device->endpoint(radio_link.address()) != nullptr) {
+    device->probe(now);
+    next_probe = now + 60000;
+  }
+  static Status previous = Status::Idle;
+  auto* endpoint = device->endpoint(radio_link.address());
+  if (endpoint != nullptr && endpoint->status() != previous) {
+    previous = endpoint->status();
+    if (previous == Status::PairingLost)
+      Serial.println("Hub has removed this pairing. Pair again.");
+    if (previous == Status::Unconfirmed)
+      Serial.println("No membership reply this wake.");
+  }
+  delay(1);
 }

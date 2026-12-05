@@ -53,6 +53,9 @@ class Station {
                size_t length, bool replace = false);
   /// Cancels pending commissioning, restoring the enrolled channel.
   void cancel();
+
+  /// Returns whether the local commissioning window is open.
+  bool pairing() const { return window_ != 0; }
   /// Services timeouts, retries, discovery and forwarding on monotonic
   /// milliseconds.
   void poll(uint64_t now);
@@ -61,11 +64,13 @@ class Station {
   void receive(uint64_t now, uint64_t utc, const Address& source,
                const Address& dest, uint8_t channel, const Packet& packet);
   /// Publishes an enrolled device's fresh reading immediately.
-  bool report(uint64_t now, const Data& data, Check check = Check::IfDue);
+  bool report(uint64_t now, const Data& data, Check check = Check::IfDue,
+              uint16_t budget_ms = 550);
   /// Initiates a standalone membership check.
-  bool probe(uint64_t now);
+  bool probe(uint64_t now, uint16_t budget_ms = 550);
   /// Issues a serialized hub command to the enrolled station @p device.
-  bool command(uint64_t now, const Address& device, const Data& message);
+  bool command(uint64_t now, const Address& device, const Data& message,
+               uint16_t budget_ms = 550);
   /// Exposes operation status and last recognition time for the specified
   /// device.
   const Endpoint* endpoint(const Address& device) const;

@@ -57,11 +57,13 @@ class Endpoint {
   bool restoreOutputs();
   /// Publishes a fresh sample immediately, optionally requesting membership
   /// confirmation.
-  bool report(uint64_t now, const Data& message, Check check, Packet& out);
+  bool report(uint64_t now, const Data& message, Check check, Packet& out,
+              uint16_t budget_ms = 550);
   /// Opens a standalone device membership check.
-  bool probe(uint64_t now, Packet& out);
+  bool probe(uint64_t now, Packet& out, uint16_t budget_ms = 550);
   /// Starts a hub read or write for an actuator.
-  bool command(uint64_t now, const Data& request, Packet& out);
+  bool command(uint64_t now, const Data& request, Packet& out,
+               uint16_t budget_ms = 550);
   /// Services retry times and deadlines. True supplies a packet to broadcast.
   bool poll(uint64_t now, Packet& out);
   /// Authenticates incoming data, commits accepted state, and optionally emits
@@ -78,7 +80,7 @@ class Endpoint {
   bool persist(const Journal& next);
   bool next(Kind kind, uint32_t& number);
   bool begin(uint64_t now, Kind kind, const uint8_t* body, size_t size,
-             Packet& out);
+             Packet& out, uint16_t budget_ms = 550);
   bool transmit(uint8_t attempt, Packet& out);
   bool complete(uint64_t now, const Packet& packet, const Header& h);
   bool allowed(Kind kind, const Data& msg) const;
@@ -100,6 +102,7 @@ class Endpoint {
   Kind pending_ = Kind::Probe;
   uint32_t sequence_ = 0;
   uint64_t start_ = 0;
+  uint16_t budget_ms_ = 550;
   uint8_t attempts_ = 0;
   Bytes<16> digests_[3]{};
   Bytes<12> retry_body_{};

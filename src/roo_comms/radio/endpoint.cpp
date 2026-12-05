@@ -56,9 +56,10 @@ bool Endpoint::allowed(Kind kind, const Data& msg) const {
   return msg.has_relay_response() &&
          (msg.relay_response().state() & ~valid) == 0;
 }
-bool Endpoint::report(uint64_t now, const Data& msg, Check check, Packet& out) {
+bool Endpoint::report(uint64_t now, const Data& msg, Check check, Packet& out,
+                      uint16_t budget_ms) {
   if (hub_ || !allowed(Kind::Notification, msg)) return false;
-  if (status_ == Status::Pending && now - start_ >= 550)
+  if (status_ == Status::Pending && now - start_ >= budget_ms_)
     status_ = Status::Unconfirmed;
   bool ask =
       status_ != Status::Pending &&
@@ -80,6 +81,7 @@ bool Endpoint::report(uint64_t now, const Data& msg, Check check, Packet& out) {
     checked_ = true;
     check_time_ = now;
     start_ = now;
+    budget_ms_ = budget_ms;
     pending_ = h.kind;
     sequence_ = seq;
     attempts_ = 1;
@@ -88,10 +90,11 @@ bool Endpoint::report(uint64_t now, const Data& msg, Check check, Packet& out) {
   return true;
 }
 bool Endpoint::begin(uint64_t now, Kind k, const uint8_t* body, size_t size,
-                     Packet& out) {
-  if (status_ == Status::Pending && now - start_ < 550) return false;
+                     Packet& out, uint16_t budget_ms) {
+  if (status_ == Status::Pending && now - start_ < budget_ms_) return false;
   if (!next(k, sequence_)) return false;
   start_ = now;
+  budget_ms_ = budget_ms;
   pending_ = k;
   retry_size_ = size;
   std::copy_n(body, size, retry_body_.begin());
@@ -99,20 +102,21 @@ bool Endpoint::begin(uint64_t now, Kind k, const uint8_t* body, size_t size,
   status_ = Status::Pending;
   return transmit(0, out);
 }
-bool Endpoint::probe(uint64_t now, Packet& out) {
-  if (hub_ || !begin(now, Kind::Probe, retry_body_.data(), 0, out))
+bool Endpoint::probe(uint64_t now, Packet& out, uint16_t budget_ms) {
+  if (hub_ || !begin(now, Kind::Probe, retry_body_.data(), 0, out, budget_ms))
     return false;
   checked_ = true;
   check_time_ = now;
   return true;
 }
-bool Endpoint::command(uint64_t now, const Data& msg, Packet& out) {
+bool Endpoint::command(uint64_t now, const Data& msg, Packet& out,
+                       uint16_t budget_ms) {
   Bytes<12> body;
   size_t size;
   return hub_ && allowed(Kind::RelayRequest, msg) &&
          roo_pb::Serialize(msg, body.data(), body.size(), size) ==
              roo_pb::Status::kOk &&
-         begin(now, Kind::RelayRequest, body.data(), size, out);
+         begin(now, Kind::RelayRequest, body.data(), size, out, budget_ms);
 }
 bool Endpoint::transmit(uint8_t attempt, Packet& out) {
   Header h{pending_, 0, attempt, false, credentials_.member.id, sequence_};
@@ -128,7 +132,7 @@ bool Endpoint::transmit(uint8_t attempt, Packet& out) {
 bool Endpoint::poll(uint64_t now, Packet& out) {
   if (status_ != Status::Pending) return false;
   uint64_t elapsed = now - start_;
-  if (elapsed >= 550) {
+  if (elapsed >= budget_ms_) {
     status_ = Status::Unconfirmed;
     return false;
   }
@@ -145,7 +149,7 @@ void Endpoint::sendFailed(const Packet& p) {
     status_ = Status::LocalError;
 }
 bool Endpoint::complete(uint64_t now, const Packet& p, const Header& h) {
-  if (status_ != Status::Pending || now - start_ >= 550 ||
+  if (status_ != Status::Pending || now - start_ >= budget_ms_ ||
       h.attempt >= attempts_)
     return false;
   const auto& d = digests_[h.attempt];
