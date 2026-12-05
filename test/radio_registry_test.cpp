@@ -91,19 +91,16 @@ TEST(Registry, WellFormedRollbackFailsClosed) {
   ASSERT_TRUE(hub.save(e.credentials.member.id, j));
   j.reserved[2] = 512;
   ASSERT_TRUE(hub.save(e.credentials.member.id, j));
+  auto current_first = first.values, current_second = second.values;
   first.values = enrolled_first;
   second.values = enrolled_second;
   EXPECT_EQ(hub.load(true), Read::Error);
   EXPECT_FALSE(hub.ready());
   // Two catalog changes place an older but structurally valid catalog in
   // the same bank selected by the current head.
-  first.values = enrolled_first;
-  second.values = enrolled_second;
+  first.values = current_first;
+  second.values = current_second;
   Registry fresh(records);
-  // Repair the journal from trusted live state for the next independent case.
-  ASSERT_TRUE(records.put("a010000000000",
-                          enrolled_first.at("a010000000000").data(),
-                          enrolled_first.at("a010000000000").size()));
   ASSERT_EQ(fresh.load(true), Read::Ok);
   e.device[0] = 2;
   e.credentials.member.id[0] = 2;
