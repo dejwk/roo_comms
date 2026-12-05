@@ -38,6 +38,22 @@ void ExpectWire(const Message& message,
             std::vector<uint8_t>(expected));
 }
 
+// Generated independently from the specification with Google's protobuf
+// compiler.
+TEST(Protocol, FullBenchReadingInteroperatesWithReferenceProtobuf) {
+  DataMessage msg;
+  auto* reading = msg.mutable_environmental_sensor_readings();
+  reading->set_generic_temperature_celsius(20);
+  reading->mutable_aht20()->set_temperature_celsius(21);
+  reading->mutable_aht20()->set_humidity_percent(50);
+  reading->mutable_bmp280()->set_temperature_celsius(22);
+  reading->mutable_bmp280()->set_pressure_pa(100000);
+  ExpectWire(msg,
+             {0x2a, 0x1d, 0xd,  0x0,  0x0,  0xa0, 0x41, 0x12, 0xa,  0xd, 0x0,
+              0x0,  0xa8, 0x41, 0x15, 0x0,  0x0,  0x48, 0x42, 0x1a, 0xa, 0xd,
+              0x0,  0x0,  0xb0, 0x41, 0x15, 0x0,  0x50, 0xc3, 0x47});
+}
+
 TEST(Protocol, RelayWireAndFraming) {
   DataMessage msg;
   msg.mutable_relay_request();

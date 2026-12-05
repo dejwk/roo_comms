@@ -399,6 +399,8 @@ Check interoperable byte fixtures for pairing steps and all six enrolled message
 
 Measure at least 1,000 checked reports each over a direct link and chains of one, two and three repeaters with direct shortcuts unavailable. Include branching paths, an asymmetric return path and a lost first ACK. Record completion rate, transmissions, latency percentiles and awake energy. Retain the proposed 550 ms budget only if at least 99% of nominal checks complete on each profile. Otherwise measure 750 ms and return its energy and delivery tradeoff for review. Measure flash writes at the intended reporting cadence, including sequence reservation, durable acceptance and minute probes, and qualify storage endurance for the deployment lifetime.
 
+The three-radio bench and emulator results include measured percentiles, transmit counts and terminal journal commits. [Validation report](../../validation/secure_radio/README.md)
+
 ## Caveats
 
 Initial enrollment requires a local button press, direct radio range, access to the printed case code and approval at the hub. Adding repeaters after enrollment requires no terminal visits. Group rekeying after compromise has a larger operational cost. Membership checks have no availability guarantee in the presence of radio interference or persistent resource exhaustion. The reset-recovery promise depends on retaining the hub recovery record separately from membership data.
