@@ -1,0 +1,35 @@
+#pragma once
+#include "commissioning.h"
+namespace roo_comms {
+namespace radio {
+namespace detail {
+/// Sensitive inputs for one PAKE exchange. Generate anew per approval.
+struct Scalars {
+  Bytes<32> password{};
+  Bytes<32> ephemeral{};
+  ~Scalars() { crypto::Wipe(this, sizeof(*this)); }
+};
+/// Intermediate confirmation values. Release the enrollment key only after peer
+/// confirmation.
+struct Proofs {
+  Bytes<16> key{};
+  Bytes<32> hub{};
+  Bytes<32> device{};
+  ~Proofs() { crypto::Wipe(this, sizeof(*this)); }
+};
+/// Fills a buffer from the system cryptographic RNG while the radio is active.
+bool Random(uint8_t* out, size_t size);
+/// Derives the device-specific password scalar and generates an ephemeral
+/// scalar.
+bool Start(const Bytes<4>& pin, const Address& device, Scalars& scalars);
+/// Generates the RFC 9382 uncompressed public share for the given role.
+bool Share(bool hub, const Scalars& scalars, Bytes<65>& out);
+/// Computes both confirmations for the exact shares, identities and optional
+/// AAD.
+bool Confirm(bool hub, const Scalars& scalars, const Address& hub_mac,
+             const Address& device_mac, const Bytes<65>& hub_share,
+             const Bytes<65>& device_share, const Bytes<32>* context,
+             Proofs& proofs);
+}  // namespace detail
+}  // namespace radio
+}  // namespace roo_comms

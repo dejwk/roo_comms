@@ -16,6 +16,7 @@ cc_library(
     ],
     visibility = ["//visibility:public"],
     deps = [
+        "@mbedtls",
         "@roo_pb",
         "@roo_blink",
         "@roo_collections",

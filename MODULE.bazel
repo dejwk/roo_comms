@@ -16,3 +16,5 @@ bazel_dep(name = "roo_scheduler", version = "2.4.0")
 bazel_dep(name = "roo_threads", version = "1.4.0")
 bazel_dep(name = "roo_time", version = "2.2.1")
 bazel_dep(name = "roo_transceivers", version = "1.4.0")
+
+bazel_dep(name = "mbedtls", version = "3.6.8.bcr.1")
