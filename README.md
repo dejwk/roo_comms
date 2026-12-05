@@ -1,21 +1,37 @@
 # roo_comms
 
-Communication abstractions and helpers for Roo applications.
+roo_comms connects sleeping sensors, relay actuators and a home automation hub over ESP-NOW. A terminal pairs directly with its hub once. Powered repeaters can then extend either leg of an exchange by up to three hops. [Wire specification](docs/design/proposed/secure_radio_protocol.md)
 
-## Examples
+## Run the secure protocol
 
-`relay_controller` and `relay_device` form an ESP-NOW request-response pair.
-The controller reads and toggles a relay, while the device applies each request
-and returns its current state. To run either side with its compile-guarded fake
-peer in the host emulator:
+Use the `roo_comms::radio::Station` API and the ESP32 Arduino SDK with Mbed TLS 3.x, libsodium and ESP-NOW receive metadata. The examples build with Arduino-ESP32 3.3.7. Host tests use OpenSSL and the Bazel-pinned Mbed TLS dependency.
 
-    bazel run //examples/relay_controller
-    bazel run //examples/relay_device
+1. Flash [relay_controller](examples/relay_controller/relay_controller.ino) to the hub. On first boot it creates an installation identity in NVS. On its 115200-baud serial console, enter `open`.
+2. Give each relay and repeater its own ten-digit string literal in `ROO_DEVICE_CASE_CODE` when building its sketch. Generate four random bytes per board and print the numeric value, including leading zeroes, and its station MAC on the case. For example, the manufacturing command `python3 -c 'import secrets; print(f"{secrets.randbits(32):010d}")'` produces one label value.
+3. On the [relay device](examples/relay_device/relay_device.ino), hold BOOT for two seconds. At the hub, compare the candidate MAC and role with the board in hand. Enter `pair MAC CODE` to approve it or `replace MAC CODE` for an explicitly selected replacement.
+4. Use `read MAC`, `on MAC` and `off MAC` at the hub. The result reports the logical state of GPIO 2 on the example relay board. To extend coverage, repeat the pairing procedure for each [repeater](examples/repeater/repeater.ino) while it is in direct range, then move it into position.
 
-Both examples continue running until interrupted with Ctrl-C. For physical
-hardware, flash the two sketches to separate ESP32 boards, keep their
-`kWiFiChannel` values equal, and copy the MAC printed by `relay_device` into
-`kRelayAddress` in `relay_controller`.
+## Reporting and sleep
+
+Call `EspNowLink::service` from the application loop on one task. Supply monotonic milliseconds and, when available, trusted UTC milliseconds as the third argument. UTC lets a restarted hub recover a lost final enrollment reply within its original expiry. The device and hub use monotonic deadlines during a boot. Keep a single station and registry owner per radio and NVS namespace.
+
+```cpp
+roo_comms::radio::Data reading;
+reading.mutable_environmental_sensor_readings()->set_generic_temperature_celsius(temperature);
+station.report(now_ms, reading);  // Checks on the first reporting wake and about once a minute.
+```
+
+A later reading can go out immediately while the previous check is pending. Read `station.endpoint(link.address())->status()` after enrollment. `Recognized` means the hub received the checked frame under the current pairing. `Unconfirmed` means the deadline expired. Only a verified `PairingLost` disables the terminal’s enrolled traffic. The optional final argument to `report`, `probe` and `command` sets the wake budget in milliseconds. Use `Check::None` for transmit-only samples.
+
+For deep sleep, retain `endpoint->sleepSchedule(now_ms)` in RTC memory immediately before sleeping. On wake, call `station.resumeChecks(now_ms, actual_sleep_ms, retained)` after `begin()`. Cold boots start a new check schedule. Protect the NVS recovery and pairing records as device secrets. Restoring old counter images or copying active credentials to another board requires new enrollment. Use `Station::reset()` for an intentional hub membership reset that preserves the signing identity.
+
+Applications using the earlier `Hub`, `PairableDevice` or raw `WriteRelay` helpers still select the unauthenticated protocol. Migrate both endpoints to `Station` and enroll them with their case codes. The secure station accepts only its versioned radio frames.
+
+## Coverage measurements
+
+The [coverage sensor](examples/coverage_sensor/coverage_sensor.ino) sends 1,000 checked 75-byte reports with fixed sensor values. Pair it like a relay, enter `b` on its serial console, and capture the outcome and elapsed milliseconds for each sample. Run once with a direct link and once for each chain length from one to three. Isolate the intermediate links to eliminate shortcuts. Capture radio traffic to count transmissions and use an external power monitor for awake energy. `ROO_CHECK_BUDGET_MS` defaults to 550 and can be set to 750 for the follow-up profile.
+
+The automated tests exercise 1,000 reports per topology with simulated forwarding and separate outbound and return paths. Actual RF completion rate, latency percentiles, energy and flash endurance require measurements on the intended hardware.
 
 ## Host emulation
 
@@ -31,7 +47,7 @@ follow their canonical-source headers when refreshing them.
 
 ## Protocol buffers
 
-Messages use `roo_pb` 0.2.0 and require C++17 and `roo_io` 2.4.0 or newer.
+Messages use `roo_pb` 1.0.0 and require C++17 and `roo_io` 2.4.0 or newer.
 Hub adapters use the `roo_pb` descriptor API from `roo_transceivers` 1.3.0.
 The generated `src/comms.pb.h` is checked in for Arduino and PlatformIO builds.
 Regenerate it from any working directory with:
@@ -44,7 +60,7 @@ The default generator path is a sibling `roo_pb` checkout. Generation requires
 Python 3.11+ and clang-format. Field storage limits live in
 `proto/comms.roo_pb.toml`; device descriptor payloads remain bounded to 128 bytes.
 
-This migration changes the C++ message API. Types now live in `roo::comms`
+Types live in `roo::comms`
 (for example, `roo::comms::DataMessage`). Use getters, setters, and mutable
 submessages instead of nanopb fields and union discriminators:
 
@@ -52,13 +68,12 @@ submessages instead of nanopb fields and union discriminators:
 roo::comms::DataMessage message;
 message.mutable_relay_request()->set_mask(1);
 message.mutable_relay_request()->set_write(1);
-auto packet = roo_comms::SerializeHomeAutomationDataMessage(message);
+station.command(now_ms, relay_mac, message);
 ```
 
 Read oneof selection with `contents_case()` and the generated `ContentsCase`
 enum. Optional scalar presence uses methods such as `has_temperature_celsius()`.
-The protobuf field numbers, ESP-NOW prefixes, and persisted descriptor encoding
-are unchanged, so existing devices and stored pairings remain wire compatible.
+The enrolled header carries the sequence ID. The serialized protobuf contains only application data.
 
 Run the protocol regression tests and compile the examples against a local
 `roo_pb` checkout with:
