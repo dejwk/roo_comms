@@ -116,6 +116,21 @@ TEST(Registry, WellFormedRollbackFailsClosed) {
   EXPECT_EQ(hub.load(true, Registry::Source::RestoredOrUnknown), Read::Error);
   EXPECT_FALSE(hub.ready());
 }
+TEST(Registry, FailedHeadCommitKeepsPreviousNonceReservation) {
+  MemoryBlobs first, second, heads;
+  WitnessedBlobs records(first, second, heads);
+  const uint8_t prior[] = {7}, proposed[] = {9};
+  ASSERT_TRUE(records.put("journal", prior, sizeof(prior)));
+  heads.fail = "journal";
+  EXPECT_FALSE(records.put("journal", proposed, sizeof(proposed)));
+  std::vector<uint8_t> v;
+  ASSERT_EQ(records.read("journal", v), Read::Ok);
+  EXPECT_EQ(v, std::vector<uint8_t>{7});
+  heads.fail.clear();
+  ASSERT_TRUE(records.put("journal", proposed, sizeof(proposed)));
+  ASSERT_EQ(records.read("journal", v), Read::Ok);
+  EXPECT_EQ(v, std::vector<uint8_t>{9});
+}
 TEST(Registry, ReopensDurableRooPrefsRecordsOnEmulatedEsp32) {
   ASSERT_EQ(nvs_flash_init(), ESP_OK);
   PreferenceBlobs a("v1-test-a"), b("v1-test-b"), h("v1-test-head");
