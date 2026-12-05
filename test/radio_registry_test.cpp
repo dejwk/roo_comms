@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <nvs_flash.h>
 
 #include <string>
 
@@ -72,6 +73,7 @@ TEST(Registry, WellFormedRollbackFailsClosed) {
   Registry hub(records);
   ASSERT_TRUE(hub.createHub(3));
   auto initial_first = first.values, initial_second = second.values;
+  auto initial_heads = heads.values;
   Entry e{};
   e.channel = 3;
   e.device[0] = 1;
@@ -87,18 +89,50 @@ TEST(Registry, WellFormedRollbackFailsClosed) {
   Journal j;
   j.reserved[2] = 256;
   ASSERT_TRUE(hub.save(e.credentials.member.id, j));
+  j.reserved[2] = 512;
+  ASSERT_TRUE(hub.save(e.credentials.member.id, j));
   first.values = enrolled_first;
   second.values = enrolled_second;
   EXPECT_EQ(hub.load(true), Read::Error);
   EXPECT_FALSE(hub.ready());
+  // Two catalog changes place an older but structurally valid catalog in
+  // the same bank selected by the current head.
+  first.values = enrolled_first;
+  second.values = enrolled_second;
+  Registry fresh(records);
+  // Repair the journal from trusted live state for the next independent case.
+  ASSERT_TRUE(records.put("a010000000000",
+                          enrolled_first.at("a010000000000").data(),
+                          enrolled_first.at("a010000000000").size()));
+  ASSERT_EQ(fresh.load(true), Read::Ok);
+  e.device[0] = 2;
+  e.credentials.member.id[0] = 2;
+  ASSERT_TRUE(fresh.install(e, false));
   first.values = initial_first;
   second.values = initial_second;
   EXPECT_EQ(hub.load(true), Read::Error);
   EXPECT_FALSE(hub.ready());
   // A full flash restore also rolls back the heads. Its origin must be
   // supplied independently by the restore tool before enabling any radio.
+  heads.values = initial_heads;
   EXPECT_EQ(hub.load(true, Registry::Source::RestoredOrUnknown), Read::Error);
   EXPECT_FALSE(hub.ready());
+}
+TEST(Registry, ReopensDurableRooPrefsRecordsOnEmulatedEsp32) {
+  ASSERT_EQ(nvs_flash_init(), ESP_OK);
+  PreferenceBlobs a("v1-test-a"), b("v1-test-b"), h("v1-test-head");
+  WitnessedBlobs records(a, b, h);
+  Registry hub(records);
+  ASSERT_TRUE(hub.createHub(3));
+  Registry restarted(records);
+  ASSERT_EQ(restarted.load(true), Read::Ok);
+  EXPECT_EQ(restarted.identity().seed, hub.identity().seed);
+  std::vector<uint8_t> v;
+  ASSERT_EQ(records.read("identity1", v), Read::Ok);
+  v.front() ^= 1;
+  ASSERT_TRUE(a.put("identity1", v.data(), v.size()));
+  EXPECT_EQ(restarted.load(true), Read::Error);
+  EXPECT_FALSE(restarted.ready());
 }
 }  // namespace
 }  // namespace radio
