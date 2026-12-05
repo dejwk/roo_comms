@@ -1,6 +1,8 @@
 #include <Arduino.h>
 #include <esp_sleep.h>
+#include <esp_system.h>
 #include <esp_timer.h>
+#include <sys/time.h>
 
 #include "roo_comms/radio/esp_now_link.h"
 
@@ -9,11 +11,21 @@ namespace {
 EspNowLink radio;
 struct BenchLink : Link {
   unsigned transmissions = 0;
+  uint32_t last_sequence = 0;
+  bool last_checked = false;
   Address address() const override { return radio.address(); }
   bool tune(uint8_t ch) override { return radio.tune(ch); }
   bool send(const Address& target, const Packet& p) override {
     bool ok = radio.send(target, p);
-    if (ok && p.bytes[3] == 'C') ++transmissions;
+    if (ok && p.bytes[3] == 'C') {
+      ++transmissions;
+      if (p.bytes[6] == unsigned(Kind::Notification)) {
+        last_checked = p.bytes[7] != 0;
+        last_sequence = 0;
+        for (unsigned i = 16; i < 20; ++i)
+          last_sequence = (last_sequence << 8) | p.bytes[i];
+      }
+    }
     return ok;
   }
 } bench_link;
@@ -30,7 +42,30 @@ struct Events : StationEvents {
 PreferenceBlobs primary("radio-bench"), alternate("radio-bench-b"),
     heads("radio-bench-h");
 WitnessedBlobs storage(primary, alternate, heads);
-Registry members(storage);
+struct CountingStore : Blobs {
+  unsigned saves = 0;
+  Read read(const char* key, std::vector<uint8_t>& out) override {
+    return storage.read(key, out);
+  }
+  bool put(const char* key, const void* bytes, size_t size) override {
+    bool ok = storage.put(key, bytes, size);
+    if (ok && (key[0] == 'a' || key[0] == 'b')) ++saves;
+    return ok;
+  }
+  void erase(const char* key) override { storage.erase(key); }
+} counters;
+Registry members(counters);
+RTC_DATA_ATTR SleepSchedule retained{};
+RTC_DATA_ATTR int64_t sleep_start_us = 0;
+RTC_DATA_ATTR unsigned wakes_left = 0;
+bool sleep_run = false, sleep_sent = false;
+uint64_t sent_at = 0;
+int64_t wallUs() {
+  timeval t{};
+  gettimeofday(&t, nullptr);
+  return int64_t(t.tv_sec) * 1000000 + t.tv_usec;
+}
+
 std::unique_ptr<Station> station;
 Descriptor role;
 bool via = false, measuring = false;
@@ -67,6 +102,13 @@ bool command(char* cmd, uint64_t now) {
     return station->begin();
   }
   if (!station) return false;
+  if (!strcmp(cmd, "sleep-run")) {
+    if (!station->endpoint(radio.address())) return false;
+    wakes_left = 14;
+    sleep_run = true;
+    sleep_sent = false;
+    return true;
+  }
   if (!strcmp(cmd, "open")) return station->openHub(now);
   if (!strncmp(cmd, "join ", 5))
     return station->openDevice(now, role, cmd + 5, strlen(cmd + 5));
@@ -99,7 +141,25 @@ bool command(char* cmd, uint64_t now) {
 }  // namespace
 void setup() {
   Serial.begin(115200);
-  Serial.println(radio.begin() ? "READY" : "RADIO_ERROR");
+  if (!radio.begin()) {
+    Serial.println("RADIO_ERROR");
+    return;
+  }
+  if (esp_reset_reason() == ESP_RST_DEEPSLEEP &&
+      esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER &&
+      wakes_left > 0) {
+    char name[] = "sensor";
+    uint64_t now = esp_timer_get_time() / 1000;
+    if (command(name, now)) {
+      auto elapsed = wallUs() - sleep_start_us;
+      if (elapsed >= 0) station->resumeChecks(now, elapsed / 1000, retained);
+      sleep_run = true;
+    }
+  } else {
+    retained = {};
+    wakes_left = 0;
+  }
+  Serial.println("READY");
 }
 void loop() {
   uint64_t now = esp_timer_get_time() / 1000;
@@ -123,6 +183,32 @@ void loop() {
     }
     station->poll(now);
     auto* ep = station->endpoint(radio.address());
+    if (sleep_run && ep) {
+      if (!sleep_sent) {
+        sent_at = now;
+        sleep_sent = station->report(
+            now, sample(), wakes_left == 14 ? Check::Now : Check::IfDue);
+        if (!sleep_sent) {
+          Serial.println("SLEEP_ERROR");
+          sleep_run = false;
+        }
+      } else if (now - sent_at >= 50 && ep->status() != Status::Pending) {
+        Serial.printf("WAKE,%u,%lu,%u,%u,%u\n", wakes_left,
+                      (unsigned long)bench_link.last_sequence,
+                      bench_link.last_checked, counters.saves,
+                      unsigned(ep->status()));
+        if (--wakes_left == 0) {
+          sleep_run = false;
+          Serial.println("SLEEP_DONE");
+        } else {
+          retained = ep->sleepSchedule(now);
+          Serial.flush();
+          sleep_start_us = wallUs();
+          esp_sleep_enable_timer_wakeup(5000000);
+          esp_deep_sleep_start();
+        }
+      }
+    }
     if (measuring && ep && ep->status() != Status::Pending) {
       Serial.printf("ROW,%u,%lu\n", unsigned(ep->status()),
                     (unsigned long)(now - start_ms));
