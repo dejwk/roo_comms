@@ -103,6 +103,59 @@ TEST(Station, CommissionAndRecover) {
   ASSERT_TRUE(boot.begin());
   EXPECT_EQ(boot.endpoint(dl.mac)->status(), Status::PairingLost);
 }
+// Drop each direct commissioning flight once, separately, including the
+// broadcast discovery and its ready response. Use a single approval per run.
+TEST(Station, PacketLossAtEachCommissioningFlight) {
+  for (unsigned loss = 0; loss < 8; ++loss) {
+    SCOPED_TRACE(loss);
+    testing::MemoryBlobs hb, db;
+    Registry hr(hb), dr(db);
+    ASSERT_TRUE(hr.createHub(3));
+    ASSERT_EQ(dr.load(false, Registry::Source::CurrentInstallation), Read::Ok);
+    std::deque<Air> bus;
+    TestLink hl(1, bus), dl(2, bus);
+    Events he, de;
+    Station hub(true, hr, hl, he, 1, 3), dev(false, dr, dl, de, 1, 3);
+    ASSERT_TRUE(hub.begin());
+    ASSERT_TRUE(dev.begin());
+    Descriptor role;
+    role.mutable_sensor();
+    ASSERT_TRUE(hub.openHub(0));
+    ASSERT_TRUE(dev.openDevice(1, role, "0000000042", 10));
+    bool lost = false, approved = false;
+    for (unsigned time = 1; time < 25001 && !de.pairs; time += 50) {
+      hub.poll(time);
+      dev.poll(time);
+      while (!bus.empty()) {
+        auto a = bus.front();
+        bus.pop_front();
+        bool from_hub = a.source == hl.mac;
+        if (a.channel != (from_hub ? dl : hl).channel) continue;
+        Commission m;
+        ASSERT_TRUE(Decode(a.packet, m));
+        const bool broadcast = a.dest == Address{255, 255, 255, 255, 255, 255};
+        // 0 is broadcast Discover, 1 is Ready, 2 is unicast Discover.
+        unsigned flight = m.step == Step::Discover ? (broadcast ? 0 : 2)
+                          : m.step == Step::Ready  ? 1
+                                                   : unsigned(m.step) + 1;
+        if (!lost && flight == loss) {
+          lost = true;
+          continue;
+        }
+        (from_hub ? dev : hub)
+            .receive(time, 0, a.source, a.dest, a.channel, a.packet);
+      }
+      if (he.candidates && !approved) {
+        ASSERT_TRUE(hub.approve(time, dl.mac, "0000000042", 10));
+        approved = true;
+      }
+    }
+    EXPECT_TRUE(lost);
+    EXPECT_EQ(he.candidates, 1);
+    EXPECT_EQ(he.pairs, 1);
+    EXPECT_EQ(de.pairs, 1);
+  }
+}
 // Power fails after the hub commits a replacement but before the terminal
 // sees Enroll. Only an independently current clock can revive that receipt.
 TEST(Station, LostEnrollmentAcrossHubRestart) {
