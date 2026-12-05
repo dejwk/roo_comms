@@ -21,6 +21,8 @@ enum Mode {
 /// Packet source information.
 struct Source {
   roo_io::MacAddress addr;
+  roo_io::MacAddress destination{};
+  uint8_t channel = 0;
 };
 
 /// Callback type for received payloads.

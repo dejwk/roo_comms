@@ -1,0 +1,112 @@
+#pragma once
+#include <memory>
+#include <vector>
+
+#include "registry.h"
+#include "repeater.h"
+namespace roo_comms {
+namespace radio {
+/// Local ESP-NOW operations used by the single-task protocol driver.
+class Link {
+ public:
+  virtual ~Link() = default;
+  /// Returns the active station MAC.
+  virtual Address address() const = 0;
+  /// Selects one locally permitted channel.
+  virtual bool tune(uint8_t channel) = 0;
+  /// Enqueues a direct unicast or broadcast on the currently selected channel.
+  virtual bool send(const Address& target, const Packet& packet) = 0;
+};
+/// Application hooks. Run on the caller's task and defer reentrant station
+/// mutations.
+class StationEvents {
+ public:
+  virtual ~StationEvents() = default;
+  /// Presents the MAC, descriptor, and replacement status for explicit
+  /// approval.
+  virtual void candidate(const Address&, const Descriptor&, bool) {}
+  /// Reports accepted sensor data or a completed relay query to the
+  /// application.
+  virtual void data(const Address&, const Data&) {}
+  /// Applies and, on restart, reconciles the local relay output state.
+  virtual bool apply(uint32_t) { return false; }
+  /// Reports that credentials were installed.
+  virtual void enrolled(const Address&) {}
+};
+/// Single-task radio driver for a hub, terminal or paired repeater.
+class Station {
+ public:
+  /// Uses an already loaded registry and the local regulatory channel range.
+  Station(bool hub, Registry& registry, Link& link, StationEvents& events,
+          uint8_t first, uint8_t count);
+  ~Station();
+  /// Loads enrolled endpoints and restores any local actuator target.
+  bool begin();
+  /// Opens the hub admission window after user interaction.
+  bool openHub(uint64_t now);
+  /// Begins discovery after a local button press. Supply the device's
+  /// provisioned printed code.
+  bool openDevice(uint64_t now, const Descriptor& descriptor,
+                  const char* digits, size_t length);
+  /// Approves the displayed candidate. Replacement needs explicit consent.
+  bool approve(uint64_t now, const Address& device, const char* digits,
+               size_t length, bool replace = false);
+  /// Cancels pending commissioning, restoring the enrolled channel.
+  void cancel();
+  /// Services timeouts, retries, discovery and forwarding on monotonic
+  /// milliseconds.
+  void poll(uint64_t now);
+  /// Supplies exact radio metadata. UTC milliseconds may be zero when
+  /// unavailable.
+  void receive(uint64_t now, uint64_t utc, const Address& source,
+               const Address& dest, uint8_t channel, const Packet& packet);
+  /// Publishes an enrolled device's fresh reading immediately.
+  bool report(uint64_t now, const Data& data, Check check = Check::IfDue);
+  /// Initiates a standalone membership check.
+  bool probe(uint64_t now);
+  /// Issues a serialized hub command to the enrolled station @p device.
+  bool command(uint64_t now, const Address& device, const Data& message);
+  /// Exposes operation status and last recognition time for the specified
+  /// device.
+  const Endpoint* endpoint(const Address& device) const;
+  /// Removes an enrollment and any active approval for it.
+  bool remove(const Address& device);
+  /// Performs an explicit hub registry reset, retaining recovery identity.
+  bool reset();
+
+ private:
+  struct Peer;
+  struct Candidate;
+  struct Attempt;
+  bool attach(const Entry& entry);
+  Peer* lookup(const Address& device) const;
+  bool sendEndpoint(Peer& peer, const Packet& p);
+  void commission(uint64_t now, uint64_t utc, const Address& from,
+                  const Address& dest, uint8_t channel, const Packet& p,
+                  const Commission& m);
+  void scan(uint64_t now);
+  void restoreChannel();
+  bool legal(uint8_t channel) const;
+  bool hub_;
+  Registry& registry_;
+  Link& link_;
+  StationEvents& events_;
+  uint8_t first_;
+  uint8_t count_;
+  uint64_t window_ = 0;
+  uint64_t scan_due_ = 0;
+  uint8_t scanned_ = 0;
+  uint8_t tuned_ = 0;
+  bool selected_ = false;
+  Bytes<4> pin_{};
+  Discovery discovery_;
+  Packet discover_;
+  Address own_{};
+  std::vector<std::unique_ptr<Peer>> peers_;
+  std::vector<std::unique_ptr<Candidate>> candidates_;
+  std::unique_ptr<Attempt> local_;
+  std::unique_ptr<Repeater> repeater_;
+  AbsenceResponder absence_;
+};
+}  // namespace radio
+}  // namespace roo_comms

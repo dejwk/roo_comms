@@ -22,6 +22,12 @@ class EnrollmentStore {
 /// using monotonic milliseconds.
 class Enrollment {
  public:
+  ~Enrollment() { cancel(); }
+  Enrollment() = default;
+  Enrollment(const Enrollment&) = delete;
+  Enrollment& operator=(const Enrollment&) = delete;
+  /// True while the exchange can still progress.
+  bool active() const { return active_; }
   /// Drop an outstanding session and erase ephemeral secrets.
   void cancel();
   /// Starts the selected device's unicast discovery and human approval wait.

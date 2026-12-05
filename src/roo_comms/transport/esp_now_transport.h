@@ -71,7 +71,9 @@ class EspNowTransport {
   void ackSent(const roo_io::MacAddress& addr, bool success);
 
   /// Must be called by the ESP-NOW receive callback.
-  void onDataRecv(const roo_io::MacAddress& addr, const void* data, size_t len);
+  void onDataRecv(const roo_io::MacAddress& addr, const void* data, size_t len,
+                  const roo_io::MacAddress& destination = {},
+                  uint8_t channel = 0);
 
  private:
   struct Outbox {
