@@ -43,7 +43,7 @@ cc_test(
 cc_test(
     name = "radio_frame_test",
     size = "small",
-    srcs = ["test/radio_frame_test.cpp"],
+    srcs = glob(["test/radio*_test.cpp"]),
     deps = [
         ":roo_comms",
         "@googletest//:gtest_main",
