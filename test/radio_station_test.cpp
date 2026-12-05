@@ -280,6 +280,31 @@ TEST(Station, TerminalResetPreservesItsOnlyRepeater) {
   advance(60000);
   EXPECT_EQ(sensor.endpoint(sl.mac)->status(), Status::PairingLost);
 }
+TEST(Station, UntrustedRestoreSuppressesAbsenceFromAnAlreadyRunningHub) {
+  testing::MemoryBlobs hb;
+  Registry hr(hb);
+  ASSERT_TRUE(hr.createHub(3));
+  std::deque<Air> bus;
+  TestLink link(1, bus);
+  Events events;
+  Station hub(true, hr, link, events, 1, 3);
+  ASSERT_TRUE(hub.begin());
+  Packet check;
+  Member unknown{};
+  Header header{Kind::Probe, 0, 0, false, unknown.id, 1};
+  ASSERT_TRUE(
+      Seal(hr.identity().network, unknown, header, nullptr, 0, nullptr, check));
+  Address broadcast;
+  broadcast.fill(255);
+  hub.receive(10, 0, Address{2}, broadcast, 3, check);
+  ASSERT_EQ(bus.size(), 1u);
+  bus.clear();
+  ASSERT_EQ(hr.load(true, Registry::Source::RestoredOrUnknown), Read::Error);
+  hub.receive(10000, 0, Address{2}, broadcast, 3, check);
+  hub.poll(10001);
+  EXPECT_TRUE(bus.empty());
+  EXPECT_FALSE(hub.openHub(10002));
+}
 }  // namespace
 }  // namespace radio
 }  // namespace roo_comms

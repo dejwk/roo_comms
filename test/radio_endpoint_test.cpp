@@ -140,10 +140,15 @@ TEST(Endpoint, ShortWakeBudget) {
 TEST(Endpoint, FourCoverageProfiles) {
   Credentials c;
   Descriptor sensor;
-  sensor.mutable_sensor();
+  sensor.mutable_sensor()->set_has_aht20(true);
+  sensor.mutable_sensor()->set_has_bmp280(true);
   Data msg;
-  msg.mutable_environmental_sensor_readings()->set_generic_temperature_celsius(
-      18);
+  auto* reading = msg.mutable_environmental_sensor_readings();
+  reading->set_generic_temperature_celsius(20);
+  reading->mutable_aht20()->set_temperature_celsius(21);
+  reading->mutable_aht20()->set_humidity_percent(50);
+  reading->mutable_bmp280()->set_temperature_celsius(22);
+  reading->mutable_bmp280()->set_pressure_pa(100000);
   for (int hops = 0; hops <= 3; ++hops) {
     Memory a, b;
     Endpoint terminal(false, c, sensor, a.j, a, a),
@@ -157,12 +162,14 @@ TEST(Endpoint, FourCoverageProfiles) {
       uint64_t time = 60000ULL * i;
       Packet p, ack, unused;
       ASSERT_TRUE(terminal.report(time, msg, Check::Now, p));
+      ASSERT_EQ(p.size, 75u);
       for (auto& relay : forward) {
         ASSERT_TRUE(relay->receive(time, p));
         time += 15;
         ASSERT_TRUE(relay->poll(time, p));
       }
       ASSERT_TRUE(hub.receive(time, p, ack));
+      ASSERT_EQ(ack.size, 44u);
       for (auto& relay : reverse) {
         ASSERT_TRUE(relay->receive(time, ack));
         time += 15;
