@@ -33,9 +33,9 @@ ESP-NOW broadcasts reach listening devices on the same radio channel within rang
 
 One **hub** owns the membership registry. A **terminal** is a sensor or actuator. A **repeater** rebroadcasts a frame so the next receiver can hear it. The **hop count** counts repeater transmissions already made. A frame forwarded by three repeaters has crossed four radio links. Each leg of an exchange starts at zero.
 
-Each terminal and repeater generates its own **pairing key** on first startup. The owner can copy its ten decimal digits onto the enclosure or retrieve them locally over Serial. The device keeps the key across enrollments. The hub needs it only while approving a pairing.
+Each terminal and repeater generates its own **pairing key** on first startup. The owner can copy its ten decimal digits onto the enclosure or [retrieve them over Serial](#local-recovery-over-serial) with a short press of the pairing button during cold startup. The device keeps the key across enrollments. The hub needs it only while approving a pairing.
 
-**Pairing** starts when the operator opens pairing mode on the intended hub, then presses the button on the nearby device. The device presents its Wi-Fi station MAC and a **descriptor** describing its role and capabilities. The operator selects that candidate, enters its pairing key on the hub and approves it. A password-authenticated exchange proves both sides know the key without transmitting it.
+**Pairing** starts when the operator opens pairing mode on the intended hub, then holds the same button on the nearby device for two seconds. The device presents its Wi-Fi station MAC and a **descriptor** describing its role and capabilities. The operator selects that candidate, enters its pairing key on the hub and approves it. A password-authenticated exchange proves both sides know the key without transmitting it.
 
 Each successful enrollment creates a fresh **pairing ID** and **root key** shared by the device and hub. The ID identifies the enrollment on air. The root protects ordinary traffic. Repeaters enroll in their own role and receive the shared network forwarding key. Adding one leaves terminals paired to the same hub. Terminals also pin the hub's long-lived public signing key so they can recognize it even after it has forgotten their individual secrets.
 
@@ -93,18 +93,17 @@ Pairing, unpairing, a hub registry reset and a lost acknowledgment all preserve 
 
 #### Local recovery over Serial
 
-The owner initiates recovery by connecting a trusted 115200-baud serial console and powering on or manually resetting the terminal or repeater. **Scheduled timer wakes skip recovery entirely**, even with the button held. There is no prompt, added delay or application Serial output on the normal measurement path.
+The terminal or repeater uses its **existing pairing button** for both recovery and enrollment. Connect a trusted serial console at 115200 baud. Leave the button released while powering on or manually resetting the device. This also works when the pairing button is BOOT. Holding GPIO0 low through reset on the original ESP32 selects the [serial bootloader](https://docs.espressif.com/projects/esptool/en/latest/esp32/advanced-topics/boot-mode-selection.html).
 
-Choose the startup behavior to match the board.
+Once the key is ready, keep the radio off and print `Tap for pairing key or hold for 2 seconds to pair`. Allow two seconds from the prompt to **begin** a press before continuing with reporting or sleep. **Scheduled timer wakes skip this window entirely.** They add no recovery delay and never print the key.
 
-| Button wiring | Owner action | Firmware behavior on power-on or manual reset |
-| --- | --- | --- |
-| Dedicated button that is safe to hold at reset | Hold the button while applying power or resetting. Release it once the key appears. | Sample the button as soon as the input is configured. Remember the request while loading or generating the key. If released at startup, continue immediately. |
-| BOOT button that selects the boot mode | Leave BOOT released through reset. When Serial shows `Press BOOT for pairing key`, press it once. | After the key is ready, keep the radio off and defer reporting and sleep for up to **two seconds** from the prompt. Continue on the first press or at timeout. |
+| Pairing button action | Device response |
+| --- | --- |
+| Tap during the startup window | If the owner releases the button in under two seconds, print the station MAC and committed pairing key once. Finish transmitting the line before sleeping. |
+| Hold for two seconds | Start [pairing](#discovery-and-approval) without printing the key. Ignore the release. A new press cancels pairing. |
+| No press during the startup window | Resume normal operation. Subsequent short presses cannot reveal the key. |
 
-On the original ESP32, holding GPIO0 low through reset selects the [serial bootloader](https://docs.espressif.com/projects/esptool/en/latest/esp32/advanced-topics/boot-mode-selection.html). The explicit startup window gives the owner time to react even if a normal sensor wake lasts only milliseconds.
-
-On a recovery request, print the station MAC and committed **pairing key** once and finish transmitting the line before sleeping. Without a request, continue without printing the key.
+Measure the hold from the start of the debounced press, even if the startup window expires while the button is down. For example, a press at 1.8 seconds and release at 2.1 seconds is a tap. Waiting for release before printing prevents a long press from exposing the key.
 
 | State at startup | After showing the key |
 | --- | --- |
@@ -112,7 +111,7 @@ On a recovery request, print the station MAC and committed **pairing key** once 
 | New or unpaired | Keep the committed key available for the first enrollment. Wait for a separate pairing action. |
 | Pairing lost | Preserve the lost status. The owner can use the recovered key to pair again. |
 
-Readout is local and works with the hub offline. It never opens a pairing window, rotates a key, clears an enrollment or resets a counter. Consume the startup press until release, even if held past the usual long-press threshold. Resume normal operation without waiting for release. Only a subsequent long press can start pairing. A cache miss alone never authorizes disclosure.
+Readout is local and works with the hub offline. It never opens a pairing window, rotates a key, clears an enrollment or resets a counter. A cache miss alone never authorizes disclosure.
 
 Treat this as a deliberate disclosure to someone with physical access. Keep the key out of automatic startup output, remote consoles, crash reports and ordinary logs. The hub masks keypad entry and clears the digits after approval, failure, cancellation or expiry. It cannot recover the device's key later. [OWASP logging guidance](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude)
 
@@ -455,7 +454,7 @@ Follow the [C++ authoring guidance](../../../.github/instructions/general-cpp-co
 | Proposed commit | Deliverable and validation |
 | --- | --- |
 | Encode protected radio frames | Add independent wire fixtures for every kind, protobuf bodies, immutable-header authentication, signed status and bounded parsing. |
-| Generate and retain each device’s pairing key | Exercise first boot, interrupted commit, read errors, cache damage, timer wakes with zero pairing key reads even after RTC cache loss, and explicit key replacement using emulated NVS. Test startup readout in paired, unpaired and lost states, including a dedicated button held through reset, BOOT inside and outside the two-second window, and a press held past the pairing threshold. Verify that an ordinary reset without a press, timer wakes and hub logs never emit the key. |
+| Generate and retain each device’s pairing key | Exercise first boot, interrupted commit, read errors, cache damage, timer wakes with zero pairing key reads even after RTC cache loss, and explicit key replacement using emulated NVS. Test startup readout in paired, unpaired and lost states, including a tap spanning the end of the startup window. Verify that a two-second hold starts pairing without disclosing the key and that cancellation never triggers readout. Verify that an ordinary reset without a press, timer wakes and hub logs never emit the key. |
 | Implement discovery and approved pairing | Add device button and hub approval examples, SPAKE2 test vectors, pairing key fixtures covering leading zeros, both endpoints and out-of-range input, MAC substitution and failed-confirmation tests, direct channel discovery, cancellation, lost-confirmation retries and reset-safe storage. |
 | Add periodic membership checks | Verify five-minute, custom and manual-only schedules across deep sleep. Exercise piggybacked and standalone probes, a lost return packet, reset classes, invalid replies and signing limits. Document sleep outcomes. |
 | Forward through three repeaters | Deliver the repeater example and topology tests covering chains, loops, diamonds and different return paths. |
