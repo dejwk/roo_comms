@@ -26,7 +26,7 @@ bool Encode(const Commission& message, Packet& wire);
 /// Parses and bounds direct commissioning frames. Callers check source and
 /// session.
 bool Decode(const Packet& wire, Commission& message);
-/// Parses the printed ten-digit code to its four big-endian bytes.
+/// Parses the ten-digit pairing key to its four big-endian bytes.
 bool ParseCode(const char* digits, size_t length, Bytes<4>& value);
 /// Tracks all ready hubs observed on a complete regulatory channel sweep.
 class Discovery {

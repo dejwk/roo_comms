@@ -45,7 +45,7 @@ class Station {
   /// Opens the hub admission window after user interaction.
   bool openHub(uint64_t now);
   /// Begins discovery after a local button press. Supply the device's
-  /// provisioned printed code.
+  /// ten-digit pairing key.
   bool openDevice(uint64_t now, const Descriptor& descriptor,
                   const char* digits, size_t length);
   /// Approves the displayed candidate. Replacement needs explicit consent.

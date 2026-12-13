@@ -29,6 +29,16 @@ TEST(Commissioning, Wire) {
     EXPECT_FALSE(Decode(p, out));
   }
 }
+
+// Verifies the ten digits from the specification recover the original key
+// bytes.
+TEST(Commissioning, PairingKeyExample) {
+  Bytes<4> key;
+  ASSERT_TRUE(ParseCode("0019088743", 10, key));
+  EXPECT_EQ(key, (Bytes<4>{0x01, 0x23, 0x45, 0x67}));
+  EXPECT_FALSE(ParseCode("001 908 8743", 12, key));
+}
+
 // Verifies leading zeroes, both numeric boundaries, and source-bound discovery.
 TEST(Commissioning, CodeAndDiscovery) {
   Bytes<4> pin;

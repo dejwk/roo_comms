@@ -6,7 +6,7 @@
 
 #include "roo_comms/radio/esp_now_link.h"
 
-// Provision a unique ten-digit printed code per physical board at build time.
+// Provision a unique ten-digit pairing key per physical board at build time.
 #ifndef ROO_DEVICE_CASE_CODE
 #define ROO_DEVICE_CASE_CODE ""
 #endif
@@ -17,7 +17,7 @@ using namespace roo_comms::radio;
 namespace {
 constexpr int kButton = 0;
 
-const char kCaseCode[] = ROO_DEVICE_CASE_CODE;
+const char kPairingKey[] = ROO_DEVICE_CASE_CODE;
 EspNowLink radio_link;
 PreferenceBlobs primary("roo-v1-device"), alternate("roo-v1-device-b"),
     heads("roo-v1-device-h");
@@ -73,9 +73,9 @@ void loop() {
     if (!handled && now - down >= 2000) {
       handled = true;
       Serial.println(
-          device->openDevice(now, descriptor, kCaseCode, strlen(kCaseCode))
+          device->openDevice(now, descriptor, kPairingKey, strlen(kPairingKey))
               ? "Searching for ready hub."
-              : "Set this board's ten-digit case code first.");
+              : "Set this board's ten-digit pairing key first.");
     }
   } else {
     held = false;

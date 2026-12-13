@@ -7,8 +7,8 @@ roo_comms connects sleeping sensors, relay actuators and a home automation hub o
 Use the `roo_comms::radio::Station` API and the ESP32 Arduino SDK with Mbed TLS 3.x, libsodium and ESP-NOW receive metadata. The examples build with Arduino-ESP32 3.3.7. Host tests use OpenSSL and the Bazel-pinned Mbed TLS dependency.
 
 1. Flash [relay_controller](examples/relay_controller/relay_controller.ino) to the hub. On first boot it creates an installation identity in NVS. On its 115200-baud serial console, enter `open`.
-2. Give each relay and repeater its own ten-digit string literal in `ROO_DEVICE_CASE_CODE` when building its sketch. Generate four random bytes per board and print the numeric value, including leading zeroes, and its station MAC on the case. For example, the manufacturing command `python3 -c 'import secrets; print(f"{secrets.randbits(32):010d}")'` produces one label value.
-3. On the [relay device](examples/relay_device/relay_device.ino), hold BOOT for two seconds. At the hub, compare the candidate MAC and role with the board in hand. Enter `pair MAC CODE` to approve it or `replace MAC CODE` for an explicitly selected replacement.
+2. Supply each terminal and repeater with a ten-digit **pairing key**. The example sketches currently take a string literal in `ROO_DEVICE_CASE_CODE` at build time. Generate one per board with `python3 -c 'import secrets; print(f"{secrets.randbits(32):010d}")'` and keep a copy beside its station MAC. The [proposed startup and recovery flow](docs/design/proposed/secure_radio_protocol.md#pairing-key-generation-and-storage) describes on-device generation and local Serial recovery.
+3. On the [relay device](examples/relay_device/relay_device.ino), hold BOOT for two seconds. At the hub, compare the candidate MAC and role with the board in hand. Enter `pair MAC PAIRING_KEY` to approve it or `replace MAC PAIRING_KEY` for an explicitly selected replacement.
 4. Use `read MAC`, `on MAC` and `off MAC` at the hub. The result reports the logical state of GPIO 2 on the example relay board. To extend coverage, repeat the pairing procedure for each [repeater](examples/repeater/repeater.ino) while it is in direct range, then move it into position.
 
 ## Reporting and sleep
@@ -27,7 +27,7 @@ The [sleeping sensor example](examples/sleeping_sensor/sleeping_sensor.ino) send
 
 For deep sleep, retain `endpoint->sleepSchedule(now_ms)` in RTC memory immediately before sleeping. Only after an ESP32 deep-sleep reset with the expected timer wake, call `station.resumeChecks(now_ms, actual_sleep_ms, retained)` after `begin()`. The call consumes the RTC checkpoint and resumes the unused notification reservation. Discard RTC state on every other reset. Cold boots start a new check schedule. Protect the NVS recovery and pairing records as device secrets. Restoring old counter images or copying active credentials to another board requires new enrollment. Use `Station::reset()` for an intentional terminal reset that preserves the signing identity and enrolled repeaters. Keep the two roo_prefs payload collections and their authoritative head collection private. A raw full-flash restore requires a fresh identity and new enrollment.
 
-Applications using the earlier `Hub`, `PairableDevice` or raw `WriteRelay` helpers still select the unauthenticated protocol. Migrate both endpoints to `Station` and enroll them with their case codes. The secure station accepts only its versioned radio frames.
+Applications using the earlier `Hub`, `PairableDevice` or raw `WriteRelay` helpers still select the unauthenticated protocol. Migrate both endpoints to `Station` and enroll them with their pairing keys. The secure station accepts only its versioned radio frames.
 
 ## Coverage measurements
 

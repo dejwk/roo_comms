@@ -18,7 +18,8 @@ class Events : public StationEvents {
   void candidate(const Address& mac, const Descriptor& d,
                  bool replacement) override {
     Serial.printf(
-        "%s %s at %s. Verify MAC and case label, then type %s MAC CODE.\n",
+        "%s %s at %s. Verify the MAC, then enter the pairing key with %s MAC "
+        "PAIRING_KEY.\n",
         replacement ? "Registered" : "New",
         d.has_relay()    ? "relay"
         : d.has_sensor() ? "sensor"
@@ -100,8 +101,8 @@ void setup() {
     return;
   }
   Serial.println(
-      "Commands: open, cancel, pair MAC CODE, replace MAC CODE, read MAC, on "
-      "MAC, off MAC, reset-members");
+      "Commands: open, cancel, pair MAC PAIRING_KEY, replace MAC PAIRING_KEY, "
+      "read MAC, on MAC, off MAC, reset-members");
 }
 void loop() {
   if (hub == nullptr) {

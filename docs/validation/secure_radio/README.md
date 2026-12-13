@@ -19,7 +19,7 @@ After the hub reset its terminal registry, the repeater checked its own membersh
 
 ## Reproducing the bench
 
-Build the UART fixture for one board per role. It uses no display, relay outputs or physical sensor peripherals. The run used UART0 at 115200 baud and an isolated 64 KiB NVS partition. Use a fresh test installation to reproduce the direct baseline. The Python driver opens the hub window, supplies fresh case codes to the simulated devices and enters the matching codes over the hub's local UART. Production commissioning requires operator approval. [Firmware fixture](../../../test/hardware/radio_bench.ino) · [Serial driver](../../../test/hardware/run_bench.py)
+Build the UART fixture for one board per role. It uses no display, relay outputs or physical sensor peripherals. The run used UART0 at 115200 baud and an isolated 64 KiB NVS partition. Use a fresh test installation to reproduce the direct baseline. The Python driver opens the hub window, supplies fresh pairing keys to the simulated devices and enters the matching keys over the hub's local UART. Production commissioning requires operator approval. [Firmware fixture](../../../test/hardware/radio_bench.ino) · [Serial driver](../../../test/hardware/run_bench.py)
 
 ```sh
 python3 test/hardware/run_bench.py HUB_SERIAL SENSOR_SERIAL REPEATER_SERIAL NEW_OUTPUT_DIRECTORY
