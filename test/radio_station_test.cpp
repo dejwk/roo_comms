@@ -51,7 +51,7 @@ TEST(Station, CommissionAndRecover) {
   std::deque<Air> bus;
   TestLink hl(1, bus), dl(2, bus);
   Events he, de;
-  Station hub(true, hr, hl, he, 1, 3), dev(false, dr, dl, de, 1, 3);
+  Station hub(true, hr, hl, he, 1, 3), dev(false, dr, dl, de, 1, 3, 12500);
   ASSERT_TRUE(hub.begin());
   ASSERT_TRUE(dev.begin());
   Descriptor role;
@@ -95,9 +95,11 @@ TEST(Station, CommissionAndRecover) {
   drain(40002);
   EXPECT_EQ(he.samples, 2);
   EXPECT_EQ(dev.endpoint(dl.mac)->status(), Status::Recognized);
+  EXPECT_FALSE(dev.endpoint(dl.mac)->checkDue(52499));
+  EXPECT_TRUE(dev.endpoint(dl.mac)->checkDue(52500));
   ASSERT_TRUE(hub.reset());
-  ASSERT_TRUE(dev.probe(40100));
-  drain(40101);
+  ASSERT_TRUE(dev.probe(52500));
+  drain(52501);
   EXPECT_EQ(dev.endpoint(dl.mac)->status(), Status::PairingLost);
   Station boot(false, dr, dl, de, 1, 3);
   ASSERT_TRUE(boot.begin());

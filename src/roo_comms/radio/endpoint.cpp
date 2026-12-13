@@ -5,14 +5,16 @@
 namespace roo_comms {
 namespace radio {
 Endpoint::Endpoint(bool hub, const Credentials& c, const Descriptor& d,
-                   const Journal& j, JournalStore& store, Delivery& sink)
+                   const Journal& j, JournalStore& store, Delivery& sink,
+                   uint32_t check_interval_ms)
     : hub_(hub),
       credentials_(c),
       cipher_(credentials_.network, credentials_.member),
       descriptor_(d),
       journal_(j),
       store_(store),
-      sink_(sink) {
+      sink_(sink),
+      check_interval_ms_(check_interval_ms) {
   std::copy_n(j.reserved, 6, cursor_);
   if (j.lost != 0) status_ = Status::PairingLost;
 }
@@ -63,14 +65,19 @@ bool Endpoint::allowed(Kind kind, const Data& msg) const {
   return msg.has_relay_response() &&
          (msg.relay_response().state() & ~valid) == 0;
 }
+bool Endpoint::checkDue(uint64_t now) const {
+  return !hub_ && !failed_ && journal_.lost == 0 &&
+         status_ != Status::Pending && check_interval_ms_ != 0 &&
+         now >= next_check_;
+}
+
 bool Endpoint::report(uint64_t now, const Data& msg, Check check, Packet& out,
                       uint16_t budget_ms) {
   if (hub_ || !allowed(Kind::Notification, msg)) return false;
   if (status_ == Status::Pending && now - start_ >= budget_ms_)
     status_ = Status::Unconfirmed;
-  bool ask =
-      status_ != Status::Pending &&
-      (check == Check::Now || (check == Check::IfDue && now >= next_check_));
+  const bool ask = (check == Check::Now && status_ != Status::Pending) ||
+                   (check == Check::IfDue && checkDue(now));
   Bytes<206> body;
   size_t size;
   uint32_t seq;
@@ -82,7 +89,7 @@ bool Endpoint::report(uint64_t now, const Data& msg, Check check, Packet& out,
   if (!cipher_.seal(h, body.data(), size, nullptr, out)) return false;
   if (ask) {
     if (!Fingerprint(credentials_.network, out, digests_[0])) return false;
-    next_check_ = now + 60000;
+    next_check_ = now + check_interval_ms_;
     signature_checks_ = 0;
     start_ = now;
     budget_ms_ = budget_ms;
@@ -109,7 +116,7 @@ bool Endpoint::begin(uint64_t now, Kind k, const uint8_t* body, size_t size,
 bool Endpoint::probe(uint64_t now, Packet& out, uint16_t budget_ms) {
   if (hub_ || !begin(now, Kind::Probe, retry_body_.data(), 0, out, budget_ms))
     return false;
-  next_check_ = now + 60000;
+  next_check_ = now + check_interval_ms_;
   signature_checks_ = 0;
   return true;
 }
@@ -147,9 +154,10 @@ bool Endpoint::poll(uint64_t now, Packet& out) {
 SleepSchedule Endpoint::sleepSchedule(uint64_t now) const {
   uint64_t left = now >= next_check_ ? 0 : next_check_ - now;
   constexpr unsigned i = static_cast<unsigned>(Kind::Notification);
-  SleepSchedule state{credentials_.member.id,
-                      static_cast<uint32_t>(std::min<uint64_t>(left, 60000)),
-                      cursor_[i], journal_.reserved[i]};
+  SleepSchedule state{
+      credentials_.member.id,
+      static_cast<uint32_t>(std::min<uint64_t>(left, check_interval_ms_)),
+      check_interval_ms_, cursor_[i], journal_.reserved[i]};
   if (hub_ || failed_ || journal_.lost ||
       !crypto::Hash(reinterpret_cast<const uint8_t*>(&state),
                     offsetof(SleepSchedule, checksum), state.checksum))
@@ -165,7 +173,8 @@ void Endpoint::resumeChecks(uint64_t now, uint64_t asleep_ms,
   if (!can_resume_) return;
   can_resume_ = false;
   if (hub_ || status_ != Status::Idle ||
-      kept.pairing != credentials_.member.id || kept.remaining_ms > 60000 ||
+      kept.pairing != credentials_.member.id ||
+      kept.remaining_ms > kept.interval_ms ||
       kept.reserved != journal_.reserved[i] || kept.cursor > kept.reserved ||
       kept.reserved - kept.cursor >= 256 ||
       !crypto::Hash(reinterpret_cast<const uint8_t*>(&kept),
@@ -173,6 +182,8 @@ void Endpoint::resumeChecks(uint64_t now, uint64_t asleep_ms,
       checksum != kept.checksum)
     return;
   cursor_[i] = kept.cursor;
+  // A new cadence starts on the next report without wasting the reservation.
+  if (kept.interval_ms != check_interval_ms_) return;
   next_check_ =
       now +
       (asleep_ms >= kept.remaining_ms ? 0 : kept.remaining_ms - asleep_ms);

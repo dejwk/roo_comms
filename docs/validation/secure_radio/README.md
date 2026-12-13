@@ -1,6 +1,6 @@
 # Secure radio validation
 
-The physical bench used one ESP32-S3 Makerfabs board as the hub, one ESP32 as a synthetic environmental sensor and one ESP32 as a paired repeater. All three were close together, on channel 3 in ESP-NOW long-range mode. The terminal first enrolled directly. The repeater enrolled later, with its own code. The sensor kept its original pairing. Measurements were taken December 5–6, 2026 with Arduino-ESP32 3.3.7 and the ESP-IDF 5.5 SDK libraries.
+The physical bench used one ESP32-S3 Makerfabs board as the hub, one ESP32 as a synthetic environmental sensor and one ESP32 as a paired repeater. All three were close together, on channel 3 in ESP-NOW long-range mode. The terminal first enrolled directly. The repeater enrolled later, with its own pairing key. The sensor kept its original pairing. Measurements were taken December 5–6, 2026 with Arduino-ESP32 3.3.7 and the ESP-IDF 5.5 SDK libraries.
 
 ## Delivery within the 550 ms receive window
 
@@ -13,7 +13,7 @@ Each observation started with a fresh 75-byte report and ended on receipt of its
 
 ## Deep sleep, counters and reset
 
-After the first 1,000 reports the terminal was reconstructed with its NVS records intact. It skipped the unused tail through 1024 and started at 1025. It then entered actual five-second ESP32 timer sleep between reports. Across 14 reporting wakes it used sequences 1025 through 1038. Reports 1 and 13 requested membership confirmation and both succeeded. All 13 scheduled wakes logged zero terminal journal commits. The first row’s six commits are cumulative since the original boot, including enrollment and the direct run. This trace counts logical journal commits. It does not instrument physical sector erases. [Wake observations](sleep.csv)
+After the first 1,000 reports the terminal was reconstructed with its NVS records intact. It skipped the unused tail through 1024 and started at 1025. It then entered actual five-second ESP32 timer sleep between reports. Across 14 reporting wakes it used sequences 1025 through 1038. The bench explicitly uses a one-minute check interval to fit two checks in 14 wakes. The application default is now five minutes. Reports 1 and 13 requested membership confirmation and both succeeded. All 13 scheduled wakes logged zero terminal journal commits. The first row’s six commits are cumulative since the original boot, including enrollment and the direct run. This trace counts logical journal commits. It does not instrument physical sector erases. [Wake observations](sleep.csv)
 
 After the hub reset its terminal registry, the repeater checked its own membership first and received a positive receipt. The sensor subsequently checked via that repeater and accepted the original hub's signed absence. No re-enrollment or direct radio shortcut was used.
 

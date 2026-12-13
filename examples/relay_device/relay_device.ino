@@ -63,7 +63,7 @@ void loop() {
   uint64_t now = esp_timer_get_time() / 1000;
   radio_link.service(*device, now);
   static bool held = false, handled = false;
-  static uint64_t down = 0, next_probe = 0;
+  static uint64_t down = 0;
   if (digitalRead(kButton) == LOW) {
     if (!held) {
       held = true;
@@ -81,13 +81,11 @@ void loop() {
   } else {
     held = false;
   }
-  if (!device->pairing() && now >= next_probe &&
-      device->endpoint(radio_link.address()) != nullptr) {
-    device->probe(now);
-    next_probe = now + 60000;
-  }
   static Status previous = Status::Idle;
-  auto* endpoint = device->endpoint(radio_link.address());
+  const Endpoint* endpoint = device->endpoint(radio_link.address());
+  if (!device->pairing() && endpoint != nullptr && endpoint->checkDue(now)) {
+    device->probe(now);
+  }
   if (endpoint != nullptr && endpoint->status() != previous) {
     previous = endpoint->status();
     if (previous == Status::PairingLost)

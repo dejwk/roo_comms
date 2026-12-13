@@ -18,8 +18,10 @@ Call `EspNowLink::service` from the application loop on one task. Supply monoton
 ```cpp
 roo_comms::radio::Data reading;
 reading.mutable_environmental_sensor_readings()->set_generic_temperature_celsius(temperature);
-station.report(now_ms, reading);  // Checks on the first reporting wake and about once a minute.
+station.report(now_ms, reading);  // Checks on the first reporting wake and every five minutes by default.
 ```
+
+The optional final `Station` constructor argument sets the local check interval in milliseconds. For a one-minute cadence, pass `60000` after the channel count. Zero disables scheduled checks. `Check::Now` and `probe()` explicitly request a receipt and restart the interval. Powered devices can call `endpoint->checkDue(now_ms)` after servicing the station to decide when to probe. A changed interval takes effect on the first eligible report after wake.
 
 A later reading can go out immediately while the previous check is pending. Read `station.endpoint(link.address())->status()` after enrollment. `Recognized` means the hub received the checked frame under the current pairing. `Unconfirmed` means the deadline expired. Only a verified `PairingLost` disables the terminal’s enrolled traffic. The optional final argument to `report`, `probe` and `command` sets the wake budget in milliseconds. Use `Check::None` for transmit-only samples.
 

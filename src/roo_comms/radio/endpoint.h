@@ -33,11 +33,15 @@ enum class Status {
 };
 enum class Check { None, IfDue, Now };
 
+/// Default time between membership checks, measured from the last attempt.
+constexpr uint32_t kDefaultCheckIntervalMs = 5 * 60 * 1000;
+
 /// Single-use RTC checkpoint. Capture only after the last send before sleep.
 /// Never restore a backup of this structure.
 struct SleepSchedule {
   Bytes<8> pairing{};
   uint32_t remaining_ms = 0;
+  uint32_t interval_ms = 0;
   uint32_t cursor = 0;
   uint32_t reserved = 0;
   Bytes<32> checksum{};
@@ -58,14 +62,20 @@ class Delivery {
 class Endpoint {
  public:
   /// Restores credentials and durable counters. The supplied store and sink
-  /// must outlive the endpoint.
+  /// must outlive the endpoint. Set @p check_interval_ms to zero to disable
+  /// scheduled checks while keeping explicit requests available.
   Endpoint(bool hub, const Credentials& credentials,
            const Descriptor& descriptor, const Journal& restored,
-           JournalStore& store, Delivery& sink);
+           JournalStore& store, Delivery& sink,
+           uint32_t check_interval_ms = kDefaultCheckIntervalMs);
   Endpoint(const Endpoint&) = delete;
   Endpoint& operator=(const Endpoint&) = delete;
   /// Restores the saved output target on a relay after reboot.
   bool restoreOutputs();
+  /// Reports whether a terminal is due for a scheduled report check or probe.
+  /// Poll the endpoint first to expire any pending exchange.
+  bool checkDue(uint64_t now) const;
+
   /// Publishes a fresh sample immediately, optionally requesting membership
   /// confirmation.
   bool report(uint64_t now, const Data& message, Check check, Packet& out,
@@ -116,6 +126,7 @@ class Endpoint {
   uint32_t cursor_[6]{};
   bool can_resume_ = true;
   bool failed_ = false;
+  uint32_t check_interval_ms_;
   uint64_t next_check_ = 0;
   uint8_t signature_checks_ = 0;
   uint64_t recognized_at_ = 0;

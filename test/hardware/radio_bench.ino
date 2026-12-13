@@ -97,8 +97,11 @@ bool command(char* cmd, uint64_t now) {
       role.mutable_sensor()->set_has_aht20(true);
       role.mutable_sensor()->set_has_bmp280(true);
     }
+    // Fit two checks into the 14-wake bench run.
+    constexpr uint32_t kBenchCheckIntervalMs = 60000;
     station = std::make_unique<Station>(hub, members, bench_link, events,
-                                        radio.first(), radio.count());
+                                        radio.first(), radio.count(),
+                                        kBenchCheckIntervalMs);
     return station->begin();
   }
   if (!station) return false;

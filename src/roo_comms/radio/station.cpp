@@ -27,7 +27,8 @@ struct Station::Peer : JournalStore, Delivery {
         events(station.events_),
         mac(entry.device),
         pairing(entry.credentials.member.id),
-        endpoint(station.hub_, entry.credentials, role, j, *this, *this) {}
+        endpoint(station.hub_, entry.credentials, role, j, *this, *this,
+                 station.check_interval_ms_) {}
   bool save(const Journal& j) override { return registry.save(pairing, j); }
   void deliver(const Data& d) override { events.data(mac, d); }
   bool apply(uint32_t state) override { return events.apply(state); }
@@ -66,13 +67,14 @@ struct Station::Candidate {
   std::unique_ptr<Attempt> attempt;
 };
 Station::Station(bool hub, Registry& r, Link& link, StationEvents& events,
-                 uint8_t first, uint8_t count)
+                 uint8_t first, uint8_t count, uint32_t check_interval_ms)
     : hub_(hub),
       registry_(r),
       link_(link),
       events_(events),
       first_(first),
-      count_(count) {}
+      count_(count),
+      check_interval_ms_(check_interval_ms) {}
 Station::~Station() { crypto::Wipe(pin_.data(), pin_.size()); }
 bool Station::legal(uint8_t ch) const {
   return ch >= first_ && ch < first_ + count_;

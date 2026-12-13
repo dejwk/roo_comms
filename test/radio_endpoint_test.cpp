@@ -195,30 +195,72 @@ TEST(Endpoint, DescriptorPermissions) {
   Packet p;
   EXPECT_FALSE(terminal.report(1, msg, Check::None, p));
 }
-// Verifies an ordinary deep-sleep wake can publish without opening an early ACK
-// window.
-TEST(Endpoint, MinuteCadenceAcrossSleep) {
-  Credentials c;
+// Verifies an explicitly configured one-minute check across a timer wake.
+TEST(Endpoint, CustomCadenceAcrossSleep) {
+  Credentials c{};
   Descriptor sensor;
   sensor.mutable_sensor();
-  Memory a;
+  Memory memory;
   Data msg;
   msg.mutable_environmental_sensor_readings();
-  Packet p;
-  Endpoint first(false, c, sensor, a.j, a, a);
-  ASSERT_TRUE(first.report(10, msg, Check::IfDue, p));
+  Packet packet;
+  Endpoint first(false, c, sensor, memory.j, memory, memory, 60000);
+  ASSERT_TRUE(first.report(10, msg, Check::IfDue, packet));
   auto kept = first.sleepSchedule(510);
   EXPECT_EQ(kept.remaining_ms, 59500u);
-  Endpoint wake(false, c, sensor, a.j, a, a);
+  Endpoint wake(false, c, sensor, memory.j, memory, memory, 60000);
   wake.resumeChecks(2, 4500, kept);
-  Header h;
-  ASSERT_TRUE(wake.report(2, msg, Check::IfDue, p));
-  ASSERT_TRUE(Inspect(c.network, p, h));
-  EXPECT_FALSE(h.check);
-  ASSERT_TRUE(wake.report(55002, msg, Check::IfDue, p));
-  ASSERT_TRUE(Inspect(c.network, p, h));
-  EXPECT_TRUE(h.check);
+  Header header;
+  ASSERT_TRUE(wake.report(55001, msg, Check::IfDue, packet));
+  ASSERT_TRUE(Inspect(c.network, packet, header));
+  EXPECT_FALSE(header.check);
+  ASSERT_TRUE(wake.report(55002, msg, Check::IfDue, packet));
+  ASSERT_TRUE(Inspect(c.network, packet, header));
+  EXPECT_TRUE(header.check);
 }
+
+// Verifies that changing the interval preserves the active nonce reservation
+// and that a manual probe restarts the configured interval.
+TEST(Endpoint, ChangeCadenceAndRequestExplicitChecks) {
+  Credentials c{};
+  Descriptor sensor;
+  sensor.mutable_sensor();
+  Memory memory;
+  Data sample;
+  sample.mutable_environmental_sensor_readings();
+  Packet packet;
+  Header header;
+  Endpoint first(false, c, sensor, memory.j, memory, memory);
+  ASSERT_TRUE(first.report(0, sample, Check::IfDue, packet));
+  auto retained = first.sleepSchedule(550);
+  Endpoint manual(false, c, sensor, memory.j, memory, memory, 0);
+  manual.resumeChecks(0, 4450, retained);
+  EXPECT_FALSE(manual.checkDue(300000));
+  ASSERT_TRUE(manual.report(300000, sample, Check::IfDue, packet));
+  ASSERT_TRUE(Inspect(c.network, packet, header));
+  EXPECT_FALSE(header.check);
+  EXPECT_EQ(header.sequence, 2u);
+  ASSERT_TRUE(manual.report(300001, sample, Check::Now, packet));
+  ASSERT_TRUE(Inspect(c.network, packet, header));
+  EXPECT_TRUE(header.check);
+  retained = manual.sleepSchedule(300551);
+  Endpoint longer(false, c, sensor, memory.j, memory, memory, 900000);
+  longer.resumeChecks(0, 4450, retained);
+  EXPECT_TRUE(longer.checkDue(0));
+  ASSERT_TRUE(longer.report(0, sample, Check::IfDue, packet));
+  ASSERT_TRUE(Inspect(c.network, packet, header));
+  EXPECT_EQ(header.sequence, 4u);
+  EXPECT_TRUE(header.check);
+  ASSERT_TRUE(longer.probe(1000, packet));
+  retained = longer.sleepSchedule(1550);
+  EXPECT_EQ(retained.remaining_ms, 899450u);
+  Endpoint wake(false, c, sensor, memory.j, memory, memory, 900000);
+  wake.resumeChecks(0, 4450, retained);
+  EXPECT_FALSE(wake.checkDue(894999));
+  EXPECT_TRUE(wake.checkDue(895000));
+}
+
+// Verifies one check per 60 five-second reports across deep-sleep resets.
 TEST(Endpoint, ScheduledWakesConsumeOneReservationAndColdBootSkipsTheTail) {
   Credentials c{};
   Descriptor d;
@@ -231,11 +273,11 @@ TEST(Endpoint, ScheduledWakesConsumeOneReservationAndColdBootSkipsTheTail) {
   Header h;
   for (unsigned wake = 0; wake < 270; ++wake) {
     Endpoint sensor(false, c, d, memory.j, memory, memory);
-    if (wake) sensor.resumeChecks(0, 5000, retained);
+    if (wake != 0) sensor.resumeChecks(0, 5000, retained);
     ASSERT_TRUE(sensor.report(0, sample, Check::IfDue, packet));
     ASSERT_TRUE(Inspect(c.network, packet, h));
     EXPECT_EQ(h.sequence, wake + 1);
-    EXPECT_EQ(h.check, wake % 12 == 0);
+    EXPECT_EQ(h.check, wake % 60 == 0);
     retained = sensor.sleepSchedule(0);
   }
   EXPECT_EQ(memory.commits, 2u);

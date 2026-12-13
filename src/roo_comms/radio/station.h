@@ -37,8 +37,11 @@ class StationEvents {
 class Station {
  public:
   /// Uses an already loaded registry and the local regulatory channel range.
+  /// The terminal's @p check_interval_ms sets the cadence for Check::IfDue and
+  /// Endpoint::checkDue(). Zero selects manual checks only.
   Station(bool hub, Registry& registry, Link& link, StationEvents& events,
-          uint8_t first, uint8_t count);
+          uint8_t first, uint8_t count,
+          uint32_t check_interval_ms = kDefaultCheckIntervalMs);
   ~Station();
   /// Loads enrolled endpoints and restores any local actuator target.
   bool begin();
@@ -103,6 +106,7 @@ class Station {
   StationEvents& events_;
   uint8_t first_;
   uint8_t count_;
+  uint32_t check_interval_ms_;
   uint64_t window_ = 0;
   uint64_t scan_due_ = 0;
   uint8_t scanned_ = 0;
