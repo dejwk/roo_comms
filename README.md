@@ -1,13 +1,16 @@
 # roo_comms
 
-roo_comms connects sleeping sensors, relay actuators and a home automation hub over ESP-NOW. A terminal pairs directly with its hub once. Powered repeaters can then extend either leg of an exchange by up to three hops. [Wire specification](docs/design/proposed/secure_radio_protocol.md)
+roo_comms connects sleeping sensors, relay actuators and a home automation hub over ESP-NOW. A terminal pairs directly with its hub once. Powered repeaters can then extend either leg of an exchange by up to three hops.
+
+- The [protocol and architecture specification](docs/secure_radio_protocol.md) defines wire version 1, pairing, delivery, sleep and recovery.
+- The [implementation design and plan](docs/design/proposed/secure_radio_protocol.md) tracks work to meet the specification, including fixed frame lengths and on-device key generation.
 
 ## Run the secure protocol
 
 Use the `roo_comms::radio::Station` API and the ESP32 Arduino SDK with Mbed TLS 3.x, libsodium and ESP-NOW receive metadata. The examples build with Arduino-ESP32 3.3.7. Host tests use OpenSSL and the Bazel-pinned Mbed TLS dependency.
 
 1. Flash [relay_controller](examples/relay_controller/relay_controller.ino) to the hub. On first boot it creates an installation identity in NVS. On its 115200-baud serial console, enter `open`.
-2. Supply each terminal and repeater with a ten-digit **pairing key**. The example sketches currently take a string literal in `ROO_DEVICE_CASE_CODE` at build time. Generate one per board with `python3 -c 'import secrets; print(f"{secrets.randbits(32):010d}")'` and keep a copy beside its station MAC. The [proposed startup and recovery flow](docs/design/proposed/secure_radio_protocol.md#pairing-key-generation-and-storage) describes on-device generation and local Serial recovery.
+2. Supply each terminal and repeater with a ten-digit **pairing key**. The example sketches currently take a string literal in `ROO_DEVICE_CASE_CODE` at build time. Generate one per board with `python3 -c 'import secrets; print(f"{secrets.randbits(32):010d}")'` and keep a copy beside its station MAC. The specification describes [on-device key generation](docs/secure_radio_protocol.md#pairing-key-generation-and-storage) and [local Serial recovery](docs/secure_radio_protocol.md#local-recovery-over-serial) for devices that support them.
 3. On the [relay device](examples/relay_device/relay_device.ino), hold BOOT for two seconds. At the hub, compare the candidate MAC and role with the board in hand. Enter `pair MAC PAIRING_KEY` to approve it or `replace MAC PAIRING_KEY` for an explicitly selected replacement.
 4. Use `read MAC`, `on MAC` and `off MAC` at the hub. The result reports the logical state of GPIO 2 on the example relay board. To extend coverage, repeat the pairing procedure for each [repeater](examples/repeater/repeater.ino) while it is in direct range, then move it into position.
 
