@@ -85,7 +85,7 @@ The same firmware image can provision a batch of devices. At startup each termin
 
 1. **Scheduled wake.** A routine report uses the enrollment root. Skip the pairing key lookup entirely, even when its RTC cache is empty. If a local action requests pairing during that wake, reuse the four key bytes in retained RTC RAM only after confirming a deep-sleep timer wake and validating the record version, station MAC and checksum. A cache miss defers the NVS read until the key is needed.
 2. **Cold boot or requested key missing from cache.** Read one versioned record containing the station MAC and four key bytes from a private `roo_prefs` collection in NVS. A valid record repopulates the RTC cache. Discard retained state on reset causes other than the expected timer wake. On a read error, malformed record or MAC mismatch, report a local fault and block commissioning and key display. Preserve any valid enrollment.
-3. **First startup.** Only a confirmed missing record permits generation. Draw four uniformly random bytes with `esp_fill_random()` while a hardware entropy source is active. On ESP32 use the first Wi-Fi startup for this draw, then turn the radio off before the recovery prompt. Check the [SPAKE2 scalar](#pairing-exchange) once and redraw in the negligible zero-scalar case. Commit the entire record synchronously, then cache and expose the key. If the commit fails, discard the candidate and reread NVS before retrying. Never derive a key from the MAC, boot time or a fleet-wide constant. [ESP-IDF random number generation](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/system/random.html)
+3. **First startup.** Only a confirmed missing record permits generation. Draw four uniformly random bytes with `esp_fill_random()` while a hardware entropy source is active. On ESP32 use the first Wi-Fi startup for this draw, then turn the radio off before local readout. Check the [SPAKE2 scalar](#pairing-exchange) once and redraw in the negligible zero-scalar case. Commit the entire record synchronously, then cache and expose the key. If the commit fails, discard the candidate and reread NVS before retrying. Never derive a key from the MAC, boot time or a fleet-wide constant. [ESP-IDF random number generation](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/system/random.html)
 
 Interpret the four bytes as an unsigned big-endian integer. Display ten decimal digits with leading zeros, grouped three, three and four for readability. For example, `01 23 45 67` displays as **001 908 8743**. The keypad accepts exactly ten ASCII digits from `0000000000` through `4294967295` inclusive and supplies the spacing. Zero is a valid key value. The device's MAC and the authenticated transcript distinguish devices whose random keys happen to coincide.
 
@@ -93,9 +93,26 @@ Pairing, unpairing, a hub registry reset and a lost acknowledgment all preserve 
 
 #### Local recovery over Serial
 
-To recover the pairing key without the printed copy, connect a trusted serial console to the terminal or repeater at 115200 baud and reset it. At the cold-start prompt, press the pairing button twice within two seconds. Wait for the application prompt before pressing a button that also selects the boot mode.
+The owner initiates recovery by connecting a trusted 115200-baud serial console and powering on or manually resetting the terminal or repeater. **Scheduled timer wakes skip recovery entirely**, even with the button held. There is no prompt, added delay or application Serial output on the normal measurement path.
 
-Only after the double press does the device print its station MAC and **Pairing key** once on the local port. Two short presses leave radio pairing closed. A long press remains the separate action for opening pairing. The cold-start prompt expires after two seconds, with the radio off during the wait. Use the reset and wake causes to skip the prompt, wait and application Serial output on scheduled timer wakes. A cache miss never authorizes disclosure.
+Choose the startup behavior to match the board.
+
+| Button wiring | Owner action | Firmware behavior on power-on or manual reset |
+| --- | --- | --- |
+| Dedicated button that is safe to hold at reset | Hold the button while applying power or resetting. Release it once the key appears. | Sample the button as soon as the input is configured. Remember the request while loading or generating the key. If released at startup, continue immediately. |
+| BOOT button that selects the boot mode | Leave BOOT released through reset. When Serial shows `Press BOOT for pairing key`, press it once. | After the key is ready, keep the radio off and defer reporting and sleep for up to **two seconds** from the prompt. Continue on the first press or at timeout. |
+
+On the original ESP32, holding GPIO0 low through reset selects the [serial bootloader](https://docs.espressif.com/projects/esptool/en/latest/esp32/advanced-topics/boot-mode-selection.html). The explicit startup window gives the owner time to react even if a normal sensor wake lasts only milliseconds.
+
+On a recovery request, print the station MAC and committed **pairing key** once and finish transmitting the line before sleeping. Without a request, continue without printing the key.
+
+| State at startup | After showing the key |
+| --- | --- |
+| Already paired | Resume normal operation with the same hub, pairing ID, traffic keys and durable counter reservations. Apply the usual cold-boot rule for unused sequence numbers. |
+| New or unpaired | Keep the committed key available for the first enrollment. Wait for a separate pairing action. |
+| Pairing lost | Preserve the lost status. The owner can use the recovered key to pair again. |
+
+Readout is local and works with the hub offline. It never opens a pairing window, rotates a key, clears an enrollment or resets a counter. Consume the startup press until release, even if held past the usual long-press threshold. Resume normal operation without waiting for release. Only a subsequent long press can start pairing. A cache miss alone never authorizes disclosure.
 
 Treat this as a deliberate disclosure to someone with physical access. Keep the key out of automatic startup output, remote consoles, crash reports and ordinary logs. The hub masks keypad entry and clears the digits after approval, failure, cancellation or expiry. It cannot recover the device's key later. [OWASP logging guidance](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude)
 
@@ -438,7 +455,7 @@ Follow the [C++ authoring guidance](../../../.github/instructions/general-cpp-co
 | Proposed commit | Deliverable and validation |
 | --- | --- |
 | Encode protected radio frames | Add independent wire fixtures for every kind, protobuf bodies, immutable-header authentication, signed status and bounded parsing. |
-| Generate and retain each device’s pairing key | Exercise first boot, interrupted commit, read errors, cache damage, timer wakes with zero pairing key reads even after RTC cache loss, and explicit key replacement using emulated NVS. Document local Serial recovery and verify that ordinary resets, timer wakes and hub logs never emit the key. |
+| Generate and retain each device’s pairing key | Exercise first boot, interrupted commit, read errors, cache damage, timer wakes with zero pairing key reads even after RTC cache loss, and explicit key replacement using emulated NVS. Test startup readout in paired, unpaired and lost states, including a dedicated button held through reset, BOOT inside and outside the two-second window, and a press held past the pairing threshold. Verify that an ordinary reset without a press, timer wakes and hub logs never emit the key. |
 | Implement discovery and approved pairing | Add device button and hub approval examples, SPAKE2 test vectors, pairing key fixtures covering leading zeros, both endpoints and out-of-range input, MAC substitution and failed-confirmation tests, direct channel discovery, cancellation, lost-confirmation retries and reset-safe storage. |
 | Add periodic membership checks | Verify five-minute, custom and manual-only schedules across deep sleep. Exercise piggybacked and standalone probes, a lost return packet, reset classes, invalid replies and signing limits. Document sleep outcomes. |
 | Forward through three repeaters | Deliver the repeater example and topology tests covering chains, loops, diamonds and different return paths. |
