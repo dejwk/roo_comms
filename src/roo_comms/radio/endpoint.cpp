@@ -198,7 +198,8 @@ bool Endpoint::publishState(uint64_t now, const State& message, Check mode,
 bool Endpoint::setLocalOutputs(uint64_t now, uint32_t outputs, Check mode,
                                Packet& out) {
   if (hub_ || failed_ || journal_.lost != 0 || !profile_.supported() ||
-      (profile_.flags & kActuator) == 0 || outputs >= (1u << Ports(profile_)))
+      (profile_.flags & kActuator) == 0 || Ports(profile_) == 0 ||
+      Ports(profile_) > 8 || outputs >= (1u << Ports(profile_)))
     return false;
   if (outputs != journal_.outputs) {
     Journal update = journal_;

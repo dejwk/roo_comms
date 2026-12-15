@@ -1,9 +1,54 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <cmath>
+
 #include "roo_comms/radio/codec.h"
 namespace roo_comms {
 namespace radio {
 namespace {
+// Verifies both directions against Google protobuf 7.37.0 including a
+// missing middle probe, all optional chip readings and the six-probe bound.
+TEST(RadioCodec, GoogleSensorFixture) {
+  const uint8_t descriptor[] = {18, 6, 8, 1, 16, 1, 24, 6};
+  Profile p;
+  ASSERT_TRUE(DecodeProfile(descriptor, sizeof(descriptor), 0, p));
+  Body wire = {0x12, 0x2e, 0xa,  0x18, 0x0,  0x0,  0x80, 0x3f, 0x0,  0x0,
+               0xc0, 0x7f, 0x0,  0x0,  0x20, 0xc1, 0x0,  0x0,  0x70, 0x41,
+               0x0,  0x0,  0x14, 0x42, 0x0,  0x0,  0x28, 0x42, 0x15, 0x0,
+               0x0,  0xa0, 0x41, 0x1d, 0x0,  0x0,  0x48, 0x42, 0x25, 0x0,
+               0x0,  0xa8, 0x41, 0x2d, 0x0,  0x50, 0xc3, 0x47};
+  Snapshot sample;
+  ASSERT_TRUE(DecodeState(p, wire, 48, sample));
+  EXPECT_EQ(sample.state.sensor().probe_temperatures_celsius_size(), 6u);
+  EXPECT_TRUE(std::isnan(sample.state.sensor().probe_temperatures_celsius(1)));
+  EXPECT_EQ(sample.state.sensor().probe_temperatures_celsius(2), -10);
+  EXPECT_EQ(sample.state.sensor().bmp280_pressure_pa(), 100000);
+  EXPECT_FALSE(
+      sample.state.mutable_sensor()->try_add_probe_temperatures_celsius(7));
+  Body encoded{};
+  size_t size;
+  ASSERT_TRUE(EncodeState(p, sample, encoded, size));
+  EXPECT_EQ(size, 48u);
+  EXPECT_TRUE(std::equal(wire.begin(), wire.begin() + size, encoded.begin()));
+  sample.state.mutable_sensor()->set_aht20_temperature_celsius(INFINITY);
+  EXPECT_FALSE(EncodeState(p, sample, encoded, size));
+}
+
+// Verifies directly constructed profiles cannot bypass the 1–8 port limit.
+TEST(RadioCodec, ProgrammaticPortCount) {
+  Profile p;
+  p.flags = kActuator;
+  p.role = 3;
+  p.descriptor.mutable_relay()->set_port_count(32);
+  Command cmd;
+  cmd.mutable_relay()->set_mask(1);
+  cmd.mutable_relay()->set_outputs(1);
+  Body body;
+  size_t size;
+  EXPECT_FALSE(EncodeCommand(p, cmd, body, size));
+}
+
 // Verifies all relay bitmaps and header layouts, including explicit zero.
 TEST(RadioCodec, Relay) {
   const uint8_t relay[] = {26, 2, 8, 8};
@@ -21,6 +66,9 @@ TEST(RadioCodec, Relay) {
       ASSERT_TRUE(EncodeState(p, sample, body, size));
       EXPECT_EQ(size, flags == 2 ? 12u : 16u);
       EXPECT_EQ(body[flags == 2 ? 0 : 3], 1);
+      Bytes<7> google{26, 5, 13, static_cast<uint8_t>(i), 0, 0, 0};
+      EXPECT_TRUE(std::equal(google.begin(), google.end(),
+                             body.begin() + (flags == 2 ? 4 : 7)));
       Snapshot result;
       ASSERT_TRUE(DecodeState(p, body, size, result));
       EXPECT_EQ(result.ack_id, sample.ack_id);

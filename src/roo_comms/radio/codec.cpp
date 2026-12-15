@@ -117,6 +117,13 @@ bool Encode(const Message& msg, size_t offset, Body& body, size_t& size) {
   return true;
 }
 
+// Public codecs can also receive profiles constructed directly in C++.
+bool LegalOutputs(const Profile& p, uint32_t bits) {
+  if (!p.descriptor.has_relay()) return false;
+  uint32_t ports = p.descriptor.relay().port_count();
+  return ports >= 1 && ports <= 8 && bits < (1u << ports);
+}
+
 bool ValidCommand(const Profile& p, const Command& cmd) {
   if ((p.flags & kActuator) == 0 ||
       static_cast<uint32_t>(cmd.contents_case()) != p.role)
@@ -124,16 +131,14 @@ bool ValidCommand(const Profile& p, const Command& cmd) {
   if (cmd.has_smart_plug()) return true;
   const auto& c = cmd.relay();
   return cmd.has_relay() && c.has_mask() && c.has_outputs() &&
-         c.mask() < (1u << p.descriptor.relay().port_count()) &&
-         (c.mask() != 0 || c.outputs() == 0);
+         LegalOutputs(p, c.mask()) && (c.mask() != 0 || c.outputs() == 0);
 }
 
 bool ValidState(const Profile& p, const State& s) {
   if (!p.supported()) return true;
   if (static_cast<uint32_t>(s.contents_case()) != p.role) return false;
   if (s.has_relay())
-    return s.relay().has_outputs() &&
-           s.relay().outputs() < (1u << p.descriptor.relay().port_count());
+    return s.relay().has_outputs() && LegalOutputs(p, s.relay().outputs());
   if (s.has_binary_sensor()) return s.binary_sensor().has_active();
   if (s.has_smart_plug()) {
     const auto& v = s.smart_plug();
@@ -179,7 +184,7 @@ bool Profile::supported() const {
 
 bool DecodeProfile(const uint8_t* data, size_t size, uint8_t flags,
                    Profile& p) {
-  if (size < 2 || size > 64 || flags > 3 ||
+  if (data == nullptr || size < 2 || size > 64 || flags > 3 ||
       !Decode(data, size, Schema::Descriptor, p.role, p.descriptor))
     return false;
   p.flags = flags;
