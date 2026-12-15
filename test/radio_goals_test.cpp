@@ -56,6 +56,38 @@ Command Relay(uint32_t mask, uint32_t outputs) {
   return c;
 }
 
+// Verifies an unapplied local target survives reboot and blocks a newer
+// remote write until reconciliation, even with no previous Command.
+TEST(CommandGoals, ReconcileBeforeFirstCommand) {
+  Credentials c;
+  Descriptor d;
+  d.mutable_relay()->set_port_count(2);
+  Sink a;
+  Sink b;
+  Endpoint hub(true, c, d, a.saved, a, a);
+  Endpoint relay(false, c, d, b.saved, b, b);
+  Packet request;
+  Packet response;
+  ASSERT_TRUE(relay.restoreOutputs());
+  b.working = false;
+  EXPECT_FALSE(relay.setLocalOutputs(0, 2, Check::None, response));
+  ASSERT_EQ(b.saved.outputs, 2u);
+  ASSERT_EQ(b.saved.ack_id, 0u);
+  ASSERT_EQ(hub.command(1, Relay(1, 1), request), 1u);
+  EXPECT_FALSE(relay.receive(2, request, response));
+  EXPECT_EQ(b.saved.ack_id, 0u);
+  EXPECT_EQ(b.saved.outputs, 2u);
+  b.working = true;
+  Endpoint reboot(false, c, d, b.saved, b, b);
+  ASSERT_TRUE(reboot.restoreOutputs());
+  ASSERT_TRUE(reboot.receive(3, request, response));
+  EXPECT_EQ(b.saved.ack_id, 1u);
+  EXPECT_EQ(b.saved.outputs, 3u);
+  State wrong;
+  wrong.mutable_binary_sensor()->set_active(true);
+  EXPECT_FALSE(reboot.publishState(4, wrong, Check::None, response));
+}
+
 // Verifies eight disjoint writes and a read against one covering State,
 // supersession, partial mismatches and exclusion of expired operations.
 TEST(CommandGoals, Coverage) {

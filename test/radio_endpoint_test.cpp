@@ -95,6 +95,9 @@ TEST(Endpoint, RelayAndLoss) {
   d.mutable_relay()->set_port_count(2);
   Memory a, b;
   Endpoint hub(true, c, d, a.j, a, a), relay(false, c, d, b.j, b, b);
+  ASSERT_TRUE(relay.restoreOutputs());
+  ASSERT_EQ(b.writes, 1);
+  b.writes = 0;
   Command cmd;
   cmd.mutable_relay()->set_mask(1);
   cmd.mutable_relay()->set_outputs(1);

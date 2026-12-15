@@ -160,6 +160,8 @@ bool Endpoint::publishState(uint64_t now, const State& message, Check mode,
                             Packet& out, uint16_t budget) {
   if (hub_ || failed_ || journal_.lost != 0) return false;
   expire(now);
+  uint32_t selected = static_cast<uint32_t>(message.contents_case());
+  if (selected != 0 && selected != profile_.role) return false;
   Snapshot sample;
   sample.state = message;
   if ((profile_.flags & kPower) != 0) sample.power = sink_.powerState();
@@ -205,6 +207,7 @@ bool Endpoint::setLocalOutputs(uint64_t now, uint32_t outputs, Check mode,
       Ports(profile_) > 8 || outputs >= (1u << Ports(profile_))) {
     return false;
   }
+  if (!applied_ && !restoreOutputs()) return false;
   if (outputs != journal_.outputs) {
     Journal update = journal_;
     update.outputs = outputs;
@@ -511,7 +514,9 @@ bool Endpoint::acceptCommand(uint64_t now, const Header& h, const Body& body,
       !DecodeCommand(profile_, body, size, cmd)) {
     return false;
   }
-  if (!applied_ && journal_.ack_id != 0 && !restoreOutputs()) return false;
+  // A local target or a newly rotated pairing can have a zero Command cursor.
+  // Reconcile it before accepting a new operation.
+  if (!applied_ && !restoreOutputs()) return false;
   if (h.sequence > journal_.ack_id) {
     uint32_t mask =
         cmd.has_relay() ? cmd.relay().mask() : cmd.smart_plug().has_on();
