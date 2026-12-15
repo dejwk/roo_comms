@@ -1,13 +1,13 @@
 # Secure radio protocol and architecture
 
-**Wire version 1**
+**Proposed wire version 1**
 
 This specification defines how roo_comms devices enroll, exchange authenticated messages over ESP-NOW and resume communication after sleep or reset. It defines the behavior required for interoperability. See the [project README](../README.md) for available features and examples.
 
-- [Architecture](#architecture) introduces the roles and traces a checked report through two repeaters.
-- [On-air pairing](#on-air-pairing) covers key recovery, approval, commissioning packets and retries.
-- [Enrolled traffic](#enrolled-traffic) defines the header, protobuf bodies, exact sizes, authentication and replay rules.
-- [Delivery and membership](#delivery-and-membership) covers forwarding, deadlines, relay operations and reset behavior.
+- [Architecture](#architecture) introduces the [four terminal types](#terminal-types) and two streams and traces a [checked State across two repeaters](#one-exchange-across-two-repeaters).
+- [On-air pairing](#on-air-pairing) covers [PIN profiles and shorter PINs](#pairing-key-length-and-shorter-pins), key recovery, approval, [commissioning frames](#commissioning-frame-layout), [descriptor extensions](#descriptor-extensions) and retries.
+- [Enrolled traffic](#enrolled-traffic) gives the [State header and battery fields](#state-header), [byte ranges](#fixed-body-and-frame-sizes), [plaintext examples](#plaintext-payload-layout) and [authentication inputs](#authentication-inputs).
+- [Delivery and membership](#delivery-and-membership) covers [acknowledged relay State](#relay-state-ordering), retries, membership, [wall time](#wall-time-in-recognized) and reset behavior.
 - [Persistent state and deep sleep](#persistent-state-and-deep-sleep) defines what survives a restart and when to discard retained state.
 - [Security boundaries](#security-boundaries) describes the effects of disclosure, compromise and delayed traffic.
 
@@ -17,20 +17,35 @@ This specification defines how roo_comms devices enroll, exchange authenticated 
 
 One **hub** owns the membership registry. A **terminal** is a sensor or actuator. A **repeater** rebroadcasts a frame so the next receiver can hear it. The **hop count** counts repeater transmissions already made. A frame forwarded by three repeaters has crossed four radio links. Each leg of an exchange starts at zero.
 
-Each terminal and repeater generates its own **pairing key** on first startup. Its ten decimal digits are normally printed on the enclosure. The owner can also [retrieve them over USB-C Serial](#local-recovery-over-serial). The device keeps the key across enrollments. The hub needs it only while approving a pairing.
+Version 1 defines four [terminal types](#terminal-types). An environmental sensor reports measurements. A binary sensor reports a condition such as an open window. A relay controls up to eight outputs. A smart plug controls one outlet and can report electrical measurements for that outlet. Repeating is a separate infrastructure role.
 
-**Pairing** starts when the operator opens pairing mode on the intended hub, then holds the pairing button on the powered device for two seconds. The same press wakes a sleeping sensor. The device presents its Wi-Fi station MAC and a **descriptor** describing its role and capabilities. The operator selects that candidate, enters its pairing key on the hub and approves it. A password-authenticated exchange proves both sides know the key without transmitting it.
+Each terminal and repeater generates its own **pairing key** on first startup. This is a random decimal PIN with [4 to 10 digits](#pairing-key-length-and-shorter-pins), **six by default**. The PIN is normally printed on the enclosure. The owner can also [retrieve it over USB-C Serial](#local-recovery-over-serial). The device keeps it across enrollments. The hub needs it only while approving a pairing.
+
+**Pairing** starts when the operator opens pairing mode on the intended hub, then holds the pairing button on the powered device for two seconds. The same press wakes a sleeping sensor. The device presents its Wi-Fi station MAC, a public **PIN profile** specifying the entry format and a **descriptor** describing its role and capabilities. The operator selects that candidate, enters its pairing key on the hub and approves it. A password-authenticated exchange proves both sides know the key without transmitting it.
 
 Each successful enrollment creates a fresh **pairing ID** and **root key** shared by the device and hub. The ID identifies the enrollment on air. The root protects ordinary traffic. Repeaters enroll in their own role and receive the shared network forwarding key. Adding one leaves terminals paired to the same hub. Terminals also pin the hub's long-lived public signing key so they can recognize it even after it has forgotten their individual secrets.
 
-### Reports, checks and replies
+### Command, State and membership
 
-A **notification** carries a reading or unsolicited output-state report. An environmental notification is a snapshot. Send each fresh measurement once, even when requesting a membership check. Most notifications need no reply. A terminal can attach a **membership check** to a report or send a check on its own. Every enrolled frame carries a four-byte **sequence ID** in its header. A reading keeps its ID along every path, so the hub can recognize multiple copies. When a request needs a reply, both endpoints can compute a short fingerprint of the protected request. The reply authenticates that fingerprint without sending it over the radio. The terminal listens briefly for one of two answers.
+Each pairing carries two asynchronous application streams. Broadcasts can be lost, duplicated or reordered. Each sender assigns a four-byte **sequence ID** to each new message on its stream. A terminal publishes a complete snapshot of its logical state, whether a Command, a local change or a sampling timer triggered it.
 
-- **Recognized (ACK).** The hub authenticated this request under the active pairing and received it. This answers the sensor's membership question independently of telemetry storage or onward delivery.
+| Stream | Direction | Meaning of the header sequence ID |
+| --- | --- | --- |
+| `Command` | Hub → terminal | Identifies a new instruction. Retries keep this ID. |
+| `State` | Terminal → hub | Orders snapshots. Every fresh snapshot gets a new ID, even when the values are unchanged. |
+
+Every State carries two IDs. Its sequence ID orders the terminal's snapshots. Its [encrypted State header](#state-header) carries `ack_id`, the highest Command ID the terminal has durably processed. A State with sequence 103 and `ack_id = 41` tells the hub that Commands through 41 can no longer change the outputs if they arrive late. Packets may have been skipped.
+
+A `RelayState` contains all logical output bits. To check a write, compare both the acknowledgment and the selected output bits. See the [lost Command example](#evaluating-acknowledged-state).
+
+Every State includes space for [battery readings](#state-header). Each snapshot stands on its own. A missing reading is unavailable in that sample. Send each fresh snapshot once, even when requesting a membership check.
+
+**Membership** is independent of the Command stream. A terminal can request a check on a State or send a standalone probe. The hub binds its answer to the [exact checked packet](#authentication-inputs).
+
+- **Recognized (ACK).** The hub authenticated this State or probe under the active pairing and received it. This answers the device's membership question independently of telemetry storage or onward delivery. The same reply carries the [hub's wall time](#wall-time-in-recognized) when available.
 - **UnknownPairing (NACK).** The same hub attests that the specified pairing is absent from its authoritative registry. The hub signs this answer with its long-lived identity key because the terminal's root may already be gone.
 
-A **relay request** asks an actuator to read or set outputs. Its **relay result** reports the current logical state. The hub [orders these snapshots](#relay-state-ordering) together with unsolicited output reports. A membership ACK and a relay result answer different questions. Each enrolled message kind has a [fixed length](#fixed-body-and-frame-sizes) so that the size of an encrypted packet cannot reveal whether a relay is on or off.
+Only a membership check can solicit Recognized or UnknownPairing. Neither message advances a terminal's `ack_id`.
 
 ### Sleeping sensors
 
@@ -38,7 +53,7 @@ A battery sensor takes its temperature reading while the board is still cool, st
 
 ### One exchange across two repeaters
 
-Reading 81 requests a membership check. Reading 82 becomes available while the ACK is outstanding and goes out immediately. The delayed ACK can still confirm membership for the check attached to 81. Each arrow traces one path taken by the broadcasts.
+Environmental State 81 requests a membership check. State 82 goes out while the membership ACK is in flight. The delayed ACK can still confirm membership for State 81. Each arrow traces one path taken by the broadcasts.
 
 ```mermaid
 sequenceDiagram
@@ -46,30 +61,56 @@ sequenceDiagram
     participant A as Repeater A
     participant B as Repeater B
     participant H as Hub
-    T->>A: Reading 81, check requested, attempt 0
+    T->>A: State 81, check requested, attempt 0
     A->>B: Forward, hop 1
     B->>H: Forward, hop 2
-    H-->>B: Recognized for 81
-    T->>A: Fresh reading 82, attempt 0
+    H-->>B: Recognized for 81 with hub time if known
+    T->>A: State 82, attempt 0
     A->>B: Forward, hop 1
     B->>H: Forward, hop 2
     Note over H: Update latest reading to 82
     B-->>A: Forward ACK for 81
     A-->>T: Forward ACK for 81
-    Note over T: Verify ACK against saved reading 81 before deadline
+    Note over T: Verify ACK against saved digest of State 81 before deadline
 ```
 
 ## On-air pairing
 
 ### Pairing key generation and storage
 
-Each terminal and repeater needs a device-specific pairing key before commissioning. Bind the stored key to the station MAC. Generate a key only after confirming that the record is absent. Draw four uniformly random bytes from a cryptographically secure source and redraw if the [SPAKE2 scalar](#pairing-exchange) is zero. Never derive the key from the MAC, boot time or a fleet-wide constant.
+Each terminal and repeater needs a device-specific pairing key before commissioning. Generate it only after confirming the record is absent. Choose the [PIN profile](#pairing-key-length-and-shorter-pins) locally and generate its exact number of independent, uniformly random decimal digits with a cryptographically secure source. For each digit, discard random bytes from 250 through 255 and take the first accepted byte modulo 10. Redraw the entire PIN if the [password scalar](#key-derivation-and-confirmation) is zero. Never derive the PIN from the MAC, boot time or a fleet-wide constant.
 
-Commit the key durably before use or display. On commit failure, discard the candidate and reread the record before retrying. On a read error, malformed record or MAC mismatch, report a local fault and block commissioning and key display. Preserve any valid enrollment. Routine reports use the enrollment root and need no pairing key lookup.
+Commit the station MAC, profile and exact PIN together before use or display. On commit failure, discard the candidate and reread the record before retrying. On a read error, malformed record, unknown profile, wrong digit count or MAC mismatch, report a local fault and block commissioning and key display. Preserve any valid enrollment. Routine reports use the enrollment root and need no pairing key lookup.
 
-Interpret the four bytes as an unsigned big-endian integer. Display ten decimal digits with leading zeros, grouped three, three and four for readability. For example, `01 23 45 67` displays as **001 908 8743**. The keypad accepts exactly ten ASCII digits from `0000000000` through `4294967295` inclusive and supplies the spacing. Zero is a valid key value. The device's MAC and the authenticated transcript distinguish devices whose random keys happen to coincide.
+Keep leading zeros. For example, a six-digit PIN `004271` can appear as **004 271** on the label. Display grouping is cosmetic. The hub takes exactly six ASCII digits in this example, including both zeros. Never truncate a longer entry, fill in missing digits, or submit automatically when the field fills. All-zero PINs are valid random outcomes. A fixed default PIN is forbidden.
 
-Pairing, unpairing, a hub registry reset and a lost acknowledgment all preserve the device's pairing key. A deliberate local key replacement or a full device erase requires updating any printed copy. Changing this key affects future admission. Revoking an existing enrollment is a separate operation.
+Pairing, unpairing, a hub registry reset, a lost acknowledgment and a change to the firmware's default length all preserve the stored profile and PIN. A deliberate local key replacement or a full device erase creates a new PIN under the current local profile. Update any printed copy at that time. Changing the PIN affects future admission. Revoking an existing enrollment is a separate operation.
+
+#### Pairing key length and shorter PINs
+
+**Version 1 defaults to six decimal digits.** Each device announces a single public `pin_profile` in [Discover](#commissioning-frame-layout). A hub can show the right keypad and digit count for different devices in the same pairing window. The device never sends the digits or accepts a request to change profiles.
+
+The profile is one binary byte. Values `0x04` through `0x0A` mean exactly 4 through 10 ASCII decimal digits respectively, including every intermediate length. For example, `0x06` means six digits. All other values are reserved. Zero never means PIN-less pairing. Every profile uses the same [cryptographic suite and work factor](#key-derivation-and-confirmation).
+
+| `pin_profile` | PIN format | Chance of success for one online guess |
+| --- | --- | ---: |
+| `0x04` | 4 digits | 1 in 10,000 |
+| `0x05` | 5 digits | 1 in 100,000 |
+| `0x06` | **6 digits (default)** | 1 in 1,000,000 |
+| `0x07` | 7 digits | 1 in 10,000,000 |
+| `0x08` | 8 digits | 1 in 100,000,000 |
+| `0x09` | 9 digits | 1 in 1,000,000,000 |
+| `0x0A` | 10 digits | 1 in 10,000,000,000 |
+
+The table assumes uniform device-generated keys and an attacker without [physical access](#local-recovery-over-serial). Under the [PAKE security assumptions](https://www.rfc-editor.org/rfc/rfc8125.html#section-1), recording a SPAKE2 exchange gives no offline test for guesses. A live peer gets one guess per distinct exchange. [Retries](#failures-retries-and-replacement) repeat the same exchange. Ten distinct guesses against the same four-digit PIN would give a 1 in 1,000 chance of success, but would require ten separate opportunities. Increasing the PBKDF2 iteration count leaves those odds unchanged.
+
+An unauthorized hub that guesses correctly can enroll the terminal during its pairing window. An unauthorized terminal that guesses correctly during hub approval receives the shared forwarding key. Even a sensor with no controls therefore affects the whole network.
+
+**Hub policy.** The hub has its own minimum length, six digits by default. Accept profiles at or above that minimum within the v1 range. For example, a default hub accepts both six- and eight-digit devices. Four- and five-digit PINs require an explicit lower minimum on the hub. Changing the minimum affects new admission and replacement only. Existing enrollments continue to work. An advertisement can never lower the minimum. The [build settings](design/proposed/secure_radio_protocol.md#pairing-key-length) control device generation and hub admission independently.
+
+**Before approval**, treat the profile as an unauthenticated input hint. Reject a missing, unknown or disallowed profile before sending Ready, prompting for digits or deriving a password. Recheck it on unicast Discover and at approval. Never fall back to another profile. The operator must compare the requested digit count with the full printed or locally recovered PIN and cancel on a mismatch. A modified profile can disrupt discovery or mislead the display, but both peers must confirm the same Discover bytes before credentials are installed.
+
+**Proximity and PIN-less pairing.** Received signal strength (RSSI) can help the operator locate a candidate. Transmit power and the radio environment affect the reading, so no threshold proves proximity or compensates for fewer digits. The button press and hub approval limit when pairing can happen. Without a secret or another trusted way to authenticate the intended peer, those actions alone leave either side open to pairing with the wrong device. Version 1 therefore requires the key even when only one nearby candidate responds.
 
 ### Local recovery over Serial
 
@@ -80,13 +121,13 @@ Pairing and cancellation use the exposed button alone. Key recovery requires a f
 1. Disconnect USB and any other supply. Remove or disconnect the batteries.
 2. Hold the pairing button and connect USB-C to a trusted computer to power the device.
 3. Open the serial console at 115200 baud within 15 seconds of power-on. On a board that cannot detect an open console, press Enter within that window to confirm readiness.
-4. Read the station MAC and pairing key, then release the button.
+4. Read the station MAC and the complete PIN including leading zeros, then release the button.
 
 Prefer a button GPIO that allows normal startup while held and supports [deep-sleep wakeup on either level](https://docs.espressif.com/projects/esp-idf/en/stable/esp32c3/api-reference/system/sleep_modes.html).
 
 At power-on, sample the button as soon as the input is configured, before loading or generating the key. If released, continue immediately with no prompt or delay. If pressed, latch the readout request even if the owner releases the button before the key is ready. Allow up to 15 seconds from power-on for console readiness. On timeout, discard the request without printing.
 
-Once the console is ready and the key is committed, print the MAC and key once and finish transmitting the line before sleeping. Connecting USB to an already powered device, opening Serial during normal operation and waking from sleep never authorize disclosure.
+Once the console is ready and the key is committed, print the MAC, digit count and complete stored PIN once and finish transmitting the line before sleeping. Connecting USB to an already powered device, opening Serial during normal operation and waking from sleep never authorize disclosure.
 
 **The power-on press is consumed**, including on timeout or a storage fault. Ignore it until release, even across timer wakes. A new press is required to start pairing. Follow the [button wake rules](#discovery-and-approval) if the button remains down.
 
@@ -115,13 +156,29 @@ The operator opens a two-minute pairing window on the intended hub. The device h
 
 **Button wake rules.** Normally arm wakeup on the pressed level. A stuck button can drain the battery by keeping the sensor awake or waking it repeatedly. If a consumed press is still down after recovery, cancellation, completion or timeout, arm wakeup on the released level and allow sleep. Preserve that choice across timer wakes while held. On release, rearm wakeup on press and resume the schedule. Keep the next reporting deadline across button wakes and skip missed sampling periods. Apply the [checkpoint rules](#persistent-state-and-deep-sleep) independently of the button state.
 
-Both devices show a pairing indicator while their windows are open. During one complete sweep of the locally permitted channels (one-second dwell per channel), the device broadcasts discovery and collects readiness replies. Zero candidates starts another sweep while the window is open. Two distinct candidates abort the session and prompt the operator to close the other window. After observing exactly one, the device returns to its channel and repeats discovery by unicast. Only this selected hub offers the candidate's MAC and descriptor for approval. Steps 2–6 are unicast between these station MACs. If the terminal hears another distinct ready candidate before accepting credentials, cancel locally and require a new pairing window. If the hub already committed, apply the lost-confirmation recovery rules below. This helps avoid accidental enrollment with neighboring equipment. The operator matches the MAC to the device, enters its pairing key on the numeric keypad and explicitly approves that candidate. The hub needs no preloaded device secrets or online registry. Long-lived traffic keys are generated during enrollment. Enrolled repeaters ignore commissioning frames.
+Both devices show a pairing indicator while their windows are open. The pairing device broadcasts Discover on each locally permitted channel, listening for Ready before moving to the next channel. The [proposed dwell](design/proposed/secure_radio_protocol.md#discovery-time) is 100 ms per channel, subject to radio qualification. Closed hubs stay silent. Count repeated responses with the same hub MAC and network ID once.
 
-**What the operator verifies.** Direct reception and the MAC help locate the device. Discovery is unauthenticated. A matching MAC, descriptor or nonce cannot establish that two requests came from the same physical device. Only after verifying the device proof in step 5 does the hub know that its peer knows the pairing key for this exchange. A recorded exchange supplies no offline check for guesses under the PAKE's assumptions. Someone with access to the pairing key can use it while pairing is open. Radio range, source MAC matching and signal strength cannot establish a distance bound.
+| Distinct ready hubs | Action |
+| --- | --- |
+| None after a complete sweep | Sweep again while the window remains open. |
+| Exactly one after a complete sweep | Return to its channel and repeat Discover by unicast. Only this hub presents the candidate's MAC, PIN profile and [descriptor](#descriptor-extensions) for approval. |
+| Two at any point before installing credentials | Abort locally and ask the operator to close the other window. If the hub already committed, follow [lost-confirmation recovery](#failures-retries-and-replacement). |
+
+The operator matches the MAC and PIN length to the device, enters the full PIN on the hub and approves that candidate. Show the role, MAC and required length together. Only enable approval after the input matches the [accepted profile](#pairing-key-length-and-shorter-pins). Steps 2–6 use unicast between the two station MACs. The hub needs no preloaded device secrets or online registry. Enrolled repeaters ignore commissioning frames.
+
+**What the operator verifies.** Direct reception and the MAC help locate the device. Discovery is unauthenticated. A matching MAC, PIN profile, descriptor or nonce cannot establish that two requests came from the same physical device. Only after verifying the device proof in step 5 does the hub know that its peer knows the pairing key for this exchange. See [pairing key length and shorter PINs](#pairing-key-length-and-shorter-pins) for the limits of proximity checks and online guessing.
 
 ### Pairing exchange
 
-Use SPAKE2 with explicit mutual key confirmation, RFC 9382 P-256/SHA-256/HKDF/HMAC. The hub is party A and the device is party B. The hub creates its network ID, group forwarding key and Ed25519 signing identity locally and stores them separately from membership records. [RFC 9382](https://www.rfc-editor.org/rfc/rfc9382.html)
+Use [SPAKE2 with explicit mutual confirmation](https://www.rfc-editor.org/rfc/rfc9382.html#section-3.1) and the P-256/SHA-256/HKDF/HMAC suite. The hub creates its network ID, group forwarding key and Ed25519 signing identity locally and stores them separately from membership records.
+
+| Meaning | Hub | Pairing device |
+| --- | --- | --- |
+| RFC party and identity | A, six hub station MAC bytes | B, six device station MAC bytes |
+| Fresh session nonce | H, 16 random bytes | D, 16 random bytes |
+| SPAKE2 masking point | RFC P-256 M | RFC P-256 N |
+| Public share | pA, sent in Invite | pB, sent in Request |
+| Confirmation proof | cA, verified by the device | cB, verified by the hub |
 
 Time runs downward. The numbers on the radio messages are their wire step values. This example follows the successful path with one ready hub.
 
@@ -133,13 +190,13 @@ sequenceDiagram
     O->>H: Open pairing window
     O->>D: Long-press pairing button
     Note over D: Generate fresh device nonce D
-    D->>H: 1 Discover (broadcast MAC, nonce D, descriptor)
+    D->>H: 1 Discover (broadcast MAC, nonce D, PIN profile, descriptor)
     H-->>D: 0 Ready (hub MAC, network, channel)
     Note over D: Finish channel sweep and select sole ready hub
     D->>H: 1 Discover (same bytes, unicast)
     Note over D,H: Repeat Discover every second pending approval
-    H-->>O: Show requester MAC and capabilities
-    O->>H: Enter pairing key and approve
+    H-->>O: Show requester MAC, capabilities and required PIN length
+    O->>H: Check length, enter full PIN and approve
     H->>D: 2 Invite (fresh hub nonce H, share pA)
     Note over H: Start 10-second wait for Request
     D->>H: 3 Request (fresh device share pB)
@@ -151,29 +208,109 @@ sequenceDiagram
     Note over D: Authenticate reply, install credentials and pin hub key
 ```
 
-During discovery, closed hubs stay silent and repeated Ready messages from the same hub MAC and network ID count once. During key confirmation, both peers bind the approved descriptor and station MACs to this session. A subsequent membership check reports completion to the hub.
+A subsequent membership check reports completion to the hub.
 
-**Wire profile.** Each step starts with ASCII `ROOP`, version byte 1, step byte (0 for Ready, 1–6 for the numbered steps), requester station MAC (six octets in display order) and D, in that order. In every device-originated step require the claimed MAC to equal the link source. After selection, hub-originated steps must come from the selected hub MAC. Check the network and channel in step 2 against the selection. Append these fields in order:
+#### Commissioning frame layout
 
-| Step | Fields after common header |
+Offsets start at zero in the ESP-NOW payload. Ranges include both ends. Every commissioning packet begins with the same 28 bytes.
+
+| Offset | Bytes | Field | Value |
+| ---: | ---: | --- | --- |
+| 0–3 | 4 | Magic | ASCII `ROOP` |
+| 4 | 1 | Wire version | 1 |
+| 5 | 1 | Step | 0–6 as listed below |
+| 6–11 | 6 | Device station MAC | Display order, echoed by the hub |
+| 12–27 | 16 | Device nonce D | Fresh for a new discovery, unchanged through step 6 |
+
+The remaining fields follow in the order shown. Reject extra or missing bytes.
+
+| Step | Sender | Byte ranges after the common header | Total bytes |
+| --- | --- | --- | ---: |
+| 0 Ready | Hub | 28–33 hub MAC, 34–41 network ID, 42 channel | 43 |
+| 1 Discover | Device | 28 `pin_profile`, 29 descriptor length, 30 onward serialized descriptor | 30 + length, at most 94 |
+| 2 Invite | Hub | 28–43 hub nonce H, 44–49 hub MAC, 50–57 network ID, 58 channel, 59–123 hub share pA | 124 |
+| 3 Request | Device | 28–43 H, 44–108 device share pB | 109 |
+| 4 Hub proof | Hub | 28–43 H, 44–75 cA | 76 |
+| 5 Device proof | Device | 28–43 H, 44–75 cB | 76 |
+| 6 Enroll | Hub | 28–43 H, 44–147 encrypted credentials, 148–163 AES-GCM tag | 164 |
+
+Match device-originated packets to the radio source MAC. For Ready, check the hub MAC against the source and the channel against the receive channel. Require the selected hub as source thereafter. Match Invite to the selected hub MAC, network and legal channel. Reject inconsistent nonces, PIN profiles or descriptors. Use the same Discover bytes for broadcast and unicast.
+
+For example, after the common header, `06 06 0A 04 08 01 10 01` requests six decimal digits and carries a six-byte environmental sensor descriptor with both chips. Only the first byte describes the PIN. The second counts descriptor bytes.
+
+#### Descriptor extensions
+
+Allow **up to 64 bytes for the serialized `PairingDescriptor`**, including protobuf tags and lengths. This protocol limit bounds the storage each hub reserves per member. Discover carries only the 28-byte commissioning header, one profile byte, one length byte and the descriptor. Shares, proofs and encrypted credentials travel in separate packets.
+
+| Descriptor | Descriptor bytes | Discover bytes | Unused bytes in the 250-byte payload budget |
+| --- | ---: | ---: | ---: |
+| Environmental sensor with both chips | 6 | 36 | 214 |
+| Same sensor advertising battery reporting | 8 | 38 | 212 |
+| Maximum allowed | 64 | 94 | 156 |
+
+Encode exactly one length-delimited role field. The only other top-level field is `reports_battery` (field 15, one-byte varint value 0 or 1, default false). Allow it at most once in either order. Senders omit it when false. With a one-byte role tag and length, the nested role has at most 62 bytes, or 60 with the battery flag. Reject an empty descriptor, more than 64 bytes or a mismatch with the remaining packet length.
+
+New roles can use new field numbers in the [descriptor oneof](#protobuf-bodies) without changing the wire version. Field 15 belongs to `reports_battery` in `PairingDescriptor` and is reserved in `Command` and `State`. Keep existing numbers and meanings stable. Add optional capabilities inside the role only when older hubs can safely ignore them. If a new capability is essential to interpreting a snapshot, assign a new role so an older hub can still enroll it as unsupported.
+
+| What the hub receives | Required behavior |
 | --- | --- |
-| 0 (Ready) | Hub station MAC (6 bytes), network ID (8), operating channel (1). Echo D and the requester MAC in the common header. Check the hub MAC against the radio source and the channel against the receive channel. |
-| 1 | Descriptor length (1 byte), then 1–64 bytes of serialized `PairingDescriptor`. The unicast repeat uses the same bytes as discovery. |
-| 2 | H (16 bytes), hub station MAC (6), network ID (8), legal channel (1), pA (65). |
-| 3 | H, pB (65). |
-| 4 | H, cA (32). |
-| 5 | H, cB (32). |
-| 6 | H, encrypted credentials (104), AES-GCM tag (16). |
+| Known role | Enforce the [role constraints](#terminal-types). Reject invalid known values such as a relay with zero ports. |
+| Well-formed unknown role | Show the MAC and role number as unsupported. Allow explicit enrollment and standalone membership probes. Keep application operations disabled until the role is supported. As with all enrollments, approval grants access to the shared forwarding key. |
+| Missing or multiple roles, duplicate metadata, invalid wire type or malformed descriptor | Reject discovery. Never interpret a decode error as a new role. |
 
-The common header is 28 bytes. The maximum ESP-NOW payloads for steps 0–6 are respectively **43, 93, 124, 109, 76, 76 and 164 bytes**. Step 1 is 35 bytes with the largest descriptor emitted by the defined schema and 93 with the full 64-byte descriptor allowance. Step 6 is the largest commissioning packet. It carries 28 bytes of common header, 16 of H, 104 of encrypted credentials and a 16-byte tag.
+Preserve the exact descriptor bytes for approval, transcript authentication and durable storage. An unsupported role remains an active member after restart. Never treat it as a repeater or issue a signed absence because its application schema is unknown. A terminal with a new role can use a standalone probe to check membership with an older hub.
 
-Use uncompressed SEC1 points and the RFC's P-256 M and N. Reject invalid points and inconsistent session IDs, radio source, descriptor, role, channel or length. Bind party identity A to the six hub MAC octets and B to the six requester MAC octets. Define context C as SHA-256 of ASCII `roo_comms/v1/pair` followed by the exact packets for steps 1, 2 and 3 in order. Supply C as the RFC key-confirmation AAD. For the password scalar, use PBKDF2-HMAC-SHA-256 with the four pairing key bytes as the password, ASCII `roo_comms/v1/pin` followed by the requester MAC as salt, 10,000 iterations and a 48-byte output. Interpret the output as an unsigned big-endian integer modulo the P-256 subgroup order. Reject a zero scalar. No packet contains the pairing key, its hash or a MAC keyed directly by it. [SPAKE2 setup and key schedule](https://www.rfc-editor.org/rfc/rfc9382.html#section-3.2)
+#### Terminal types
 
-After verifying cB, derive the 16-byte enrollment key with HKDF-SHA-256 using SPAKE2 Ke as input, C as salt and ASCII `roo_comms/v1/enroll` as info. Use this fresh session key exactly once for AES-128-GCM with a 12-byte all-zero nonce. Authenticate the step 6 clear prefix through H as associated data. Encrypt, in order, pairing ID (8 bytes), device root (32), forwarding key (32) and hub signing public key (32). The membership signing and data keys stay independent of the pairing key.
+The descriptor identifies the installed hardware. State reports what the terminal can observe now. One typed role groups related inputs, measurements and controls, so the hub knows, for example, which outlet a power reading describes.
+
+| Field | Role | Descriptor and behavior |
+| ---: | --- | --- |
+| 1 | `EnvironmentalSensor` | Advertise each installed chip and the number of independent temperature probes. At least one chip or probe is required. Publish one [sample](#environmental-and-binary-sensors) per reporting interval. |
+| 2 | `Relay` | Declare 1–8 ports. Support masked writes and reads of the complete output bitmap. |
+| 3 | `Repeater` | Empty role. No application State, battery reporting or Commands. Use standalone membership probes. |
+| 4 | `BinarySensor` | Declare one condition and, for motion or vibration, the [hold time](#environmental-and-binary-sensors). Report changes and refresh periodically. |
+| 5 | `SmartPlug` | One switched outlet. Advertise voltage, current, active power and cumulative energy independently. Support [absolute writes and reads](#smart-plugs). |
+
+Only roles 2 and 5 accept Commands. Set `reports_battery` on terminals that can report battery voltage, remaining charge or both. A missing measurement during operation never changes the descriptor.
+
+#### Key derivation and confirmation
+
+In all byte formulas, `+` concatenates bytes. Quoted labels are ASCII without a trailing NUL. The [RFC 9382 transcript and confirmation rules](https://www.rfc-editor.org/rfc/rfc9382.html#section-3.3) use the identities, points and proofs from the table above.
+
+| Stage | Exact inputs and operation | Result |
+| --- | --- | --- |
+| Password derivation | PBKDF2-HMAC-SHA-256 with the exact advertised number of ASCII PIN digits, salt `"roo_comms/v1/pin" + pin_profile + device MAC`, 10,000 iterations | 48 bytes |
+| Password scalar | Interpret those bytes as an unsigned big-endian integer modulo the P-256 subgroup order | RFC scalar w. Reject zero. |
+| Share exchange | Encode both shares as uncompressed SEC1 points. Validate each received point before use. | 65 bytes per share |
+| Pairing context | SHA-256 of `"roo_comms/v1/pair" + Discover + Invite + Request` using each complete packet once, including its header | 32 bytes, called C |
+| Mutual confirmation | Supply C as [RFC key-confirmation AAD](https://www.rfc-editor.org/rfc/rfc9382.html#section-4). Verify cA before sending cB. Verify cB before committing enrollment. | Proofs of 32 bytes each and a 16-byte shared secret Ke |
+| Enrollment key | HKDF-SHA-256 with input Ke, salt C and info `"roo_comms/v1/enroll"` | 16 bytes, for this exchange only |
+
+The password input contains only the digits, including leading zeros. Exclude separators, padding and terminators. The salt uses the single binary profile byte and the six raw MAC bytes. The device uses its stored profile and original Discover. The hub uses the profile and exact Discover approved by the operator. [SPAKE2 confirmation](https://www.rfc-editor.org/rfc/rfc9382.html#section-4) binds that profile, the descriptor and both MACs through C. A disagreement fails confirmation. Never send the PIN, its hash or a MAC keyed directly by it.
+
+For a reproducible example, use the public test PIN `004271`, profile `0x06` and device MAC `02 00 00 00 00 01`. The password bytes are `30 30 34 32 37 31`. PBKDF2 produces the following 48 bytes before scalar reduction.
+
+```text
+ec2b3d98b70f96ab1e949624c126f4cb
+925b0eb3e2f14568ab7d3098451f83ff
+203a06fab8bd70f51bbc6b4e798bff44
+```
+
+#### Encrypted credentials
+
+After verifying the device proof, the hub seals the following 104 bytes once with AES-128-GCM under the enrollment key. Use a 12-byte all-zero nonce and the clear Enroll bytes 0–43 as associated data. Retransmit cached bytes on loss.
+
+| Plaintext offset | Bytes | Field |
+| --- | ---: | --- |
+| 0–7 | 8 | Fresh pairing ID |
+| 8–39 | 32 | Fresh device root |
+| 40–71 | 32 | Group forwarding key |
+| 72–103 | 32 | Hub Ed25519 public key |
 
 ### Failures, retries and replacement
 
-Allow one distinct PAKE exchange per device button press and one per explicit hub approval. Only identical retransmissions can reuse a live exchange. Close on failed confirmation, cancellation or expiry and discard ephemeral secrets. Each distinct exchange gives the peer another opportunity to test a guess. Starting another exchange requires a new press, fresh nonces and shares, and new hub approval. Rate limits apply across claimed MACs so changing addresses cannot multiply guesses within an approval window. With a uniformly random 32-bit pairing key, one independent online guess succeeds with probability 1 in 4,294,967,296. Keep derived password material out of logs.
+Allow one distinct PAKE exchange per device button press and one per explicit hub approval. Only identical retransmissions can reuse a live exchange. Close on failed confirmation, cancellation or expiry and discard ephemeral secrets. Each distinct exchange gives the peer another opportunity to test a guess. Starting another exchange requires a new press, fresh nonces and shares, and new hub approval. Rate limits apply across claimed MACs so changing addresses cannot multiply guesses within an approval window. The [PIN profile](#pairing-key-length-and-shorter-pins) determines the odds per guess. Keep derived password material out of logs.
 
 If the enrollment reply is lost, the device retries its proof while the hub already has a committed pairing.
 
@@ -194,9 +331,9 @@ sequenceDiagram
 | Event at the hub | Action |
 | --- | --- |
 | Identical Discover while waiting for approval | Keep the candidate and any masked digits. |
-| New device nonce D before approval, same MAC and byte-identical descriptor | Replace the pending Discover and preserve the operator's input. Approval binds to the displayed candidate's current transaction. |
-| Descriptor changes for the pending MAC, or the operator selects a different candidate | Clear the entered digits and show the new MAC and capabilities for review. An unrelated advertisement leaves the current selection alone. |
-| Approval starts an exchange | Consume the approval once and clear the digits. While waiting for Request, answer an identical Discover with the saved Invite. Ignore competing Discover packets for this MAC while the exchange is active. |
+| Only device nonce D changes before approval, with the same MAC, profile and exact descriptor | Replace the pending Discover and preserve the operator's input. Approval binds to the displayed candidate's current transaction. |
+| PIN profile or descriptor changes for the pending MAC, or the operator selects a different candidate | Clear all digits and invalidate the selection before accepting input again. Check the new profile against local policy and display the new candidate only if allowed. Never carry over a prefix. An unrelated advertisement leaves the current selection alone. |
+| Approval starts an exchange | Freeze the approved Discover, consume the approval once and clear the digits. While waiting for Request, answer an identical Discover with the saved Invite. Ignore competing Discover packets for this MAC while the exchange is active. |
 | Exchange ends and the hub window is still open | Ignore repeats of the finished Discover. Present a fresh Discover with a different D immediately for new approval. Never transfer an earlier approval to it. |
 
 Local device cancellation sends no authenticated notice to the hub. If the device starts again during an active exchange, its repeated Discover can become a candidate once the hub's exchange ends or times out. The operator can also cancel and reopen the hub window. Preserving partially entered digits before approval never authorizes a proof exchange.
@@ -211,205 +348,443 @@ For an already registered MAC, show the existing device and require explicit rep
 
 ### Enrolled frame format
 
-Use one ESP-NOW Long Range broadcast per transmission, within the 250-byte transport limit. Header integers use unsigned big-endian encoding. Every enrolled frame uses the same 20-byte header. On every enrollment the hub generates a cryptographically random eight-byte pairing ID and redraws on collision with an active ID. The radio frame carries this ID. Each participant supplies its eight-byte network ID from local configuration when authenticating the frame. A repeater filters foreign traffic by verifying the forwarding tag.
+Each transmission is one ESP-NOW Long Range broadcast. Within the 250-byte payload limit the frame contains exactly four consecutive regions. Offsets start at zero and include both ends. The network ID, nonce and membership check digest are computed locally and occupy no wire bytes.
+
+| Region | Location | Contents |
+| --- | --- | --- |
+| Header | 0–19 | Clear fields below, unsigned integers in big-endian order |
+| Body | Starts at 20 | Ciphertext of the kind-specific body below, or zero bytes |
+| Endpoint authenticator | Immediately after body | 16-byte AES-GCM tag, or 64-byte Ed25519 signature for kind 5 |
+| Forwarding tag | Last 8 bytes | Truncated HMAC over the network ID and all preceding wire bytes |
+
+#### Header bytes
 
 | Byte offset | Bytes | Field |
 | --- | ---: | --- |
-| 0 | 4 | ASCII `ROOC` |
+| 0–3 | 4 | ASCII `ROOC` |
 | 4 | 1 | Version, 1 |
 | 5 | 1 | Packed counters. Bits 3–0 hold the hop count. Bits 7–4 hold the attempt. |
 | 6 | 1 | Message kind below |
-| 7 | 1 | Flags, bit 0 requests a membership check on a notification. All other bits zero. |
-| 8 | 8 | Pairing ID |
-| 16 | 4 | Sequence ID. Kinds 1–5 use the originating endpoint's shared counter for this pairing. Kind 6 echoes the triggering request's ID. |
-| Following header | Fixed by kind | Protected body, endpoint authenticator, then 8-byte forwarding tag |
+| 7 | 1 | Flags. Bit 0 requests a membership check on a State. All other bits zero. |
+| 8–15 | 8 | Pairing ID. The hub generates a cryptographically random ID at enrollment and redraws on collision with an active ID. |
+| 16–19 | 4 | Nonzero sequence ID. Kinds 1–4 use the sender's counter for this pairing. Kind 5 echoes the checked packet's ID. |
 
-Encode byte 5 as `(attempt << 4) | hop`, with bit 0 the least significant bit. Each counter occupies one nibble so a future version can raise either limit without moving existing values. Decode the full nibbles as `hop = byte & 0x0F` and `attempt = byte >> 4`. Version 1 accepts hops 0–3 and attempts 0–2, so only bits 1–0 and 5–4 can be nonzero. Endpoints and repeaters discard out-of-range values before processing. The first retry originates at `0x10` and reaches `0x13` after three repeater transmissions. Forwarding stops at hop 3.
+| Byte 5 | Decode | Allowed |
+| --- | --- | --- |
+| Bits 7–4 | `attempt = byte >> 4` | 0 for State. 0–2 for Command and MembershipProbe. Membership replies echo the checked attempt. |
+| Bits 3–0 | `hop = byte & 0x0F` | 0 at origin, 1–3 after forwarding. Never forward hop 3. |
 
-For kinds 1–5 the body is ciphertext followed by a 16-byte AES-GCM tag, even for an empty body. Kind 6 has an empty body and a 64-byte Ed25519 signature. Endpoints and repeaters reject any frame whose length differs from the [exact size for its kind](#fixed-body-and-frame-sizes) before allocating buffers or parsing the body.
+Pack byte 5 as `(attempt << 4) | hop`. For example, the first retry starts at `0x10` and reaches `0x13` after three repeaters. Validate both full nibbles before normalizing the hop. The example applies to a Command, a MembershipProbe or a reply to that probe.
 
-| Kind | Direction | Body | Reply |
+#### Message kinds
+
+| Kind | Direction | Body | Effect |
 | --- | --- | --- | --- |
-| 1 Notification | Terminal → hub | Serialized `DataMessage` selecting environmental readings or relay response | Kind 2 or 6 when bit 0 is set |
-| 2 Recognized | Hub → device | Empty | None |
-| 3 Relay request | Hub → terminal | `DataMessage` selecting relay request | Kind 4 |
-| 4 Relay result | Terminal → hub | `DataMessage` selecting relay response | None |
-| 5 Membership probe | Device → hub | Empty | Kind 2 or 6 |
-| 6 UnknownPairing | Hub → device | Empty | None |
+| 1 Command | Hub → terminal | Padded `Command` | Process the instruction and publish current State. |
+| 2 State | Terminal → hub | State header + padded `State` | Report a snapshot. Only flag bit 0 requests a membership reply. |
+| 3 MembershipProbe | Device → hub | Empty | Request a membership reply. |
+| 4 Recognized | Hub → device | Encrypted `utc_ms` | Confirm membership for a checked State or probe and supply [wall time](#wall-time-in-recognized) when available. |
+| 5 UnknownPairing | Hub → device | Empty, signed | Report authoritative absence for a checked State or probe. |
 
-Only kind 1 permits flag bit 0. Reject inconsistent flags, lengths, kinds, directions, descriptor permissions and body selections. Kinds 2, 4 and 6 authenticate the triggering request as specified under [Header integrity and replay protection](#header-integrity-and-replay-protection). A repeater's pairing permits membership probes. It conveys no authority over another pairing's telemetry or actuators. Pairing frames are accepted only in the commissioning states above.
+Only State permits flag bit 0. Every State originates at attempt 0, including one prompted by a retried Command. A hub can authenticate and use it without a pending Command. A repeater's own pairing permits probes only. Accept commissioning frames only in the [pairing states](#on-air-pairing).
+
+The kind byte is extensible. Assign a new value when framing, direction or authentication changes. Extend a protobuf selection within an existing kind when its size and behavior still fit. Endpoints and repeaters drop unknown kinds and frames with invalid flags, counters or [lengths](#fixed-body-and-frame-sizes) before allocating body buffers. An endpoint also rejects unsupported selections, wrong directions and operations outside the enrolled role. Unsupported traffic never establishes absence. Older repeaters can carry new encrypted selections within known kinds. They cannot carry new kinds.
+
+#### State header
+
+Every kind 2 frame starts its encrypted body with the same seven-byte header. The clear header remains 20 bytes for every kind. Encrypt the State header, protobuf and padding together in a single GCM operation.
+
+| Frame offsets | Bytes | Contents before encryption |
+| --- | ---: | --- |
+| 20–23 | 4 | `ack_id`, unsigned big-endian, zero before the first Command |
+| 24–25 | 2 | `battery_mv`, unsigned big-endian millivolts. `0xFFFF` means unavailable. |
+| 26 | 1 | `battery_percent`, whole percent from 0 to 100. `0xFF` means unavailable. |
+| 27–54 | 28 | `State` protobuf followed by zero padding |
+
+A terminal that accepts no Commands must send zero for `ack_id`. Reject a nonzero sensor acknowledgment. A terminal that accepts Commands uses one durable Command cursor for its pairing, shared across all operations. Every new role uses the same header. Only the snapshot contents and the test for whether a goal is satisfied depend on the role.
+
+Use the two battery fields independently. A voltage-only terminal can send `battery_mv = 3000` and `battery_percent = 0xFF`. Zero percent means empty. Reject percentages 101–254 and any available reading without `reports_battery`. Send both unavailable markers when the terminal lacks a battery reading. The terminal owns any conversion to percent. The hub can show an older value with its age, but must mark it as historical. Battery reporting never schedules an extra wake, packet or membership check.
+
+Only State carries `ack_id`. The hub has no need to acknowledge every snapshot. When a terminal needs confirmation that the hub still recognizes its pairing, it uses a [membership check](#membership-checks-and-reset-behavior).
 
 ### Protobuf bodies
 
+Each application protobuf contains exactly one selection. Its field number matches the [enrolled role](#terminal-types). Field 15 is reserved for common metadata in this numbering scheme.
+
 ```proto
 syntax = "proto3";
+
 package roo.comms;
 
 message PairingDescriptor {
   message EnvironmentalSensor {
     bool has_aht20 = 1;
     bool has_bmp280 = 2;
+    uint32 probe_count = 3;
   }
-  message Relay { uint32 port_count = 1; }  // 1 through 8
+
+  message Relay {
+    uint32 port_count = 1;
+  }
+
   message Repeater {}
+
+  message BinarySensor {
+    enum Type {
+      kGeneric = 0;
+      kContact = 1;
+      kMotion = 2;
+      kOccupancy = 3;
+      kWaterLeak = 4;
+      kLiquidLevel = 5;
+      kVibration = 6;
+    }
+
+    Type type = 1;
+    uint32 hold_ms = 2;
+  }
+
+  message SmartPlug {
+    bool measures_voltage = 1;
+    bool measures_current = 2;
+    bool measures_power = 3;
+    bool measures_energy = 4;
+  }
+
   oneof role {
     EnvironmentalSensor sensor = 1;
     Relay relay = 2;
     Repeater repeater = 3;
+    BinarySensor binary_sensor = 4;
+    SmartPlug smart_plug = 5;
+  }
+
+  bool reports_battery = 15;
+}
+
+message Command {
+  reserved 15;
+
+  oneof contents {
+    RelayCommand relay = 2;
+    SmartPlugCommand smart_plug = 5;
   }
 }
 
-message DataMessage {
-  message EnvironmentalSensorReadings {
-    message AHT20 {
-      optional float temperature_celsius = 1;
-      optional float humidity_percent = 2;
-    }
-    message BMP280 {
-      optional float temperature_celsius = 1;
-      optional float pressure_pa = 2;
-    }
-    optional float generic_temperature_celsius = 1;
-    AHT20 aht20 = 2;
-    BMP280 bmp280 = 3;
-  }
-  message RelayRequest {
-    optional fixed32 mask = 1;   // Bit 0 selects the first port. Zero reads state.
-    optional fixed32 write = 2;  // Desired output bits for the selected ports.
-  }
-  message RelayResponse {
-    optional fixed32 state = 1;  // Logical output bits.
-  }
+message State {
+  reserved 15;
+
   oneof contents {
-    EnvironmentalSensorReadings environmental_sensor_readings = 5;
-    RelayRequest relay_request = 6;
-    RelayResponse relay_response = 7;
+    EnvironmentalSensorState sensor = 1;
+    RelayState relay = 2;
+    BinarySensorState binary_sensor = 4;
+    SmartPlugState smart_plug = 5;
   }
+}
+
+message RelayCommand {
+  optional fixed32 mask = 1;     // Zero requests a snapshot.
+  optional fixed32 outputs = 2;  // Desired bits for the selected ports.
+}
+
+message SmartPlugCommand {
+  optional bool on = 1;  // Absent reads the outlet. False explicitly turns it off.
+}
+
+message EnvironmentalSensorState {
+  repeated float probe_temperatures_celsius = 1 [packed = true];
+  optional float aht20_temperature_celsius = 2;
+  optional float aht20_humidity_percent = 3;
+  optional float bmp280_temperature_celsius = 4;
+  optional float bmp280_pressure_pa = 5;
+}
+
+message RelayState {
+  optional fixed32 outputs = 1;
+}
+
+message BinarySensorState {
+  optional bool active = 1;
+}
+
+message SmartPlugState {
+  optional bool on = 1;
+  optional float voltage_volts = 2;
+  optional float current_amps = 3;
+  optional float power_watts = 4;
+  optional fixed64 energy_wh = 5;
 }
 ```
 
 ### Fixed body and frame sizes
 
-With [implicit proto3 field presence](https://protobuf.dev/programming-guides/proto3/#default), zero values disappear from the wire. For a one-port relay that would give read, write OFF and write ON three distinct packet lengths even after encryption. Version 1 fixes the length for each public message kind. The same rule covers unsolicited relay state and partial sensor readings.
+The byte ranges below are absolute offsets in the ESP-NOW payload. Reject any other size for these kinds. Even an empty encrypted body has a GCM tag.
 
-| Enrolled message | Plaintext including padding (bytes) | ESP-NOW payload (bytes) |
-| --- | ---: | ---: |
-| Notification (sensor or relay, checked or unchecked) | 31 | 75 |
-| Recognized | 0 | 44 |
-| Relay request | 12 | 56 |
-| Relay result | 7 | 51 |
-| Membership probe | 0 | 44 |
-| UnknownPairing | 0 | 92 |
+| Kind | Body bytes | Ciphertext range | Endpoint authenticator | Forwarding tag | Total bytes |
+| --- | ---: | --- | --- | --- | ---: |
+| 1 Command | 12 | 20–31 | GCM 32–47 | 48–55 | 56 |
+| 2 State | 35 | 20–54 | GCM 55–70 | 71–78 | 79 |
+| 3 MembershipProbe | 0 | — | GCM 20–35 | 36–43 | 44 |
+| 4 Recognized | 8 | 20–27 | GCM 28–43 | 44–51 | 52 |
+| 5 UnknownPairing | 0 | — | Signature 20–83 | 84–91 | 92 |
 
-The totals include the 20-byte header, endpoint authenticator and eight-byte forwarding tag. ESP-NOW and 802.11 overhead is additional. A membership check uses an existing flag bit. A checked reading and its ACK use 75 + 44 = 119 bytes across the two originating transmissions.
+A Command and one State cost 56 + 79 = 135 bytes before radio overhead. A checked State and Recognized cost 79 + 52 = 131 bytes. The fixed sizes hide the number of measurements present, battery status and clock availability. Use [explicit protobuf presence](https://protobuf.dev/programming-guides/field_presence/) where a zero or false value differs from absence.
 
-**Relay fields.** The `optional` qualifiers give the codec explicit presence. Version 1 requires senders to set both `mask` and `write` on every request (set both to zero when issuing a read) and `state` on every result or unsolicited state report, including zero. Each field takes one tag byte and four value bytes. With the two-byte outer wrapper, requests take 12 bytes and responses take seven. Reject missing fields. A zero mask always reads state and ignores the write bits.
+#### Plaintext payload layout
 
-**Notifications.** Five optional floats take 25 bytes including tags. The two sensor wrappers add four bytes and the outer selection adds two, giving a 31-byte maximum. Serialize the selected message, then append zero bytes to reach 31 bytes **before encryption**. A four-float report with both sensors needs five padding bytes. An unsolicited seven-byte relay response needs 24. A kind 4 relay result uses its seven bytes directly.
+The Command protobuf starts at frame offset 20. The State protobuf starts at offset 27, after the [State header](#state-header). For the roles below, the first protobuf byte is the selection tag, the second is its length N and the next N bytes encode the selected submessage. Protobuf `fixed32`, `fixed64` and `float` values use [little-endian encoding](https://protobuf.dev/programming-guides/encoding/#non-varints).
 
-**Decoding.** Authenticate each body before decoding. For kinds 1, 3 and 4 require exactly one length-delimited `DataMessage` selection with a one-byte tag and a one-byte length N. Use the first 2 + N bytes as the protobuf input. Reject a length beyond the body. For kind 1 require every remaining byte to be zero. For kinds 3 and 4 require the selection to fill the body. Reject oversized messages at the sender. For checked notifications, compute the [request fingerprint](#header-integrity-and-replay-protection) over the complete protected request, including encrypted padding.
+| Kind and selection | Tag | N | Selected submessage | Zero padding |
+| --- | --- | --- | --- | ---: |
+| 1 Command, RelayCommand | `0x12` | 10 | Required `mask` and `outputs` | 0 |
+| 1 Command, SmartPlugCommand | `0x2A` | 0 or 2 | Absent `on` reads, present writes | 10 − N |
+| 2 State, EnvironmentalSensorState | `0x0A` | 0–26 | Packed probes and optional chip readings | 26 − N |
+| 2 State, RelayState | `0x12` | 5 | Required `outputs` | 21 |
+| 2 State, BinarySensorState | `0x22` | 2 | Required `active` | 24 |
+| 2 State, SmartPlugState | `0x2A` | 2–26 | Required `on` and optional readings | 26 − N |
+
+| Example | State header in hex | Serialized protobuf in hex | Append before encryption |
+| --- | --- | --- | --- |
+| Command, read outputs | — | `12 0A 0D 00 00 00 00 15 00 00 00 00` | Nothing |
+| Command, turn port 1 OFF | — | `12 0A 0D 01 00 00 00 15 00 00 00 00` | Nothing |
+| Command, turn port 1 ON | — | `12 0A 0D 01 00 00 00 15 01 00 00 00` | Nothing |
+| Command, read plug | — | `2A 00` | 10 zero bytes |
+| Command, turn plug OFF | — | `2A 02 08 00` | 8 zero bytes |
+| State, relay OFF before the first Command | `00 00 00 00 FF FF FF` | `12 05 0D 00 00 00 00` | 21 zero bytes |
+| State, port 2 ON, `ack_id = 41` | `00 00 00 29 FF FF FF` | `12 05 0D 02 00 00 00` | 21 zero bytes |
+| State, one probe at 20 °C, 3000 mV, 80% | `00 00 00 00 0B B8 50` | `0A 06 0A 04 00 00 A0 41` | 20 zero bytes |
+| State, closed contact, 2800 mV | `00 00 00 00 0A F0 FF` | `22 02 08 00` | 24 zero bytes |
+| State, plug ON, `ack_id = 42` | `00 00 00 2A FF FF FF` | `2A 02 08 01` | 24 zero bytes |
+
+The authenticated kind chooses the outer schema, so both relay selections can use tag `0x12`. For relays, bit 0 is port 1. Reject masks or reported outputs outside the declared port count. For a relay read, send both Command fields as zero. A zero mask always reads the outputs. Ignore desired bits outside the mask.
+
+Authenticate before decoding. Validate the [State header](#state-header) when present and require one selection matching the enrolled role. Check its length before passing just the tag, length and N bytes to the protobuf decoder. Reject missing required values, malformed or duplicate fields, readings outside the declared capabilities, invalid lengths and nonzero padding. Encode booleans as one byte, 0 or 1. The Command and State selections have 12 and 28 bytes respectively including the tag and length. Future roles with longer tags have correspondingly less room for data. Zero-fill the unused space before encryption.
 
 ### Header integrity and replay protection
 
-Each pairing has **two independent sequence spaces**, one for each direction. The device allocates from one counter for notifications, relay results and probes (kinds 1, 4 and 5). The hub allocates from another for ACKs and relay requests (kinds 2 and 3). A signed UnknownPairing echoes the request sequence and consumes no counter. Repeaters preserve the original sequence when forwarding.
+A repeater changes the hop count. The endpoints authenticate everything else, including the attempt number. The forwarding tag protects the hop count on each radio link. In the tables below, `+` concatenates bytes and `first(n, value)` takes the first n bytes.
 
-Start each sender at 1 under fresh credentials. Serialize allocation across kinds. Every new logical message receives the next ID, including each newly generated positive reply. Copies share the ID and attempt. A retry of a probe or command keeps its ID and increments its attempt. Gaps are valid. Never compare IDs across directions or pairings.
+#### Authentication inputs
 
-Let I be the eight local network ID bytes followed by the exact 20-byte header with the validated hop count set to zero (`byte[5] & 0xF0`). Every header field except hop count is end-to-end authenticated. For request kinds 1, 3 and 5, use I as AES-GCM associated data.
+| Value | Bytes | Construction |
+| --- | ---: | --- |
+| `network` | 8 | Local network ID |
+| `header` | 20 | Bytes 0–19 exactly as transmitted |
+| `normalized` | 20 | Copy of `header` with byte 5 replaced by `byte[5] & 0xF0` |
+| `prefix` | 28 | `network + normalized` for the packet being authenticated |
+| `ciphertext` | By kind | All encrypted bytes, including any State header, padding or Recognized timestamp |
+| `checkDigest` | 16 | `first(16, SHA256(check.prefix + check.ciphertext + check.GCMtag))` for a checked State or MembershipProbe |
+| AES key | 16 | [HKDF-SHA-256](https://www.rfc-editor.org/rfc/rfc5869.html) with the pairing root as input, `network` as salt and `"roo_comms/v1/aead" + header[8..15] + header[6]` as info |
+| GCM nonce | 12 | Seven zero bytes + one decoded attempt byte + `header[16..19]` |
 
-For each request expecting a reply, define R as the first 16 bytes of SHA-256 over the concatenation of the request’s I, ciphertext and 16-byte GCM tag, in that order. Both endpoints already have those bytes. The digest includes the request kind, sequence and attempt, survives forwarding, and binds even an empty probe to a protected request. A hub that has lost the device key can still compute R from the received frame.
+Use the ASCII label convention from [pairing](#key-derivation-and-confirmation). A forwarded copy has the same `prefix` and, for a membership check, the same `checkDigest` as the original. Even an empty probe contributes its GCM tag.
 
-| Reply | Endpoint authentication |
+| Kinds | Endpoint protection | Exact associated data or signed bytes |
+| --- | --- | --- |
+| 1 Command, 2 State, 3 MembershipProbe | AES-128-GCM | `prefix` |
+| 4 Recognized | AES-128-GCM | `prefix + checkDigest` |
+| 5 UnknownPairing | Ed25519 with the hub identity key | `"roo_comms/v1/unknown" + prefix + checkDigest` |
+
+For every kind, append `first(8, HMAC-SHA-256(forwardingKey, network + header + ciphertext + endpointAuthenticator))`. Use the actual hop count here. The endpoint authenticator is the GCM tag or signature. Verify the forwarding tag before cache admission. Authenticate the endpoint before changing application or pairing state. [Authenticated encryption](https://www.rfc-editor.org/rfc/rfc5116.html) · [Ed25519](https://www.rfc-editor.org/rfc/rfc8032.html)
+
+#### Sequence allocation and replay
+
+| Event | Sequence ID | Attempt |
+| --- | --- | --- |
+| New Command (1), State (2) or MembershipProbe (3) | Next ID from the originating endpoint | 0 |
+| Recognized (4) | Next hub ID | Copy the checked attempt |
+| UnknownPairing (5) | Copy the checked ID | Copy the checked attempt |
+| Retry Command or MembershipProbe | Keep original ID and plaintext | Increment and seal once with the new nonce |
+| Repeat the same attempt | Copy saved protected bytes | Unchanged |
+| Forward | Preserve original ID | Preserve original attempt. Change only hop and forwarding tag |
+
+Each sender shares one counter across its kinds. Begin at 1 on a fresh pairing, serialize allocation and follow the [durable reservation rules](#sequence-reservations-and-hard-resets). Keep AES keys separate by kind. Never reuse a sequence and attempt under the same key for a new encryption. Gaps are valid. Order snapshots by their State IDs. Compare `ack_id` with the hub's Command ID for that pairing, never with the State ID.
+
+| Receiver decision | Rule |
 | --- | --- |
-| 2 Recognized, 4 Relay result | Use the reply’s I followed by R as AES-GCM associated data. Allocate a fresh sequence ID from the reply sender’s shared counter for this pairing. |
-| 6 UnknownPairing | Put the request sequence ID in the reply’s header slot. Sign ASCII `roo_comms/v1/unknown` followed by the reply’s I and R with the hub identity key. Verify with the public key pinned during pairing. |
+| Process Command | Compare the hub sequence with the terminal's durable last Command ID. Follow the [relay](#relay-state-ordering) or [smart plug](#smart-plugs) rules for retries and stale Commands. |
+| Accept State | Apply the [State ordering rules](#state-ordering-and-command-acknowledgments). Evaluate any [membership check](#membership-checks-and-reset-behavior) separately, even on a delayed State. |
+| Accept MembershipProbe | Track probe IDs separately from State IDs. Accept a new ID or a retry of the latest probe. |
+| Match Recognized or UnknownPairing | Require a live membership check and transmitted attempt. Verify against the saved digest for that attempt before the deadline. Close once. |
+| Accept UnknownPairing | Additionally match the echoed sequence and verify the signature with the pinned hub key. A hub without the root can compute the digest from the received check. |
 
-All three replies use the triggering request’s attempt in the packed header byte. Before sending a request, the origin saves R in the pending exchange indexed by attempt. A reply is eligible only for a live exchange of the appropriate kind and a transmitted attempt. Use the saved R to verify the reply. A membership check on a reading needs 16 bytes of digest storage. A three-attempt probe or command needs at most 48 bytes and can accept a delayed reply to any transmitted attempt until its deadline. R is never a wire field.
-
-The outer tag on every enrolled frame is the first eight bytes of HMAC-SHA-256 under the forwarding key. Its input is the locally stored network ID followed by all preceding wire bytes, including the actual hop count and endpoint authenticator. Repeaters can verify and forward replies using the frame alone. Verify the outer tag before cache admission and endpoint authentication before updating application or pairing state. [Authenticated encryption](https://www.rfc-editor.org/rfc/rfc5116.html) · [Ed25519](https://www.rfc-editor.org/rfc/rfc8032.html)
-
-Derive one AES-128-GCM key per pairing and kind using HKDF-SHA-256 with the terminal root as input, eight-byte network ID as salt and ASCII `roo_comms/v1/aead` followed by the eight pairing ID bytes and the kind byte as info. Use a 12-byte nonce of seven zero bytes, one byte containing the decoded attempt value (0, 1 or 2), and the four sequence bytes. The keys remain separate by kind even though sequence allocation is shared. Follow the [reservation and reset rules](#sequence-reservations-and-hard-resets) before encrypting. [HKDF](https://www.rfc-editor.org/rfc/rfc5869.html)
-
-For a probe or command, a retry keeps the sequence ID and plaintext, advances the attempt and seals once under its new nonce. Retransmitting the same attempt copies its saved protected bytes. Losing a pending exchange on reset abandons it. Never reuse a sequence/attempt under the same key for a new encryption.
+Before sending a membership check, save `checkDigest` and the monotonic start of each transmitted attempt. The digest never goes on air. Digest storage is 16 bytes for a checked State and at most 48 for a three-attempt probe. A delayed answer to any sent attempt can still complete the check. Reset abandons pending checks. Command senders need no digest history. Each State authenticates its `ack_id` and snapshot together.
 
 ## Delivery and membership
 
 ### Bounded multi-hop forwarding
 
-Use a maximum of **three repeater transmissions per direction**. An origin sends hop 0. After outer authentication, a repeater receiving hop 0, 1 or 2 can rebroadcast with hop incremented by one and an updated forwarding tag. A destination accepts hops 0 through 3. A hop-3 copy is never eligible for forwarding and must not occupy a forwarding cache entry. Replies originate at hop 0. No node needs a parent or a reverse route.
+Use a maximum of **three repeater transmissions per direction**. An origin sends hop 0. After outer authentication, a repeater receiving hop 0, 1 or 2 can rebroadcast with hop incremented by one and an updated forwarding tag. A destination accepts hops 0 through 3. A hop-3 copy is never eligible for forwarding and must not occupy a forwarding cache entry. Each State and membership reply originates at hop 0. No node needs a parent or a reverse route.
 
-To bound loops and duplicates, each repeater forwards a given protected attempt at most once while its cache entry lives. Identify it by a 128-bit digest (first 16 bytes of SHA-256) of I, the body and the endpoint authenticator. This keeps altered immutable bytes from reserving the genuine attempt's cache slot by identity alone. Cache before scheduling, jitter by 3–15 ms, and keep the lowest eligible hop heard before transmission. Discard later copies after sending. A longer path arriving first can reduce reach for that attempt. A fresh attempt gives forwarding another opportunity.
+To bound loops and duplicates, each repeater forwards a given protected attempt at most once while its cache entry lives. Identify it by `first(16, SHA256(prefix + ciphertext + endpointAuthenticator))` using the [authentication inputs](#authentication-inputs). This keeps altered immutable bytes from reserving the genuine attempt's cache slot by identity alone. Cache before scheduling, jitter by 3–15 ms, and keep the lowest eligible hop heard before transmission. Discard later copies after sending. A longer path arriving first can reduce reach for that attempt. A fresh attempt gives forwarding another opportunity.
 
-Use 64 entries with a two-second lifetime, eight queued transmissions and a rolling maximum of 32 forwards per second per repeater. Drop new work when full. Replies and probes share these budgets. For R reachable repeaters a single protected attempt costs at most 1 + R broadcasts while caches remain live, even in a diamond topology. Three serial repeaters add up to 45 ms of forwarding jitter per direction before radio, scheduling and storage delays. Measure a return path across three repeaters before selecting wake budgets.
+Use 64 entries with a two-second lifetime, eight queued transmissions and a rolling maximum of 32 forwards per second per repeater. Drop new work when full. Application and membership traffic share these budgets. For R reachable repeaters a single protected attempt costs at most 1 + R broadcasts while caches remain live, even in a diamond topology. Three serial repeaters add up to 45 ms of forwarding jitter per direction before radio, scheduling and storage delays. Measure a return path across three repeaters before selecting wake budgets.
 
 ### Membership checks and reset behavior
 
-The device chooses the check interval locally. The default is **five minutes** (300,000 ms). Request a check on the first reporting wake, then on the first eligible report at or after the interval since the last attempt. A check can ride on that report or use a standalone probe. A sleeping terminal never wakes solely to meet this schedule. Powered relay terminals and repeaters can issue a probe when due.
+The device chooses the check interval locally. The default is **five minutes** (300,000 ms). Request a check on the first reporting wake, then on the first eligible State at or after the interval since the last attempt. A check can ride on that State or use a standalone probe. A sleeping terminal never wakes solely to meet this schedule. Powered terminals and repeaters can issue a probe when due.
 
-An explicit check or probe starts a new interval. A missed reply leaves the schedule running from the attempt. Zero disables automatic checks while allowing explicit ones. Retain the configured interval alongside the remaining time. If the interval changes between wakes, keep the validated sequence cursor and start the new schedule on the next eligible report. Interval selection needs no packet field or hub negotiation.
+An explicit check or probe starts a new interval. A missed reply leaves the schedule running from the attempt. Zero disables automatic checks while allowing explicit ones. Retain the configured interval alongside the remaining time. If the interval changes between wakes, keep the validated sequence cursor and start the new schedule on the next eligible State. Interval selection needs no packet field or hub negotiation.
 
-Permit one pending check per pairing. A check attached to an environmental reading has a single transmit attempt. Keep the pending request fingerprint until completion or expiry. While it is pending, send fresh readings as soon as available with new counters, attempt 0 and the check flag clear. These sends leave the pending check and its deadline intact.
+Permit one pending check per pairing. A checked State has a single attempt. Keep the pending digest until completion or expiry. While a check is pending, publish fresh State immediately with new IDs, attempt 0 and the check flag clear. This includes State prompted by a Command. These sends leave the pending check and deadline intact.
 
-The hub first checks network framing and the forwarding tag. For a known active pairing, verify end-to-end authentication, role, request body and sequence before acknowledging. For checked notifications, keep a separate durable checked-sequence cursor. ACK an authenticated check at or above the checked cursor unless it trails the latest accepted notification by more than 31 sender sequence positions. Count gaps in that distance. A probe or relay result never advances the notification cursor. Advance each cursor monotonically. An older sample never updates telemetry. Suppress duplicate ACKs for the same attempt for two seconds. For a probe or relay request, accept a fresh request or a retry of the latest one. Sign a NACK only for a well-formed check naming a pairing absent from the authoritative active registry, including a deliberately removed pairing. Bind the signed reply to the received protected request as specified in [Header integrity and replay protection](#header-integrity-and-replay-protection). For an absent pairing the hub can check outer authentication, flags and wire lengths only. Never translate authentication failure, storage error, incomplete boot, stale replica or temporarily inaccessible registry into UnknownPairing. Suppress replies when the hub cannot determine membership.
+Check framing and the forwarding tag before deciding membership. Use the [check digest](#authentication-inputs) to bind each membership reply to the triggering packet.
 
-The arrows below show logical endpoints. The same outcomes apply when a notification carries the check or repeaters carry the frames.
+| Hub's authoritative view | Decision |
+| --- | --- |
+| Active pairing, checked State | Verify endpoint authentication, role, body and sequence. Send Recognized when the ID is at least the durable checked State cursor and no more than 31 sender positions behind the latest accepted State. Newer IDs qualify. |
+| Active pairing, standalone probe | Authenticate the probe and accept a new ID or a retry of the latest probe. This works even for an [unsupported role](#descriptor-extensions). |
+| Absent pairing, including deliberate removal | Require a structurally valid check or probe and valid forwarding tag. The hub lacks the root and can only verify public fields, lengths and outer authentication. Sign UnknownPairing. |
+| Invalid check or uncertain registry | Stay silent. Authentication failure, unsupported data, incomplete boot, stale replicas and storage errors never authorize UnknownPairing. |
+
+Advance the State and checked State cursors monotonically. Count gaps in the 31-position window. Probes never advance either cursor. A delayed State eligible for Recognized still cannot overwrite a newer snapshot or change any Command outcome. Suppress duplicate membership replies for the same attempt for two seconds.
+
+The arrows show logical endpoints. The same outcomes apply when a State carries the check or repeaters carry the frames.
 
 ```mermaid
 sequenceDiagram
     participant T as Terminal
     participant H as Hub
-    T->>H: 5 Membership probe, or 1 Notification with check
-    alt Hub authenticates a request for an active pairing
-        H-->>T: 2 Recognized, empty body
+    T->>H: 3 MembershipProbe or 2 State with check
+    alt Hub authenticates a check for an active pairing
+        H-->>T: 4 Recognized, encrypted utc_ms or zero
         Note over T: Verify reply and record time of recognition
     else Hub confirms pairing absent from its registry
-        H-->>T: 6 UnknownPairing, signed empty-body reply
+        H-->>T: 5 UnknownPairing, signed empty-body reply
         Note over T: Verify pinned hub signature and signal pairing lost
     else Deadline expires without a valid matching reply
         Note over T: Mark unconfirmed, retain pairing and check later
     end
 ```
 
-Accept a reply only before the deadline after authenticating it against a saved attempt of the current check. For a signed NACK also require its header sequence ID to match the pending request. Close the pending exchange once. On a verified UnknownPairing, persist pairing-lost status, disable ordinary application traffic under that pairing and require explicit user action to pair again. Consecutive misses can be displayed as loss of contact.
+Accept a reply only before the deadline after authenticating it against a saved attempt of the current check. For a signed NACK also require its header sequence ID to match the pending check. Close the pending exchange once. On a verified UnknownPairing, persist pairing-lost status, disable ordinary application traffic under that pairing and require explicit user action to pair again. Consecutive misses can be displayed as loss of contact.
 
-While initializing or recovering from accidental database corruption the hub stays silent about absence. Treating a failed read as an empty registry would let a storage fault unpair an entire installation. A normal hub restart restores registry, keys and counters. A **registry reset** atomically retires all sensor and actuator memberships. It preserves repeater memberships and their journals so a sleeping terminal can receive signed absence over its original path. Remove a repeater individually to retire it. The reset preserves the network ID, channel, forwarding key and signing identity in a separate recovery record. Only after reset completion can the hub sign absence. A total wipe, replacement hub, unavailable forwarding key or changed channel can leave the terminal with silence. A different signing identity cannot establish that the original hub forgot the device. Recover through user-approved pairing in that case. Protect the recovery record against rollback and copying to concurrently active hubs.
+#### Wall time in Recognized
+
+A device can learn approximate wall time during an existing membership check. The hub places one unsigned 64-bit big-endian value in the encrypted body at offsets 20–27. `utc_ms` is Unix time in milliseconds, sampled while processing the checked packet and before sealing the reply. Send zero when the hub lacks trustworthy UTC. Never wait for a clock update to answer. Neither MembershipProbe nor UnknownPairing carries a timestamp.
+
+Verify the forwarding tag, live check, attempt, GCM tag with the saved check digest and original deadline before exposing any time. A valid reply with zero or an unusable time still confirms membership. Discard values outside the application's supported time range before clock arithmetic. An expired, duplicate or unmatched reply supplies neither a new membership result nor a clock sample. A retransmission of the same protected reply keeps its original timestamp.
+
+For a nonzero sample, expose the hub value, local monotonic receipt time and elapsed milliseconds since the **matching attempt** began. For example, a reply to attempt 0 arriving after 190 ms has a possible transit delay of up to 190 ms even if attempt 1 went out 30 ms ago. The elapsed time bounds the network and processing delay, subject to local timer error. It says nothing about the accuracy of the hub clock. Use the sample for display or approximate logging.
+
+The protocol never sets the system clock. Keep retries, membership scheduling, hold times and pairing windows on monotonic time. Never use a received sample to justify an enrollment recovery, accept stale traffic, reset a sequence or authorize a time-sensitive action. A device without a running clock across sleep can wait for its next ordinary check.
+
+#### Hub registry reset and recovery
+
+While initializing or recovering from accidental database corruption the hub stays silent about absence. Treating a failed read as an empty registry would let a storage fault unpair an entire installation. A normal hub restart restores registry, keys and counters. A **registry reset** atomically retires all terminal memberships, including unsupported roles. It preserves repeater memberships and their journals so a sleeping terminal can receive signed absence over its original path. Remove a repeater individually to retire it. The reset preserves the network ID, channel, forwarding key and signing identity in a separate recovery record. Only after reset completion can the hub sign absence. A total wipe, replacement hub, unavailable forwarding key or changed channel can leave the terminal with silence. A different signing identity cannot establish that the original hub forgot the device. Recover through user-approved pairing in that case. Protect the recovery record against rollback and copying to concurrently active hubs.
 
 ### Application delivery and sleep
 
-Serialize processing per pairing. Keep a separate durable receive cursor for each request kind so a later probe cannot suppress an in-flight notification. A higher authenticated sequence is new, an equal sequence is a duplicate, and an older one is stale. Serialize outstanding relay commands per pairing. Environmental notifications can be sent back to back while a membership check is pending. Authenticate retries before replying. Bound duplicate replies to one per received request attempt during a two-second cache interval. Under resource pressure suppress excess replies. Rate-limit unknown-pairing signatures separately to four per second per hub, with at most one per protected request fingerprint during that interval.
+Serialize processing per pairing. Maintain separate durable receive cursors for Command, State and MembershipProbe. A higher authenticated ID for that kind is new, an equal ID is a duplicate and a lower ID is stale. Verify authentication before responding to duplicates. Limit each Command or probe attempt to one triggered transmission per two seconds. Under resource pressure suppress excess transmissions. Limit UnknownPairing signatures separately to four per second per hub and one per check digest per two seconds.
 
-A membership ACK proves recognition and authenticated receipt at the protocol endpoint. Applications needing durable telemetry can atomically store the reading or inbox entry with its accepted sequence, then publish once. Keep the replay cursor durable across restart and persist it before application side effects.
+A membership ACK proves recognition and authenticated receipt at the protocol endpoint. Persist the receive cursor before application side effects. Applications needing durable telemetry can atomically store the reading or inbox entry with the State sequence, then publish once.
 
-#### Relay state ordering
+#### Environmental and binary sensors
 
-For a fresh relay write, commit the request sequence and target state atomically. Apply the target before replying and reconcile it on boot. Persist local output changes as the new target without changing the last accepted request sequence. A retry of the latest request never repeats the write. Finish any outstanding reconciliation, then answer with the **current logical state**, even if another local action has changed it since the first reply. Physical contact feedback requires a sensor.
+Both types publish complete snapshots with `ack_id = 0`. Neither accepts Commands. Both can request membership on an ordinary report.
 
-Serialize each snapshot with allocation of its sequence ID. Both unsolicited notifications (kind 1) and newly generated relay results (kind 4) carry the state at that point. Retransmitting saved bytes preserves the original snapshot and ID.
+**Environmental sensors.** AHT20 provides temperature and relative humidity. BMP280 provides temperature and pressure. Keep the two temperatures distinct. Include only available readings from advertised chips, using Celsius, percent and pascals. Report finite values. An absent chip field means unavailable for this sample.
 
-At the hub, keep one durable latest relay state and sequence per pairing. Only an authenticated, eligible snapshot with a higher ID can replace that state. Commit both together before publishing. A matching result completes the pending command once, even when a newer notification has already updated the state. An unsolicited notification can never complete a command. Process any membership check on a notification independently of its eligibility to update the displayed state.
+| Installed chips | Maximum independent temperature probes | Largest sensor submessage |
+| --- | ---: | ---: |
+| Neither | 6 | 26 bytes |
+| Either one | 3 | 24 bytes |
+| Both | 1 | 26 bytes |
 
-For relay control the hub initiates the exchange, and the actuator returns its logical output state. The diagram shows the endpoints of a write to one port.
+Set `probe_count` at pairing. Use one packed `probe_temperatures_celsius` field with exactly that many floats in stable probe order, omitting it for zero probes. A failed probe occupies its slot with a quiet NaN (send bits `0x7FC00000`). Treat NaN as missing only in this array. Reject infinities. Never move a later probe into a missing slot. For example, two probes with the first disconnected report [NaN, 20 °C]. The second reading still belongs to probe 2.
+
+**Binary sensors.** Publish an explicit boolean at startup, on each change and on a periodic refresh (default five minutes) so a lost change can be repaired. For a sleeping sensor schedule the refresh as a reporting wake. Combine simultaneous triggers into a single State.
+
+| Type | Meaning of `active = true` |
+| --- | --- |
+| `kGeneric` | Input asserted |
+| `kContact` | Contact open |
+| `kMotion`, `kVibration` | Detection within the hold interval |
+| `kOccupancy` | Occupied |
+| `kWaterLeak` | Water detected |
+| `kLiquidLevel` | Level at or above the configured threshold |
+
+Motion and vibration require `hold_ms` from 1 through 60,000. Each detection restarts the interval. Report true on entry and false on expiry. Keep a monotonic timer running or schedule a wake for expiry. All other types require zero. For an unknown classification, apply the [unsupported role rules](#descriptor-extensions) and permit standalone probes only. These snapshots describe current conditions. A missed true/false cycle cannot be reconstructed or used to count events.
+
+#### State ordering and Command acknowledgments
+
+Set `ack_id = 0` for a new pairing. Only a valid Command with a higher ID can advance the terminal's durable Command cursor. Membership traffic and local changes leave it unchanged. Capture the cursor and the complete snapshot together with a fresh terminal sequence ID. This includes periodic updates, local changes and State triggered by retries.
+
+The hub accepts a newer authenticated State even without an outstanding Command. Reject an advancing State whose `ack_id` is below the last accepted acknowledgment or above the hub's working send cursor. On restart that cursor starts at the end of the previous [reservation](#sequence-reservations-and-hard-resets). Persist the State ID and `ack_id` together before publishing or evaluating pending Commands. A delayed or invalid snapshot cannot advance either value.
+
+A State **covers** a Command when `ack_id >= command_id`, where `command_id` is the Command's header sequence ID. Stop retrying every covered Command. The role determines how to evaluate its effect. Future Commands must tolerate gaps and provide enough information in State to evaluate the current result. Operations requiring proof of every intermediate action need a separate delivery contract.
+
+#### Relay State ordering
+
+The relay terminal owns the complete logical output state. Use its durable Command cursor for the [State header](#state-header) and its current outputs for `RelayState`.
+
+| Received Command ID | Terminal action |
+| --- | --- |
+| Greater than `ack_id` | Merge the selected output bits with the terminal's current target. Atomically persist the complete target and the new Command ID, even for a read or a write that changes no bits. Apply any changed outputs, then publish State. |
+| Equal to `ack_id` | Leave the target untouched. Publish fresh State with the current outputs, subject to duplicate suppression. This recovers from a lost State without repeating the write. |
+| Less than `ack_id` | Discard it. A later Command has already advanced the stream. |
+
+Finish applying a committed target before publishing it. On commit failure, stop processing and recover the journal. If application fails after commit, reconcile the target before processing another Command or publishing State. Persist local output changes with the retained Command ID and publish fresh State. Physical contact feedback requires a sensor.
+
+| After a power outage with intact [durable records](#sequence-reservations-and-hard-resets) | Required behavior |
+| --- | --- |
+| Relay terminal restarts | Restore the last committed output bits and `ack_id`. Reapply the target locally before accepting Commands or publishing State, even when the hub is offline. |
+| Hub restarts | Abandon pending Commands and resume above the reserved sequence range. Treat restored snapshots as last known observations. The hub can immediately issue a masked set or clear without polling any terminal first. |
+
+For example, the hub last saw both ports OFF. While the hub is down, a local switch turns port 2 ON. After restart the hub sends `mask = 01`, `outputs = 01` in binary to turn port 1 ON. The terminal merges that change into `10` and reports `11`. Port 2 stays ON.
+
+#### Evaluating acknowledged State
+
+On the hub, commit `RelayState.outputs` with the State sequence ID and `ack_id`. Evaluate only a [newly accepted snapshot](#state-ordering-and-command-acknowledgments).
+
+A hub can issue another Command while waiting. A newer write supersedes earlier goals only on overlapping bits. Retire a fully superseded write without reporting success. A zero-mask **read** replaces any pending read and leaves write goals intact.
+
+For a live write, compare only the bits still wanted from it, shown as `mask` below.
+
+| Newest accepted State from a relay | Decision for a live Command |
+| --- | --- |
+| `ack_id < command_id` | Keep waiting even if the current outputs already match. The Command could still arrive. |
+| `ack_id >= command_id`, read | The snapshot satisfies the read. |
+| `ack_id >= command_id`, write and `(state.outputs & mask) == (command.outputs & mask)` | The remaining goal is satisfied at this snapshot. |
+| `ack_id >= command_id`, write with differing selected bits | Stop retrying this ID. Report which bits differ. If the goal still applies, issue a fresh Command for those bits. |
+
+The comparison works across gaps. In this example the rightmost bit controls port 1. Command 40 is lost, yet State 103 lets the hub resolve both outstanding goals.
 
 ```mermaid
 sequenceDiagram
     participant H as Hub
     participant R as Relay terminal
-    H->>R: 3 Relay request, set selected port on
-    Note over R: Commit request sequence and target, then apply target
-    R-->>H: 4 Relay result, output bits
-    Note over H: Match result to pending write and complete it
+    H--xR: Command 40, mask 01, outputs 01
+    H->>R: Command 41, mask 10, outputs 10
+    R-->>H: State 103, ack_id 41, outputs 10
+    Note over H: Port 2 satisfied, port 1 still OFF
+    H->>R: Command 42, mask 01, outputs 01
+    R-->>H: State 104, ack_id 42, outputs 11
+    Note over H: Both ports ON
 ```
 
-For example, the relay sends result 101 (ON), then a local switch changes the output and the relay sends notification 102 (OFF). If 102 arrives first, a valid 101 still completes the command before its deadline. The hub continues to show OFF. If the relay answers a retry after the switch changed, its fresh result reports OFF.
+The snapshot establishes which outputs match now. It cannot prove that each intervening Command ran. A controller that permits local overrides can accept the new value. Continuous enforcement requires an explicit application policy and bounded corrections.
+
+#### Retries and local changes
+
+A transport retry preserves the entire original Command and ID. Stop retrying a Command when any of its bits have been superseded. The hub can still evaluate its remaining bits against later State. A corrective write always uses a new ID, a new attempt counter starting at zero and the still-desired differing bits only. Never let a delayed snapshot reopen a completed, expired or superseded operation.
+
+For example, Command 43 turns port 1 OFF. The hub misses the resulting State. Someone switches port 1 back ON locally, and the hub misses that State too. When the hub retries Command 43 at attempt 1, the terminal leaves port 1 ON and publishes a new State at attempt 0 with `ack_id = 43`. The hub reports a mismatch. Turning the port OFF again requires a new Command.
+
+#### Smart plugs
+
+A smart plug controls one outlet. An empty `SmartPlugCommand` reads it. An explicit `on = false` turns it off and `on = true` turns it on. Send absolute values. Follow the [relay ordering and persistence rules](#relay-state-ordering) for one output, including reads, local changes, duplicate attempts and startup restoration. A new write supersedes the previous write. A [covering State](#state-ordering-and-command-acknowledgments) satisfies a read. For a write, compare `SmartPlugState.on` with the desired value. Meter readings never determine Command success.
+
+Publish the current logical `on` value even when false or when metering fails. Include available advertised measurements in the same snapshot at the configured reporting interval and when publishing after a Command or local change. Voltage and current are nonnegative RMS volts and amperes. Power is active watts consumed. Energy is the cumulative integer watt-hours consumed by this outlet. Use finite, nonnegative readings. Omit unavailable measurements. An energy meter must retain its total across ordinary restarts. Begin a new history after meter replacement or reset and never interpret a decrease as consumption.
 
 #### Transmission deadlines
 
 | Operation | Originating device behavior |
 | --- | --- |
-| Environmental reading | Send each fresh sample once at attempt 0 with a new counter, as soon as the radio can transmit. For a checked sample, process the answer asynchronously while continuing to sample and transmit. The 550 ms default bounds how long the check accepts a reply. On expiry mark the check unconfirmed and retain the pairing. |
-| Standalone membership probe or relay request | While pending, send at 0, 160 and 340 ms with a default deadline of 550 ms. Skip attempts outside a shorter caller budget. Keep the same request counter across retries. An expired relay operation has an unknown outcome. |
+| State | Send each fresh snapshot once at attempt 0 with a new ID. Keep publishing while a membership check is pending. The 550 ms default bounds the wait for a membership reply. On expiry mark the check unconfirmed and retain the pairing. |
+| Command or MembershipProbe | Send at 0, 160 and 340 ms while still eligible, with a default deadline of 550 ms. Skip attempts outside a shorter caller budget. Keep the same ID across retries. An expired Command has an unknown outcome. Later State still updates the hub's latest observation. |
 
-Enable reception before initiating an exchange that expects a reply and continue servicing callbacks while waiting. A forwarded copy of an earlier sample can still arrive after a newer one. Apply only the newer authenticated notification counter to the hub's latest-reading state.
+Enable reception before initiating a Command or membership check and service callbacks while waiting. Process each fresh State against all still-live Command goals before their deadlines. Unrelated traffic, older snapshots and retries never extend those deadlines.
 
 For a sleeping sensor, stop the radio after local transmit completion on an unchecked wake. Enqueueing alone does not establish completion. On a checked wake, wait for both transmit completion and a verified answer, or stop at expiry. Unrelated frames and duplicates never extend the deadline. Bound startup and transmit completion so a missing callback cannot keep the sensor awake indefinitely. On local failure, abandon the consumed sequence and try a fresh sample at the next scheduled wake. Observe the [button wake rules](#discovery-and-approval) before sleeping.
 
@@ -420,18 +795,21 @@ Deep sleep ends the running application and any pending exchange. The next repor
 | State | Lifetime | When to commit |
 | --- | --- | --- |
 | [Sampling and membership-check intervals](#membership-checks-and-reset-behavior) | Durable settings with optional retained copies | On a configuration change or clear |
-| [Pairing key](#pairing-key-generation-and-storage) | Private durable record with an optional retained copy | First generation or explicit local replacement |
+| [PIN profile and pairing key](#pairing-key-generation-and-storage) | Private durable record with an optional retained copy | First generation or explicit local replacement |
 | Identity, channel, forwarding key, member credentials, descriptor and enrollment receipt | Private durable records | Create, enroll, replace, revoke or reset |
 | Sender sequence high-water mark, one per local endpoint and pairing | Durable journal | Reserve the next block of 256 **before** its first encryption |
 | Sensor's shared send cursor and time to next check | Working RAM while awake, retained memory for a scheduled deep sleep | Seal the checkpoint immediately before sleep, after the last send |
-| In-flight requests, deadlines and repeater caches | Working RAM | Discard on restart |
-| Per-kind request cursors, checked-notification cursor, latest relay snapshot and sequence, actuator target and pairing-lost state | Durable journal | Commit acceptance before side effects, persist authoritative loss before reporting it |
+| Binary sensor refresh deadline and remaining motion or vibration hold | Timer state retained during scheduled sleep | Account for elapsed sleep before reporting. On cold boot sample the input anew. |
+| In-flight Commands, membership checks, deadlines and repeater caches | Working RAM | Discard on restart |
+| Relay or smart plug target and last processed Command ID (`ack_id`) | Durable journal | Commit together before changing outputs or announcing State. Preserve the ID on local changes. |
+| Cumulative energy on a metered plug | Persistent meter or durable counter | Preserve the total independently of switching and membership. |
+| Hub State, checked State and probe cursors, latest `ack_id` and actuator outputs, device pairing-lost status | Durable journal | Commit acceptance before side effects, persist authoritative loss before reporting it |
 
 ### Sequence reservations and hard resets
 
 Each sender persists the inclusive end of its reserved block before using it. The working cursor records the last ID allocated, including any consumed by a failed send. Never wrap the counter. Limit the final block to the remaining IDs and renew the pairing before exhaustion.
 
-**Hard reset with intact durable storage.** Discard the working cursor, retained checkpoint and pending exchanges. Load the durable high-water mark and skip the unused tail. For example, a terminal that sent through 103 with 1–256 reserved must commit a high-water mark of 512 before sending 257. Its hub accepts the gap. A hub restart follows the same rule for its own sends and restores its receive cursors and latest relay state. Neither restart requires pairing again.
+**Hard reset with intact durable storage.** Discard the working cursor, retained checkpoint and pending exchanges. Load the durable high-water mark and skip the unused tail. For example, a terminal that sent through 103 with 1–256 reserved must commit a high-water mark of 512 before sending 257. Its hub accepts the gap. A hub restart follows the same rule for its own sends and restores its receive cursors and latest RelayState. Neither restart requires pairing again.
 
 **Lost or untrustworthy journal.** Suspend traffic under the affected credentials. Never reconstruct a counter from the last packet the peer remembers, since later transmissions may have been lost. Remain silent about membership during a storage error. If the current journal cannot be recovered, require explicit enrollment with a fresh pairing ID and root before resuming traffic. A full erase also requires a new pairing. If it erased the device's pairing key, update the enclosure label after generating its replacement. The hub must authoritatively retire an unsafe pairing before signing absence for it.
 
@@ -449,9 +827,9 @@ A restored payload requires an independently retained current record against whi
 
 | Actor or failure | Damage and boundary |
 | --- | --- |
-| Observer without credentials | Sees radio addresses, timing, message kinds and clear identifiers. Packet length is constant across relay values for each kind. Header or ciphertext alterations fail outer verification. Recorded intact frames can still consume airtime and be forwarded again after caches expire. Endpoint sequence checks suppress stale operations, and verifying the saved request fingerprint suppresses stale membership replies. |
+| Observer without credentials | Sees radio addresses, timing, message kinds and clear identifiers. Packet length is constant across relay values for each kind. Header or ciphertext alterations fail outer verification. Recorded intact frames can still consume airtime and be forwarded again after caches expire. Endpoint sequence checks suppress stale operations, and verifying the saved check digest suppresses stale membership replies. |
 | Rogue enrolled device or compromised repeater | Knows the forwarding key and can produce an outer tag. Changing an end-to-end field or protected payload still fails at the endpoint. Hop count expresses a limit on honest forwarding. A dishonest forwarder can misstate it, drop or delay traffic, exhaust queue or signature budgets, or disrupt coverage. Local rate limits bound honest work, not the radio medium. |
-| Delayed genuine command | A previously accepted request cannot apply twice with intact replay state. A genuine command delayed before first acceptance can still apply after its sender times out. Applications needing an actuator-side expiry require a separate freshness policy. |
+| Delayed genuine Command | A duplicate never reapplies a write with intact replay state. A previously unseen Command can still act after the hub's deadline until the terminal processes a newer Command. Applications needing actuator-side expiry require a separate freshness policy. |
 | Bogus membership rejection | A group member can solicit limited signed statements about absent IDs. It cannot turn one into a rejection of a different pairing or fresh check. A terminal never forgets a pairing on the strength of the forwarding MAC or silence. The active/absent distinction can disclose membership to an enrolled observer. |
 | Compromised terminal or exposed pairing key | A terminal root permits impersonation within that pairing but gives no authority to sign UnknownPairing. Revoke a compromised enrollment and pair again with fresh credentials. A pairing key copied from an enclosure or a captured Serial session permits impersonation in future pairing windows. Replace the exposed key and any printed copy. Existing traffic roots remain independent. Rotate the group key to revoke forwarding access. |
 | Compromised hub identity or stale registry | The signing key can authorize a false UnknownPairing. A rolled-back membership database can misreport absence even with valid signatures. Keep one authoritative hub, isolate the signing identity, and suspend status replies until recovery finishes. Loss of the identity requires trusted re-pairing. |
