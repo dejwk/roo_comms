@@ -1,6 +1,6 @@
 # Secure radio protocol and architecture
 
-**Proposed wire version 1**
+**Wire version 1 · Implemented, hardware qualification in progress**
 
 This specification defines how roo_comms devices enroll, exchange authenticated messages over ESP-NOW and resume communication after sleep or reset. It defines the behavior required for interoperability. See the [project README](../README.md) for available features and examples.
 

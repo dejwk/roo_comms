@@ -52,7 +52,7 @@ class Board:
 
 
 def pair(hub, device):
-    code = f"{secrets.randbits(32):010d}"
+    code = f"{secrets.randbelow(1000000):06d}"
     hub.command("open")
     device.command("join " + code)
     hub.until("CANDIDATE", 55)
@@ -118,6 +118,11 @@ def main():
     sensor.command("via")
     hub.command("via")
     profile("one-repeater", boards, output)
+    hub.command("advance")
+    sensor.command("probe")
+    time.sleep(1.3)
+    assert "GEN,1,0" in sensor.command("generation")
+    print("Confirmed a calendar rotation via repeater.", flush=True)
     hub.command("direct")
     hub.command("reset")
     repeater.command("probe")

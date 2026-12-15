@@ -49,7 +49,7 @@ Applications using the earlier `Hub`, `PairableDevice` or raw `WriteRelay` helpe
 
 The [coverage sensor](examples/coverage_sensor/coverage_sensor.ino) sends 1,000 checked 68-byte reports with fixed sensor values. Pair it like a relay, enter `b` on its serial console, and capture the outcome and elapsed milliseconds for each sample. Run once with a direct link and once for each chain length from one to three. Isolate the intermediate links to eliminate shortcuts. Capture radio traffic to count transmissions and use an external power monitor for awake energy. `ROO_CHECK_BUDGET_MS` defaults to 550 and can be set to 750 for the follow-up profile.
 
-The hardware report records 1,000 direct and 1,000 forced one-repeater checks, timer-driven deep sleep, and signed absence after a reset. The emulator also covers chains of two and three repeaters. [Measurements and raw traces](docs/validation/secure_radio/README.md)
+The [December 15 v1 bench](docs/validation/secure_radio/v1/README.md) records 1,000 direct and 1,000 forced one-repeater checks, timer-driven deep sleep, rotation, signed absence after a reset and 100 PIN derivations. The emulator also covers chains of two and three repeaters. [Measurements and raw traces](docs/validation/secure_radio/README.md)
 
 ## Host emulation
 

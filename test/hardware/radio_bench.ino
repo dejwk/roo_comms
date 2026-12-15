@@ -2,6 +2,7 @@
 #include <esp_sleep.h>
 #include <esp_system.h>
 #include <esp_timer.h>
+#include <mbedtls/pkcs5.h>
 #include <sys/time.h>
 
 #include "roo_comms/radio/esp_now_link.h"
@@ -76,9 +77,10 @@ unsigned remaining = 0;
 uint64_t start_ms = 0, next_ms = 0;
 char line[64];
 unsigned pos = 0;
+uint64_t utc = 1;
 State sample() {
   State d;
-  auto* s = d.mutable_sensor()->set_temperature_probe_count(1);
+  auto* s = d.mutable_sensor();
   s->add_probe_temperatures_celsius(20);
   s->set_aht20_temperature_celsius(21);
   s->set_aht20_humidity_percent(50);
@@ -86,7 +88,33 @@ State sample() {
   s->set_bmp280_pressure_pa(100000);
   return d;
 }
+// Isolate the 48-byte PIN derivation from SPAKE2 point arithmetic and radio
+// I/O. Use the public six-digit test vector and never the device key.
+bool Derivations() {
+  constexpr uint8_t pin[] = {'0', '0', '4', '2', '7', '1'};
+  constexpr char label[] = "roo_comms/v1/pin";
+  Bytes<sizeof(label) + 6> salt{};
+  std::copy_n(label, sizeof(label) - 1, salt.begin());
+  salt[sizeof(label) - 1] = 6;
+  salt[sizeof(label)] = 2;
+  salt.back() = 1;
+  for (unsigned i = 0; i < 100; ++i) {
+    Bytes<48> output;
+    int64_t start = esp_timer_get_time();
+    int rc = mbedtls_pkcs5_pbkdf2_hmac_ext(MBEDTLS_MD_SHA256, pin, sizeof(pin),
+                                           salt.data(), salt.size(), 10000,
+                                           output.size(), output.data());
+    int64_t elapsed = esp_timer_get_time() - start;
+    if (rc != 0 || output.front() != 0xec || output.back() != 0x44)
+      return false;
+    Serial.printf("KDF,%u,%lu\n", i + 1, static_cast<unsigned long>(elapsed));
+    delay(1);
+  }
+  return true;
+}
+
 bool command(char* cmd, uint64_t now) {
+  if (strcmp(cmd, "derive") == 0) return Derivations();
   if (!strcmp(cmd, "hub") || !strcmp(cmd, "sensor") ||
       !strcmp(cmd, "repeater")) {
     bool hub = !strcmp(cmd, "hub");
@@ -128,6 +156,17 @@ bool command(char* cmd, uint64_t now) {
   }
   if (!strcmp(cmd, "stats")) {
     Serial.printf("STATS,%u,%u\n", events.delivered, bench_link.transmissions);
+    return true;
+  }
+  if (!strcmp(cmd, "advance")) {
+    utc += 91ULL * 86400000;
+    return true;
+  }
+  if (!strcmp(cmd, "generation")) {
+    auto* ep = station->endpoint(radio.address());
+    if (ep == nullptr) return false;
+    Serial.printf("GEN,%lu,%u\n", static_cast<unsigned long>(ep->generation()),
+                  unsigned(ep->rotationStatus()));
     return true;
   }
   if (!strcmp(cmd, "reset")) return station->reset();
@@ -186,7 +225,7 @@ void loop() {
       // Ignore the direct copy at the two endpoints on a forced relay path.
       if (via && r.packet.bytes[1] == 0xc1 && (r.packet.bytes[2] & 15) == 0)
         continue;
-      station->receive(now, 0, r.source, r.dest, r.channel, r.packet);
+      station->receive(now, utc, r.source, r.dest, r.channel, r.packet);
     }
     station->poll(now);
     auto* ep = station->endpoint(radio.address());

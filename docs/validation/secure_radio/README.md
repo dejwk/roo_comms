@@ -1,5 +1,9 @@
 # Secure radio validation
 
+See the [December 15 v1 bench](v1/README.md) for the current wire format. The original measurements below cover the earlier prototype.
+
+## Prototype bench
+
 The physical bench used one ESP32-S3 Makerfabs board as the hub, one ESP32 as a synthetic environmental sensor and one ESP32 as a paired repeater. All three were close together, on channel 3 in ESP-NOW long-range mode. The terminal first enrolled directly. The repeater enrolled later, with its own pairing key. The sensor kept its original pairing. Measurements were taken December 5–6, 2026 with Arduino-ESP32 3.3.7 and the ESP-IDF 5.5 SDK libraries.
 
 ## Delivery within the 550 ms receive window

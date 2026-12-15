@@ -1,8 +1,8 @@
 # Secure radio implementation design
 
-**Wire version 1 · Proposed · 2026-12-15**
+**Wire version 1 · Implemented, qualification in progress · 2026-12-15**
 
-The v1 schema builds with the local `roo_pb` generator and runtime. The [radio implementation](../../../src/roo_comms/radio) still uses the [prototype schema](../../../proto/comms.proto). For now, override both `roo_pb` and `roo_collections` in the consuming build.
+The [radio implementation](../../../src/roo_comms/radio) uses the [v1 schema](../../../proto/comms.proto). Build against the current local checkouts of `roo_pb`, `roo_collections`, `roo_transceivers` and `roo_prefs` pending releases. The [December 15 bench](../../validation/secure_radio/v1/README.md) records the hardware results and outstanding qualification.
 
 The [secure radio protocol and architecture](../../secure_radio_protocol.md) defines the device behavior and wire format. This design maps those requirements to the ESP32 implementation, explains the tradeoffs and gives a [commit plan](#implementation-plan) and [validation criteria](#testing-plan).
 
@@ -22,7 +22,7 @@ A greenhouse sensor might wake every five seconds to send a reading, while its o
 
 ESP-NOW broadcasts reach listening devices on the same radio channel within range. A radio transmit callback describes local transmission or link-layer delivery. Knowledge of a pairing belongs to the hub. [ESP-NOW delivery semantics](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/network/esp_now.html)
 
-The [radio library](../../../src/roo_comms/radio) already implements commissioning, authenticated exchanges, durable journals and forwarding. The [bench results](../../validation/secure_radio/README.md) cover direct delivery and one physical repeater. The [frame parser](../../../src/roo_comms/radio/frame.cpp) still accepts variable data lengths and the [schema](../../../proto/comms.proto) uses implicit presence for relay fields. The [endpoint](../../../src/roo_comms/radio/endpoint.cpp) currently uses separate sequences per kind and correlates each relay write with a specific reply. The proposed protocol combines all snapshots in one State stream. The [examples](../../../examples) take build-time pairing keys, and the [sleeping sensor](../../../examples/sleeping_sensor/sleeping_sensor.ino) starts the radio before preparing its synthetic reading.
+The [frame parser](../../../src/roo_comms/radio/frame.cpp) enforces the 16-byte header and four-byte application framing. Each [endpoint](../../../src/roo_comms/radio/endpoint.cpp) allocates IDs from a single journaled sender reservation and evaluates Command goals against acknowledged State. The [examples](../../../examples) use device-specific PINs. The [sleeping sensor](../../../examples/sleeping_sensor/sleeping_sensor.ino) prepares the sample before starting Wi-Fi.
 
 ## Requirements
 
@@ -82,7 +82,7 @@ Represent the PIN as one profile byte plus a bounded array of ten ASCII digits. 
 
 ### Discovery time
 
-Target **100 ms per permitted channel** for the [full discovery sweep](../../secure_radio_protocol.md#discovery-and-approval). On 13 channels that gives 1.30 seconds of dwell after the two-second button hold, plus startup and channel changes. The [current scanner](../../../src/roo_comms/radio/station.cpp) uses one second per channel. The [bench data](../../validation/secure_radio/README.md) measure enrolled exchanges and cannot establish the discovery dwell.
+The [scanner](../../../src/roo_comms/radio/station.cpp) uses **100 ms per permitted channel** for the [full discovery sweep](../../secure_radio_protocol.md#discovery-and-approval). On 13 channels that gives 1.30 seconds of dwell after the two-second button hold, plus startup and channel changes. Enrolled delivery measurements cannot establish the discovery success rate.
 
 Scan all permitted channels in ascending order. Service incoming Ready messages and wait for local transmit completion before retuning. Keep the one-second unicast retry during human approval separate. Stopping at the first response can strand the user at a neighboring hub. Validate the [Discover layout](../../secure_radio_protocol.md#commissioning-frame-layout) and local admission policy before replying Ready. Skip unsupported or disallowed profiles so an ineligible hub cannot make a sweep ambiguous. Report the reason locally without soliciting a PIN.
 
@@ -100,7 +100,7 @@ When the exchange ends, release its approval slot and retain the finished D on t
 
 #### Devices with unfamiliar roles
 
-The [current station](../../../src/roo_comms/radio/station.cpp) and [registry](../../../src/roo_comms/radio/registry.cpp) require a recognized role. Use the same [capability and descriptor validation](../../secure_radio_protocol.md#discover-capabilities) during discovery, installation, startup and registry reset.
+The [station](../../../src/roo_comms/radio/station.cpp) and [registry](../../../src/roo_comms/radio/registry.cpp) use the same [capability and descriptor validation](../../secure_radio_protocol.md#discover-capabilities) during discovery, installation, startup and registry reset.
 
 1. For Discover, check that the packet contains 32–94 bytes before reading the PIN profile at offset 28 and capabilities at 29. Derive the descriptor length as `packet_size - 30`. Reject reserved bits before replying Ready.
 2. Use the [protobuf boundary check](#protobuf-codecs) from offset 30 and require the role selection to consume the entire descriptor. A generated [oneof accessor](https://protobuf.dev/programming-guides/proto3/#oneof) alone cannot distinguish an unknown selection from an absent one.
@@ -135,7 +135,7 @@ Encode `on_battery` in bit 7 of byte 18. Seven bits suffice for 0–100% and the
 
 #### Protobuf codecs
 
-Build the [v1 schema](../../secure_radio_v1.proto) separately because the prototype also declares `roo.comms.PairingDescriptor`. At integration, replace the prototype radio definitions, carry over the [six-probe bound](../../secure_radio_v1.roo_pb.toml) and [regenerate the headers](../../../proto/generate.sh) from the same `roo_pb` checkout as the runtime.
+The standalone [v1 schema](../../secure_radio_v1.proto) documents the radio subset of [comms.proto](../../../proto/comms.proto). The production [bounds](../../../proto/comms.roo_pb.toml) allow six probes. [Regenerate the header](../../../proto/generate.sh) from the same `roo_pb` checkout as the runtime.
 
 **Send.** Build messages with generated setters. Pass the available capacity to `roo_pb::Serialize` and frame the returned bytes. Keep the original Discover bytes for pairing. Never reconstruct authenticated bytes by re-encoding.
 
@@ -242,7 +242,7 @@ The expected small cost for routine reports is an engineering estimate. Measure 
 
 The [persistence rules](../../secure_radio_protocol.md#persistent-state-and-deep-sleep) distinguish reusable settings, a single-use checkpoint and authoritative durable records. On ESP32 use RTC RAM for retained copies and NVS for durable data. ESP32 boot-relative microseconds restart after deep sleep. [ESP-IDF timer](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/system/esp_timer.html#obtaining-current-time) Record elapsed sleep separately so the check schedule can resume on the new boot clock.
 
-Replace the per-kind sender reservations in [Journal](../../../src/roo_comms/radio/endpoint.h) with one 32-bit high-water mark per local pairing and generation. Use one working cursor in `Endpoint` and checkpoint it in `SleepSchedule` after the last send of any kind. Bind the checkpoint to the active pairing, full generation and the validated journal reservation. On a hard reset, start the working cursor at the durable high-water mark. The next allocation commits a new block before encryption. A missing or invalid journal for an existing pairing must never initialize an empty counter. Follow the [hard-reset rules](../../secure_radio_protocol.md#sequence-reservations-and-hard-resets).
+The [Journal](../../../src/roo_comms/radio/endpoint.h) stores one 32-bit high-water mark per local pairing and generation. Use one working cursor in `Endpoint` and checkpoint it in `SleepSchedule` after the last send of any kind. Bind the checkpoint to the active pairing, full generation and the validated journal reservation. On a hard reset, start the working cursor at the durable high-water mark. The next allocation commits a new block before encryption. A missing or invalid journal for an existing pairing must never initialize an empty counter. Follow the [hard-reset rules](../../secure_radio_protocol.md#sequence-reservations-and-hard-resets).
 
 #### Automatic root rotation
 
@@ -324,12 +324,12 @@ For a sensor reporting every five seconds, saving 10 ms of radio-on time on each
 
 To quantify self-heating, run the assembled enclosure beside an independent temperature reference in stable ambient conditions. Compare the steady-state sensor-minus-reference offset with the radio disabled, with normal traffic, and with an unreachable hub at the same sample cadence. Require the additional bias to fit the application's temperature error budget. If heat persists across wakes, improve thermal separation from the processor, regulator and antenna area or lengthen the sample interval and repeat the test.
 
-## Proposed API
+## Station API
 
 Use [Station](../../../src/roo_comms/radio/station.h) and [Endpoint](../../../src/roo_comms/radio/endpoint.h) on one application task. The sketch supplies the device key and wake information. The protocol library remains independent of the GPIO layout and the placement of retained variables.
 
-- **Commissioning.** Pass the saved profile and exact PIN, capability byte and descriptor to `openDevice()`. Configure the hub minimum when constructing `Station`. After `openHub()`, `StationEvents::candidate(device, descriptor, pin_profile, capabilities, replacement)` exposes both bytes separately. Show the role, common capabilities and expected digit count. Preserve leading zeros and wait for explicit approval. Pass the displayed MAC, profile, capabilities, descriptor and exact digit string to `approve()`. Verify the selection against the pending Discover, including the original role bytes for an unfamiliar device. Reject stale input or a policy mismatch. Route cancellation to `cancel()`.
-- **State.** Pass the check interval in milliseconds to the station constructor. Use `publishState()` with `EnvironmentalSensorState` or `BinarySensorState` and `Check::None`, `Check::IfDue` or `Check::Now`. Submit local output changes through `setLocalOutputs()`. The endpoint supplies the switch state and Command cursor. Provide optional readings through `StationEvents::powerState()` and `StationEvents::plugMeasurements()` from already sampled data. On the hub, `StationEvents::state(device, sequence, ack_id, power_state, state)` publishes supported snapshots. An absent acknowledgment is distinct from an actuator reporting zero. Power is optional.
+- **Commissioning.** Pass the saved descriptor, exact digit string, length and capabilities to `openDevice()`. Set the minimum PIN length at hub construction. After `openHub()`, `StationEvents::candidate(device, profile, selection, replacement)` exposes the numeric role, typed descriptor and an exact selection token containing the profile byte, flags and original descriptor bytes. Display the role, MAC, flags and expected width. Keep leading zeros. On explicit approval pass the same MAC and token with the digits to `approve()`. Clear input on `selectionCleared()`. Route cancellation to `cancel()`.
+- **State.** Pass the check interval in milliseconds to the station constructor. Use `publishState()` with a generated `State` selecting `sensor` or `binary_sensor` and `Check::None`, `Check::IfDue` or `Check::Now`. Submit local output changes through `setLocalOutputs()`. The endpoint supplies the switch state and Command cursor. Provide optional readings through `StationEvents::powerState()` and `StationEvents::plugMeasurements()` from already sampled data. On the hub, `StationEvents::state(device, sequence, ack_id, power_state, state)` publishes supported snapshots. An absent acknowledgment is distinct from an actuator reporting zero. Power is optional.
 - **Power on the hub.** For every newly accepted State with advertised power, call `StationEvents::powerStateReceived(device, generation, sequence, power_state)` once after committing the cursor. Pass an absent reading when the source is unknown. The default handler does nothing. A hub can update a battery indicator by device ID here even when there is no typed `state()` callback. No callback fires for an absent capability, a replay or an invalid snapshot.
 - **Command.** `command()` accepts a device, a Command matching its relay or plug role and a time budget, returning the assigned ID on enqueue or zero on local failure. `StationEvents::commandFinished(device, id, outcome, remaining_mask, different)` reports a single outcome for each tracked ID while the station runs. For a read or a fully superseded write, `remaining_mask` is zero. A nonzero `different` identifies the bits still mismatched. Callbacks run on the station task. Defer follow-up Commands until callback dispatch finishes.
 - **Membership.** Call `probe()` for a standalone check. Use `endpoint(device)->status()` for membership status and `recognizedAt()` for the latest positive check in this boot. A State acknowledgment never sets this time. Keep servicing the station while a check is pending.
@@ -351,7 +351,7 @@ For a smart plug, set `on` explicitly to false to switch it off. Leave the field
 
 ## Implementation Plan
 
-Follow the [C++ authoring guidance](../../../.github/instructions/general-cpp-code-authoring-instructions.md). Each row is one proposed commit. Include its tests and any affected example or usage documentation in the same commit. For behavior already covered, extend the existing tests where coverage is missing.
+Follow the [C++ authoring guidance](../../../.github/instructions/general-cpp-code-authoring-instructions.md). The table retains the original work breakdown and qualification targets. The [bench report](../../validation/secure_radio/v1/README.md) distinguishes completed checks from remaining field measurements.
 
 | Proposed commit | Deliverable and validation |
 | --- | --- |
