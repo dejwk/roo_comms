@@ -5,16 +5,23 @@
 #include <memory>
 
 #include "roo_comms/radio/esp_now_link.h"
-
-// Provision a unique ten-digit pairing key per physical board at build time.
-#ifndef ROO_DEVICE_CASE_CODE
-#define ROO_DEVICE_CASE_CODE ""
+#include "roo_comms/radio/local_pairing.h"
+#ifndef ROO_PAIRING_BUTTON
+#if defined(CONFIG_IDF_TARGET_ESP32C3) || defined(CONFIG_IDF_TARGET_ESP32S3)
+#define ROO_PAIRING_BUTTON 4
+#else
+#define ROO_PAIRING_BUTTON 0
 #endif
+#endif
+
 using namespace roo_comms::radio;
 namespace {
-constexpr int kButton = 0;
+#ifndef ROO_TESTING
+RTC_DATA_ATTR
+#endif
+PairingMemory pairing_memory{};
+LocalPairing pairing(ROO_PAIRING_BUTTON, pairing_memory);
 
-const char kPairingKey[] = ROO_DEVICE_CASE_CODE;
 EspNowLink radio_link;
 PreferenceBlobs primary("roo-v1-device"), alternate("roo-v1-device-b"),
     heads("roo-v1-device-h");
@@ -30,7 +37,7 @@ Descriptor descriptor;
 }  // namespace
 void setup() {
   Serial.begin(115200);
-  pinMode(kButton, INPUT_PULLUP);
+  pairing.begin(blobs);
   if (!radio_link.begin() ||
       registry.load(false, Registry::Source::CurrentInstallation) != Read::Ok)
     return;
@@ -46,7 +53,8 @@ void setup() {
                 radio_link.address()[2], radio_link.address()[3],
                 radio_link.address()[4], radio_link.address()[5]);
   Serial.println(
-      "Open the hub window, then hold BOOT for two seconds. Press again to "
+      "Open the hub window, then hold the pairing button for two seconds. "
+      "Press again to "
       "cancel.");
 }
 void loop() {
@@ -56,25 +64,7 @@ void loop() {
   }
   uint64_t now = esp_timer_get_time() / 1000;
   radio_link.service(*device, now);
-  static bool held = false, handled = false;
-  static uint64_t down = 0;
-  if (digitalRead(kButton) == LOW) {
-    if (!held) {
-      held = true;
-      handled = device->pairing();
-      down = now;
-      if (handled) device->cancel();
-    }
-    if (!handled && now - down >= 2000) {
-      handled = true;
-      Serial.println(
-          device->openDevice(now, descriptor, kPairingKey, strlen(kPairingKey))
-              ? "Searching for ready hub."
-              : "Set this board's ten-digit pairing key first.");
-    }
-  } else {
-    held = false;
-  }
+  pairing.poll(now, *device, descriptor);
   static Status previous = Status::Idle;
   const Endpoint* endpoint = device->endpoint(radio_link.address());
   if (!device->pairing() && endpoint != nullptr && endpoint->checkDue(now)) {

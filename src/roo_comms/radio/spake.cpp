@@ -104,7 +104,8 @@ bool Random(uint8_t* out, size_t n) {
   return RAND_bytes(out, n) == 1;
 #endif
 }
-bool Start(const Pin& pin, const Address& device, Scalars& s) {
+bool Start(const Pin& pin, const Address& device, Scalars& s, bool* zero) {
+  if (zero != nullptr) *zero = false;
   constexpr char label[] = "roo_comms/v1/pin";
   if (pin.length < 4 || pin.length > 10) return false;
   for (size_t i = 0; i < pin.length; ++i) {
@@ -123,11 +124,14 @@ bool Start(const Pin& pin, const Address& device, Scalars& s) {
                 salt.size(), 10000, derived.size(), derived.data()) == 0 &&
             mbedtls_ecp_group_load(&g.v, MBEDTLS_ECP_DP_SECP256R1) == 0 &&
             mbedtls_mpi_read_binary(&w.v, derived.data(), 48) == 0 &&
-            mbedtls_mpi_mod_mpi(&w.v, &w.v, &g.v.N) == 0 &&
-            mbedtls_mpi_cmp_int(&w.v, 0) != 0 &&
-            mbedtls_mpi_write_binary(&w.v, s.password.data(), 32) == 0 &&
-            mbedtls_ecp_gen_privkey(&g.v, &x.v, BlindingRandom, nullptr) == 0 &&
-            mbedtls_mpi_write_binary(&x.v, s.ephemeral.data(), 32) == 0;
+            mbedtls_mpi_mod_mpi(&w.v, &w.v, &g.v.N) == 0;
+  if (ok && mbedtls_mpi_cmp_int(&w.v, 0) == 0) {
+    if (zero != nullptr) *zero = true;
+    ok = false;
+  }
+  ok = ok && mbedtls_mpi_write_binary(&w.v, s.password.data(), 32) == 0 &&
+       mbedtls_ecp_gen_privkey(&g.v, &x.v, BlindingRandom, nullptr) == 0 &&
+       mbedtls_mpi_write_binary(&x.v, s.ephemeral.data(), 32) == 0;
   crypto::Wipe(derived.data(), derived.size());
   return ok;
 }

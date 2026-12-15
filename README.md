@@ -3,40 +3,47 @@
 roo_comms connects sleeping sensors, relay actuators and a home automation hub over ESP-NOW. A terminal pairs directly with its hub once. Powered repeaters can then extend either leg of an exchange by up to three hops.
 
 - The [protocol and architecture specification](docs/secure_radio_protocol.md) defines wire version 1, pairing, delivery, sleep and recovery.
-- The [implementation design and plan](docs/design/proposed/secure_radio_protocol.md) tracks work to meet the specification, including fixed frame lengths and on-device key generation.
+- The [implementation design and plan](docs/design/proposed/secure_radio_protocol.md) tracks the implementation and remaining hardware qualification.
 
 ## Run the secure protocol
 
 Use the `roo_comms::radio::Station` API and the ESP32 Arduino SDK with Mbed TLS 3.x, libsodium and ESP-NOW receive metadata. The examples build with Arduino-ESP32 3.3.7. Host tests use OpenSSL and the Bazel-pinned Mbed TLS dependency.
 
 1. Flash [relay_controller](examples/relay_controller/relay_controller.ino) to the hub. On first boot it creates an installation identity in NVS. On its 115200-baud serial console, enter `open`.
-2. Supply each terminal and repeater with a ten-digit **pairing key**. The example sketches currently take a string literal in `ROO_DEVICE_CASE_CODE` at build time. Generate one per board with `python3 -c 'import secrets; print(f"{secrets.randbits(32):010d}")'` and keep a copy beside its station MAC. The specification describes [on-device key generation](docs/secure_radio_protocol.md#pairing-key-generation-and-storage) and [local Serial recovery](docs/secure_radio_protocol.md#local-recovery-over-serial) for devices that support them.
-3. On the [relay device](examples/relay_device/relay_device.ino), hold BOOT for two seconds. At the hub, compare the candidate MAC and role with the board in hand. Enter `pair MAC PAIRING_KEY` to approve it or `replace MAC PAIRING_KEY` for an explicitly selected replacement.
+2. Each terminal and repeater generates a random six-digit pairing key on first boot and stores the exact digits with its MAC in NVS. Set `ROO_COMMS_PIN_DIGITS` for newly provisioned boards and `ROO_COMMS_HUB_MIN_PIN_DIGITS` for admission. Both default to six and accept 4 through 10. Changing the default preserves existing keys. Use the local recovery procedure below to label the board.
+3. On the [relay device](examples/relay_device/relay_device.ino), hold the pairing button for two seconds. At the hub, compare the candidate MAC, PIN width, capabilities and role with the board in hand. Enter `pair MAC PAIRING_KEY` to approve it or `replace MAC PAIRING_KEY` for an explicitly selected replacement.
 4. Use `read MAC`, `on MAC` and `off MAC` at the hub. The result reports the logical state of GPIO 2 on the example relay board. To extend coverage, repeat the pairing procedure for each [repeater](examples/repeater/repeater.ino) while it is in direct range, then move it into position.
+
+### Recover a pairing key locally
+
+Use a trusted USB data connection at 115200 baud. Disconnect power, including batteries. For the C3 and S3 examples hold the active-low pairing button on GPIO 4 during power-on. Override `ROO_PAIRING_BUTTON` for your board. Open the console within 15 seconds and press Enter for a UART bridge. The key prints once, including leading zeros. Release the button before pairing. A normal wake never prints it.
+
+On a classic ESP32 using GPIO 0, power on with BOOT released, then tap it within two seconds of the local prompt. Holding it for two seconds starts pairing. Never route recovery output to a remote console. See [local recovery](docs/secure_radio_protocol.md#local-recovery-over-serial).
 
 ## Reporting and sleep
 
 Call `EspNowLink::service` from the application loop on one task. Supply monotonic milliseconds and, when available, trusted UTC milliseconds as the third argument. UTC lets a restarted hub recover a lost final enrollment reply within its original expiry. The device and hub use monotonic deadlines during a boot. Keep a single station and registry owner per radio and NVS namespace.
 
 ```cpp
-roo_comms::radio::Data reading;
-reading.mutable_environmental_sensor_readings()->set_generic_temperature_celsius(temperature);
-station.report(now_ms, reading);  // Checks on the first reporting wake and every five minutes by default.
+// Enroll with one independent temperature probe.
+roo_comms::radio::State reading;
+reading.mutable_sensor()->add_probe_temperatures_celsius(temperature);
+station.publishState(now_ms, reading);  // Checks on the first reporting wake and every five minutes by default.
 ```
 
-The optional final `Station` constructor argument sets the local check interval in milliseconds. For a one-minute cadence, pass `60000` after the channel count. Zero disables scheduled checks. `Check::Now` and `probe()` explicitly request a receipt and restart the interval. Powered devices can call `endpoint->checkDue(now_ms)` after servicing the station to decide when to probe. A changed interval takes effect on the first eligible report after wake.
+The first optional `Station` constructor argument sets the local check interval in milliseconds. For a one-minute cadence, pass `60000` after the channel count. Zero disables routine checks. The remaining options set the hub PIN minimum and rotation interval in days (default 90). Zero days disables calendar rotation. Counter maintenance and successor confirmation remain automatic. `Check::Now` and `probe()` explicitly request a receipt and restart the interval. Powered devices can call `endpoint->checkDue(now_ms)` after servicing the station to decide when to probe. A changed interval takes effect on the first eligible report after wake.
 
-A later reading can go out immediately while the previous check is pending. Read `station.endpoint(link.address())->status()` after enrollment. `Recognized` means the hub received the checked frame under the current pairing. `Unconfirmed` means the deadline expired. Only a verified `PairingLost` disables the terminal’s enrolled traffic. The optional final argument to `report`, `probe` and `command` sets the wake budget in milliseconds. Use `Check::None` for transmit-only samples.
+A later reading can go out immediately while the previous check is pending. Read `station.endpoint(link.address())->status()` after enrollment. `Recognized` means the hub received the checked frame under the current pairing. `Unconfirmed` means the deadline expired. Only a verified `PairingLost` disables the terminal’s enrolled traffic. The optional final argument to `publishState`, `probe` and `command` sets the wake budget in milliseconds. Use `Check::None` for transmit-only samples.
 
 The [sleeping sensor example](examples/sleeping_sensor/sleeping_sensor.ino) sends a synthetic temperature, waits for local ESP-NOW transmit completion and enters timer-driven deep sleep between notifications.
 
-For deep sleep, retain `endpoint->sleepSchedule(now_ms)` in RTC memory immediately before sleeping. Only after an ESP32 deep-sleep reset with the expected timer wake, call `station.resumeChecks(now_ms, actual_sleep_ms, retained)` after `begin()`. The call consumes the RTC checkpoint and resumes the unused notification reservation. Discard RTC state on every other reset. Cold boots start a new check schedule. Protect the NVS recovery and pairing records as device secrets. Restoring old counter images or copying active credentials to another board requires new enrollment. Use `Station::reset()` for an intentional terminal reset that preserves the signing identity and enrolled repeaters. Keep the two roo_prefs payload collections and their authoritative head collection private. A raw full-flash restore requires a fresh identity and new enrollment.
+For deep sleep, retain `endpoint->sleepSchedule(now_ms)` in RTC memory immediately before sleeping. Only after an ESP32 deep-sleep reset with the expected timer wake, call `station.resumeChecks(now_ms, actual_sleep_ms, retained)` after `begin()`. The call consumes the RTC checkpoint and resumes the unused shared sender reservation. Discard RTC state on every other reset. Cold boots start a new check schedule. Protect the NVS recovery and pairing records as device secrets. Restoring old counter images or copying active credentials to another board requires new enrollment. Use `Station::reset()` for an intentional terminal reset that preserves the signing identity and enrolled repeaters. Keep the two roo_prefs payload collections and their authoritative head collection private. A raw full-flash restore requires a fresh identity and new enrollment.
 
 Applications using the earlier `Hub`, `PairableDevice` or raw `WriteRelay` helpers still select the unauthenticated protocol. Migrate both endpoints to `Station` and enroll them with their pairing keys. The secure station accepts only its versioned radio frames.
 
 ## Coverage measurements
 
-The [coverage sensor](examples/coverage_sensor/coverage_sensor.ino) sends 1,000 checked 75-byte reports with fixed sensor values. Pair it like a relay, enter `b` on its serial console, and capture the outcome and elapsed milliseconds for each sample. Run once with a direct link and once for each chain length from one to three. Isolate the intermediate links to eliminate shortcuts. Capture radio traffic to count transmissions and use an external power monitor for awake energy. `ROO_CHECK_BUDGET_MS` defaults to 550 and can be set to 750 for the follow-up profile.
+The [coverage sensor](examples/coverage_sensor/coverage_sensor.ino) sends 1,000 checked 68-byte reports with fixed sensor values. Pair it like a relay, enter `b` on its serial console, and capture the outcome and elapsed milliseconds for each sample. Run once with a direct link and once for each chain length from one to three. Isolate the intermediate links to eliminate shortcuts. Capture radio traffic to count transmissions and use an external power monitor for awake energy. `ROO_CHECK_BUDGET_MS` defaults to 550 and can be set to 750 for the follow-up profile.
 
 The hardware report records 1,000 direct and 1,000 forced one-repeater checks, timer-driven deep sleep, and signed absence after a reset. The emulator also covers chains of two and three repeaters. [Measurements and raw traces](docs/validation/secure_radio/README.md)
 
@@ -56,6 +63,8 @@ follow their canonical-source headers when refreshing them.
 
 Messages use `roo_pb` 1.0.0 and require C++17 and `roo_io` 2.4.0 or newer.
 Hub adapters use the `roo_pb` descriptor API from `roo_transceivers` 1.3.0.
+Use the current sibling checkouts of `roo_pb`, `roo_collections`, `roo_transceivers` and `roo_prefs` while the required updates are unreleased. The sleeping example uses `roo_prefs::RetainedPref`.
+
 The generated `src/comms.pb.h` is checked in for Arduino and PlatformIO builds.
 Regenerate it from any working directory with:
 
@@ -68,18 +77,18 @@ Python 3.11+ and clang-format. Field storage limits live in
 `proto/comms.roo_pb.toml`; device descriptor payloads remain bounded to 128 bytes.
 
 Types live in `roo::comms`
-(for example, `roo::comms::DataMessage`). Use getters, setters, and mutable
+(for example, `roo::comms::Command`). Use getters, setters, and mutable
 submessages instead of nanopb fields and union discriminators:
 
 ```cpp
-roo::comms::DataMessage message;
-message.mutable_relay_request()->set_mask(1);
-message.mutable_relay_request()->set_write(1);
+roo::comms::Command message;
+message.mutable_relay()->set_mask(1);
+message.mutable_relay()->set_outputs(1);
 station.command(now_ms, relay_mac, message);
 ```
 
 Read oneof selection with `contents_case()` and the generated `ContentsCase`
-enum. Optional scalar presence uses methods such as `has_temperature_celsius()`.
+enum. Optional scalar presence uses methods such as `has_outputs()`.
 The enrolled header carries the sequence ID. The serialized protobuf contains only application data.
 
 Run the protocol regression tests and compile the examples against a local
@@ -87,5 +96,7 @@ Run the protocol regression tests and compile the examples against a local
 
 ```sh
 bazel test --override_module=roo_pb=/path/to/roo_pb \
+  --override_module=roo_collections=/path/to/roo_collections \
+  --override_module=roo_prefs=/path/to/roo_prefs \
   --override_module=roo_transceivers=/path/to/roo_transceivers //...
 ```
