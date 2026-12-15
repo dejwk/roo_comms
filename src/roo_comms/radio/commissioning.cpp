@@ -42,10 +42,12 @@ bool Encode(const Commission& m, Packet& p) {
   p.size = 28 + m.size;
   return true;
 }
+
 bool Decode(const Packet& p, Commission& m) {
   if (p.size < 28 || p.size > 164 || memcmp(p.bytes.data(), "ROOP", 4) != 0 ||
-      p.bytes[4] != 1)
+      p.bytes[4] != 1) {
     return false;
+  }
   Step step = static_cast<Step>(p.bytes[5]);
   size_t n = p.size - 28;
   if (!Length(step, p.bytes.data() + 28, n)) return false;
@@ -56,6 +58,7 @@ bool Decode(const Packet& p, Commission& m) {
   std::copy_n(p.bytes.begin() + 28, n, m.fields.begin());
   return true;
 }
+
 bool ParseCode(const char* digits, size_t length, Pin& pin) {
   pin = {};
   if (digits == nullptr || length < 4 || length > 10) return false;
@@ -73,8 +76,9 @@ bool Discovery::observe(const Commission& m, const Address& source,
   if (m.step != Step::Ready || m.size != 15 || m.device != device ||
       m.transaction != nonce || channel == 0 || channel > 14 ||
       m.fields[14] != channel ||
-      !std::equal(source.begin(), source.end(), m.fields.begin()))
+      !std::equal(source.begin(), source.end(), m.fields.begin())) {
     return false;
+  }
   Bytes<8> id;
   std::copy_n(m.fields.begin() + 6, 8, id.begin());
   if (channel_ != 0 && (hub_ != source || network_ != id)) {
@@ -86,6 +90,7 @@ bool Discovery::observe(const Commission& m, const Address& source,
   channel_ = channel;
   return !ambiguous_;
 }
+
 bool Discovery::selected(Address& hub, Bytes<8>& network,
                          uint8_t& channel) const {
   if (channel_ == 0 || ambiguous_) return false;

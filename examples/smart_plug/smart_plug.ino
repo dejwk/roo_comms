@@ -44,8 +44,9 @@ void setup() {
   role.mutable_smart_plug()->set_measures_power(true);
   role.mutable_smart_plug()->set_measures_energy(true);
   if (!radio_link.begin() ||
-      members.load(false, Registry::Source::CurrentInstallation) != Read::Ok)
+      members.load(false, Registry::Source::CurrentInstallation) != Read::Ok) {
     return;
+  }
   device = std::make_unique<Station>(false, members, radio_link, events,
                                      radio_link.first(), radio_link.count());
   if (!device->begin()) device.reset();
@@ -66,8 +67,9 @@ void loop() {
     if (key == 'w' && total.get() != UINT64_MAX &&
         total_cache.state !=
             roo_prefs::RetainedPref<uint64_t>::State::kUnknown &&
-        total.set(total.get() + 1))
+        total.set(total.get() + 1)) {
       next = now;
+    }
     if (key == 't') {
       device->setLocalOutputs(now, events.on ? 0 : 1);
     } else if (now >= next) {

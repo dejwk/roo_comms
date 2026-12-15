@@ -26,8 +26,9 @@ Field Expected(Schema schema, uint32_t role, uint32_t field) {
     if (role == 2 && field <= 5) return field == 1 ? Packed : Real;
     if (role == 3 && field == 1) return Fixed;
     if (role == 5 && field == 1) return Boolean;
-    if (role == 6 && field <= 5)
+    if (role == 6 && field <= 5) {
       return field == 1 ? Boolean : field == 5 ? Wide : Real;
+    }
   }
   return Extra;
 }
@@ -44,8 +45,9 @@ bool CheckFields(roo_pb::Input& input, Schema schema, uint32_t role) {
     uint32_t tag;
     size_t start = input.position();
     if (input.tag(tag) != kOk ||
-        (canonical && !Minimal(input.position() - start, tag)))
+        (canonical && !Minimal(input.position() - start, tag))) {
       return false;
+    }
     uint32_t field = tag >> 3;
     Field kind = Expected(schema, role, field);
     if (kind == Extra) {
@@ -61,13 +63,15 @@ bool CheckFields(roo_pb::Input& input, Schema schema, uint32_t role) {
       start = input.position();
       if (wire != 0 || input.varint(value) != kOk || value > UINT32_MAX ||
           (kind == Boolean && value > 1) ||
-          (canonical && !Minimal(input.position() - start, value)))
+          (canonical && !Minimal(input.position() - start, value))) {
         return false;
+      }
     } else if (kind == Packed) {
       size_t length;
       if (wire != 2 || input.length(length) != kOk || length == 0 ||
-          length % 4 != 0 || input.advance(length) != kOk)
+          length % 4 != 0 || input.advance(length) != kOk) {
         return false;
+      }
     } else if (wire != (kind == Wide ? 1u : 5u) || input.skip(tag) != kOk) {
       return false;
     }
@@ -84,18 +88,21 @@ bool Decode(const uint8_t* data, size_t size, Schema schema, uint32_t& role,
   size_t length;
   bool padded = schema != Schema::Descriptor;
   if (input.tag(tag) != kOk || (tag & 7) != 2 ||
-      (padded && !Minimal(input.position(), tag)))
+      (padded && !Minimal(input.position(), tag))) {
     return false;
+  }
   size_t start = input.position();
   if (input.length(length) != kOk || length > input.remaining() ||
-      (padded && !Minimal(input.position() - start, length)))
+      (padded && !Minimal(input.position() - start, length))) {
     return false;
+  }
   if (padded && role != tag >> 3) return false;
   role = tag >> 3;
   auto fields = input.child(length);
   if (!CheckFields(fields, schema, role) ||
-      input.remaining() > (padded ? 3u : 0u))
+      input.remaining() > (padded ? 3u : 0u)) {
     return false;
+  }
   for (size_t i = input.position(); i < size; ++i) {
     if (data[i] != 0) return false;
   }
@@ -110,8 +117,9 @@ template <typename Message>
 bool Encode(const Message& msg, size_t offset, Body& body, size_t& size) {
   size_t used;
   if (roo_pb::Serialize(msg, body.data() + offset, body.size() - offset,
-                        used) != kOk)
+                        used) != kOk) {
     return false;
+  }
   size = offset + used;
   while (size % 4 != 0) body[size++] = 0;
   return true;
@@ -126,8 +134,9 @@ bool LegalOutputs(const Profile& p, uint32_t bits) {
 
 bool ValidCommand(const Profile& p, const Command& cmd) {
   if ((p.flags & kActuator) == 0 ||
-      static_cast<uint32_t>(cmd.contents_case()) != p.role)
+      static_cast<uint32_t>(cmd.contents_case()) != p.role) {
     return false;
+  }
   if (cmd.has_smart_plug()) return true;
   const auto& c = cmd.relay();
   return cmd.has_relay() && c.has_mask() && c.has_outputs() &&
@@ -137,8 +146,9 @@ bool ValidCommand(const Profile& p, const Command& cmd) {
 bool ValidState(const Profile& p, const State& s) {
   if (!p.supported()) return true;
   if (static_cast<uint32_t>(s.contents_case()) != p.role) return false;
-  if (s.has_relay())
+  if (s.has_relay()) {
     return s.relay().has_outputs() && LegalOutputs(p, s.relay().outputs());
+  }
   if (s.has_binary_sensor()) return s.binary_sensor().has_active();
   if (s.has_smart_plug()) {
     const auto& v = s.smart_plug();
@@ -158,8 +168,9 @@ bool ValidState(const Profile& p, const State& s) {
   if (!s.has_sensor()) return false;
   const auto& v = s.sensor();
   const auto& d = p.descriptor.sensor();
-  if (v.probe_temperatures_celsius_size() != d.temperature_probe_count())
+  if (v.probe_temperatures_celsius_size() != d.temperature_probe_count()) {
     return false;
+  }
   for (float value : v.probe_temperatures_celsius()) {
     if (std::isinf(value)) return false;
   }
@@ -185,21 +196,24 @@ bool Profile::supported() const {
 bool DecodeProfile(const uint8_t* data, size_t size, uint8_t flags,
                    Profile& p) {
   if (data == nullptr || size < 2 || size > 64 || flags > 3 ||
-      !Decode(data, size, Schema::Descriptor, p.role, p.descriptor))
+      !Decode(data, size, Schema::Descriptor, p.role, p.descriptor)) {
     return false;
+  }
   p.flags = flags;
   const auto& d = p.descriptor;
   if (p.role < 2 || p.role > 6) return true;
-  if (((flags & kActuator) != 0) != (d.has_relay() || d.has_smart_plug()))
+  if (((flags & kActuator) != 0) != (d.has_relay() || d.has_smart_plug())) {
     return false;
+  }
   if (d.has_sensor()) {
     const auto& s = d.sensor();
     return s.temperature_probe_count() <= 6 &&
            (s.has_aht20() || s.has_bmp280() ||
             s.temperature_probe_count() != 0);
   }
-  if (d.has_relay())
+  if (d.has_relay()) {
     return d.relay().port_count() >= 1 && d.relay().port_count() <= 8;
+  }
   if (d.has_repeater()) return flags == 0;
   if (d.has_binary_sensor() && p.supported()) {
     const auto& b = d.binary_sensor();
@@ -226,8 +240,9 @@ bool DecodeCommand(const Profile& p, const Body& body, size_t size,
 bool EncodeState(const Profile& p, const Snapshot& sample, Body& body,
                  size_t& size) {
   if (!p.supported() || !ValidState(p, sample.state) ||
-      sample.has_ack != ((p.flags & kActuator) != 0))
+      sample.has_ack != ((p.flags & kActuator) != 0)) {
     return false;
+  }
   size_t offset = 0;
   const auto& power = sample.power;
   if ((p.flags & kPower) != 0) {
@@ -237,14 +252,17 @@ bool EncodeState(const Profile& p, const Snapshot& sample, Body& body,
     body[offset++] = power.present
                          ? (power.on_battery ? 128 : 0) | power.battery_percent
                          : 126;
-  } else if (power.present)
+  } else if (power.present) {
     return false;
-  if (sample.has_ack) {
-    for (unsigned i = 0; i < 4; ++i)
-      body[offset++] = sample.ack_id >> (24 - 8 * i);
   }
-  if (!sample.state.has_sensor())
+  if (sample.has_ack) {
+    for (unsigned i = 0; i < 4; ++i) {
+      body[offset++] = sample.ack_id >> (24 - 8 * i);
+    }
+  }
+  if (!sample.state.has_sensor()) {
     return Encode(sample.state, offset, body, size);
+  }
   State normalized = sample.state;
   for (float& value :
        *normalized.mutable_sensor()->mutable_probe_temperatures_celsius()) {
@@ -260,8 +278,9 @@ bool DecodeState(const Profile& p, const Body& body, size_t size,
                  Snapshot& sample) {
   size_t offset = 0;
   if (size < ((p.flags & kPower) != 0 ? 3u : 0u) +
-                 ((p.flags & kActuator) != 0 ? 4u : 0u) + 2u)
+                 ((p.flags & kActuator) != 0 ? 4u : 0u) + 2u) {
     return false;
+  }
   Snapshot parsed;
   if ((p.flags & kPower) != 0) {
     auto& power = parsed.power;
@@ -276,15 +295,17 @@ bool DecodeState(const Profile& p, const Body& body, size_t size,
   }
   parsed.has_ack = (p.flags & kActuator) != 0;
   if (parsed.has_ack) {
-    for (unsigned i = 0; i < 4; ++i)
+    for (unsigned i = 0; i < 4; ++i) {
       parsed.ack_id = (parsed.ack_id << 8) | body[offset++];
+    }
   }
   uint32_t role = p.role;
   if (size <= offset || size > body.size() || size % 4 != 0 ||
       !Decode(body.data() + offset, size - offset, Schema::State, role,
               parsed.state) ||
-      !ValidState(p, parsed.state))
+      !ValidState(p, parsed.state)) {
     return false;
+  }
   sample = parsed;
   return true;
 }

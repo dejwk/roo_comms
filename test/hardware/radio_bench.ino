@@ -43,8 +43,9 @@ struct Events : StationEvents {
   }
   void enrolled(const Address&) override { Serial.println("ENROLLED"); }
 } events;
-PreferenceBlobs primary("radio-bench"), alternate("radio-bench-b"),
-    heads("radio-bench-h");
+PreferenceBlobs primary("radio-bench");
+PreferenceBlobs alternate("radio-bench-b");
+PreferenceBlobs heads("radio-bench-h");
 WitnessedBlobs storage(primary, alternate, heads);
 struct CountingStore : Blobs {
   unsigned saves = 0;
@@ -62,7 +63,8 @@ Registry members(counters);
 RTC_DATA_ATTR SleepSchedule retained{};
 RTC_DATA_ATTR int64_t sleep_start_us = 0;
 RTC_DATA_ATTR unsigned wakes_left = 0;
-bool sleep_run = false, sleep_sent = false;
+bool sleep_run = false;
+bool sleep_sent = false;
 uint64_t sent_at = 0;
 int64_t wallUs() {
   timeval t{};
@@ -72,9 +74,11 @@ int64_t wallUs() {
 
 std::unique_ptr<Station> station;
 Descriptor role;
-bool via = false, measuring = false;
+bool via = false;
+bool measuring = false;
 unsigned remaining = 0;
-uint64_t start_ms = 0, next_ms = 0;
+uint64_t start_ms = 0;
+uint64_t next_ms = 0;
 char line[64];
 unsigned pos = 0;
 uint64_t utc = 1;
@@ -88,6 +92,7 @@ State sample() {
   s->set_bmp280_pressure_pa(100000);
   return d;
 }
+
 // Isolate the 48-byte PIN derivation from SPAKE2 point arithmetic and radio
 // I/O. Use the public six-digit test vector and never the device key.
 bool Derivations() {
@@ -105,8 +110,9 @@ bool Derivations() {
                                            salt.data(), salt.size(), 10000,
                                            output.size(), output.data());
     int64_t elapsed = esp_timer_get_time() - start;
-    if (rc != 0 || output.front() != 0xec || output.back() != 0x44)
+    if (rc != 0 || output.front() != 0xec || output.back() != 0x44) {
       return false;
+    }
     Serial.printf("KDF,%u,%lu\n", i + 1, static_cast<unsigned long>(elapsed));
     delay(1);
   }
@@ -119,12 +125,13 @@ bool command(char* cmd, uint64_t now) {
       !strcmp(cmd, "repeater")) {
     bool hub = !strcmp(cmd, "hub");
     auto r = members.load(hub, Registry::Source::CurrentInstallation);
-    if (r != Read::Ok && !(hub && r == Read::Missing && members.createHub(3)))
+    if (r != Read::Ok && !(hub && r == Read::Missing && members.createHub(3))) {
       return false;
+    }
     role = {};
-    if (!strcmp(cmd, "repeater"))
+    if (!strcmp(cmd, "repeater")) {
       role.mutable_repeater();
-    else {
+    } else {
       role.mutable_sensor()->set_temperature_probe_count(1);
       role.mutable_sensor()->set_has_aht20(true);
       role.mutable_sensor()->set_has_bmp280(true);
@@ -136,7 +143,7 @@ bool command(char* cmd, uint64_t now) {
                                         kBenchCheckIntervalMs);
     return station->begin();
   }
-  if (!station) return false;
+  if (station == nullptr) return false;
   if (!strcmp(cmd, "sleep-run")) {
     if (!station->endpoint(radio.address())) return false;
     wakes_left = 14;
@@ -145,11 +152,13 @@ bool command(char* cmd, uint64_t now) {
     return true;
   }
   if (!strcmp(cmd, "open")) return station->openHub(now);
-  if (!strncmp(cmd, "join ", 5))
+  if (!strncmp(cmd, "join ", 5)) {
     return station->openDevice(now, role, cmd + 5, strlen(cmd + 5));
-  if (!strncmp(cmd, "approve ", 8))
+  }
+  if (!strncmp(cmd, "approve ", 8)) {
     return station->approve(now, events.pending, events.selection, cmd + 8,
                             strlen(cmd + 8), true);
+  }
   if (!strcmp(cmd, "via") || !strcmp(cmd, "direct")) {
     via = !strcmp(cmd, "via");
     return true;
@@ -173,11 +182,11 @@ bool command(char* cmd, uint64_t now) {
   if (!strcmp(cmd, "probe")) return station->probe(now);
   if (!strcmp(cmd, "state")) {
     auto* ep = station->endpoint(radio.address());
-    if (!ep) return false;
+    if (ep == nullptr) return false;
     Serial.printf("STATE,%u\n", unsigned(ep->status()));
     return true;
   }
-  if (!strncmp(cmd, "run ", 4) && !remaining && !measuring) {
+  if (!strncmp(cmd, "run ", 4) && remaining == 0 && !measuring) {
     remaining = strtoul(cmd + 4, nullptr, 10);
     next_ms = now;
     return remaining > 0;
@@ -207,29 +216,32 @@ void setup() {
   }
   Serial.println("READY");
 }
+
 void loop() {
   uint64_t now = esp_timer_get_time() / 1000;
-  while (Serial.available()) {
+  while (Serial.available() > 0) {
     char c = Serial.read();
     if (c == '\n') {
       line[pos] = 0;
       Serial.println(command(line, now) ? "OK" : "ERR");
       memset(line, 0, sizeof(line));
       pos = 0;
-    } else if (pos + 1 < sizeof(line) && c != '\r')
+    } else if (pos + 1 < sizeof(line) && c != '\r') {
       line[pos++] = c;
+    }
   }
-  if (station) {
+  if (station != nullptr) {
     EspNowLink::Received r;
     for (unsigned i = 0; i < 8 && radio.receive(r); ++i) {
       // Ignore the direct copy at the two endpoints on a forced relay path.
-      if (via && r.packet.bytes[1] == 0xc1 && (r.packet.bytes[2] & 15) == 0)
+      if (via && r.packet.bytes[1] == 0xc1 && (r.packet.bytes[2] & 15) == 0) {
         continue;
+      }
       station->receive(now, utc, r.source, r.dest, r.channel, r.packet);
     }
     station->poll(now);
     auto* ep = station->endpoint(radio.address());
-    if (sleep_run && ep) {
+    if (sleep_run && ep != nullptr) {
       if (!sleep_sent) {
         sent_at = now;
         sleep_sent = station->publishState(
@@ -255,20 +267,20 @@ void loop() {
         }
       }
     }
-    if (measuring && ep && ep->status() != Status::Pending) {
+    if (measuring && ep != nullptr && ep->status() != Status::Pending) {
       Serial.printf("ROW,%u,%lu\n", unsigned(ep->status()),
                     (unsigned long)(now - start_ms));
       measuring = false;
-      if (!remaining) Serial.println("DONE");
+      if (remaining == 0) Serial.println("DONE");
     }
-    if (remaining && !measuring && now >= next_ms) {
+    if (remaining != 0 && !measuring && now >= next_ms) {
       --remaining;
       start_ms = now;
       next_ms = now + 120;
       measuring = station->publishState(now, sample(), Check::Now);
       if (!measuring) {
         Serial.println("ROW,5,0");
-        if (!remaining) Serial.println("DONE");
+        if (remaining == 0) Serial.println("DONE");
       }
     }
   }

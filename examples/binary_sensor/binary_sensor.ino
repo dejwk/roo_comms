@@ -31,8 +31,9 @@ void setup() {
       roo::comms::PairingDescriptor::BinarySensor::Type::kMotion);
   role.mutable_binary_sensor()->set_hold_ms(kHoldMs);
   if (!radio_link.begin() ||
-      members.load(false, Registry::Source::CurrentInstallation) != Read::Ok)
+      members.load(false, Registry::Source::CurrentInstallation) != Read::Ok) {
     return;
+  }
   device = std::make_unique<Station>(false, members, radio_link, events,
                                      radio_link.first(), radio_link.count());
   if (!device->begin()) device.reset();

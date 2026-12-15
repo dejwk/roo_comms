@@ -13,8 +13,9 @@ bool Valid(const PinCache& cache, const Address& device, Pin& pin) {
   if (b[0] != 1 || !std::equal(device.begin(), device.end(), b.begin() + 1) ||
       !crypto::Hash(b.data(), kPayload, sum) ||
       !crypto::Equal(b.data() + kPayload, sum.data(), 4) ||
-      !ParseCode(reinterpret_cast<const char*>(b.data() + 8), b[7], pin))
+      !ParseCode(reinterpret_cast<const char*>(b.data() + 8), b[7], pin)) {
     return false;
+  }
   for (size_t i = pin.length; i < pin.digits.size(); ++i) {
     if (b[8 + i] != 0) return false;
   }
@@ -68,8 +69,9 @@ bool Access(Blobs& store, const Address& device, PinCache& cache, Pin& pin,
     cache = {};
     pin = {};
     if (!valid) return false;
-  } else if (replace)
+  } else if (replace) {
     return false;
+  }
   if (Create(store, device, cache, pin, width, random)) return true;
   cache = {};
   pin = {};

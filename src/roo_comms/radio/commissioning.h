@@ -31,6 +31,7 @@ enum class Step : uint8_t {
   DeviceProof,
   Enroll
 };
+
 /// Direct commissioning frame. Payload fields use the order defined for the
 /// step.
 struct Commission {
@@ -40,21 +41,27 @@ struct Commission {
   Bytes<136> fields{};
   size_t size = 0;
 };
+
 /// Encodes an exact-length commissioning message.
 bool Encode(const Commission& message, Packet& wire);
+
 /// Parses and bounds direct commissioning frames. Callers check source and
 /// session.
 bool Decode(const Packet& wire, Commission& message);
+
 /// Copies 4 through 10 decimal digits verbatim, preserving leading zeros.
 bool ParseCode(const char* digits, size_t length, Pin& value);
+
 /// Tracks all ready hubs observed on a complete regulatory channel sweep.
 class Discovery {
  public:
   /// Records a Ready for our MAC and nonce heard on the advertised channel.
   bool observe(const Commission& ready, const Address& source, uint8_t channel,
                const Address& device, const Bytes<16>& nonce);
+
   /// True once a second distinct ready hub has been heard.
   bool ambiguous() const { return ambiguous_; }
+
   /// Returns the sole ready candidate after the caller completes a channel
   /// sweep.
   bool selected(Address& hub, Bytes<8>& network, uint8_t& channel) const;

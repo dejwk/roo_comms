@@ -23,8 +23,9 @@ PairingMemory pairing_memory{};
 LocalPairing pairing(ROO_PAIRING_BUTTON, pairing_memory);
 
 EspNowLink radio_link;
-PreferenceBlobs primary("roo-v1-device"), alternate("roo-v1-device-b"),
-    heads("roo-v1-device-h");
+PreferenceBlobs primary("roo-v1-device");
+PreferenceBlobs alternate("roo-v1-device-b");
+PreferenceBlobs heads("roo-v1-device-h");
 WitnessedBlobs blobs(primary, alternate, heads);
 Registry registry(blobs);
 class Events : public StationEvents {
@@ -39,8 +40,9 @@ void setup() {
   Serial.begin(115200);
   pairing.begin(blobs);
   if (!radio_link.begin() ||
-      registry.load(false, Registry::Source::CurrentInstallation) != Read::Ok)
+      registry.load(false, Registry::Source::CurrentInstallation) != Read::Ok) {
     return;
+  }
   descriptor.mutable_repeater();
   device = std::make_unique<Station>(false, registry, radio_link, events,
                                      radio_link.first(), radio_link.count());
@@ -57,6 +59,7 @@ void setup() {
       "Press again to "
       "cancel.");
 }
+
 void loop() {
   if (device == nullptr) {
     delay(10);
@@ -72,10 +75,12 @@ void loop() {
   }
   if (endpoint != nullptr && endpoint->status() != previous) {
     previous = endpoint->status();
-    if (previous == Status::PairingLost)
+    if (previous == Status::PairingLost) {
       Serial.println("Hub has removed this pairing. Pair again.");
-    if (previous == Status::Unconfirmed)
+    }
+    if (previous == Status::Unconfirmed) {
       Serial.println("No membership reply this wake.");
+    }
   }
   delay(1);
 }

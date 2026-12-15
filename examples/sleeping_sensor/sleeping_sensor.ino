@@ -30,8 +30,9 @@ PairingMemory pairing_memory{};
 LocalPairing pairing(ROO_PAIRING_BUTTON, pairing_memory);
 
 EspNowLink radio_link;
-PreferenceBlobs primary("roo-v1-device"), alternate("roo-v1-device-b"),
-    heads("roo-v1-device-h");
+PreferenceBlobs primary("roo-v1-device");
+PreferenceBlobs alternate("roo-v1-device-b");
+PreferenceBlobs heads("roo-v1-device-h");
 WitnessedBlobs blobs(primary, alternate, heads);
 Registry registry(blobs);
 class Events : public StationEvents {
@@ -67,6 +68,7 @@ int64_t wallUs() {
   gettimeofday(&t, nullptr);
   return int64_t(t.tv_sec) * 1000000 + t.tv_usec;
 }
+
 // A consumed press arms release so the same held level cannot wake in a loop.
 void Sleep() {
   int64_t now = wallUs();
@@ -79,8 +81,9 @@ void Sleep() {
   }
   sleep_state.start_us = now;
   pairing.armWake();
-  if (esp_sleep_enable_timer_wakeup(remaining) == ESP_OK)
+  if (esp_sleep_enable_timer_wakeup(remaining) == ESP_OK) {
     esp_deep_sleep_start();
+  }
 }
 }  // namespace
 
@@ -105,8 +108,9 @@ void setup() {
   descriptor.mutable_sensor()->set_temperature_probe_count(1);
   uint32_t interval = checks.get();
   period.get();
-  if (registry.load(false, Registry::Source::CurrentInstallation) != Read::Ok)
+  if (registry.load(false, Registry::Source::CurrentInstallation) != Read::Ok) {
     return;
+  }
   started = esp_timer_get_time() / 1000;
   if (!radio_link.begin()) {
     Sleep();
@@ -123,9 +127,10 @@ void setup() {
   }
   if (timer) {
     int64_t elapsed = wallUs() - sleep_state.start_us;
-    if (elapsed >= 0)
+    if (elapsed >= 0) {
       device->resumeChecks(esp_timer_get_time() / 1000, elapsed / 1000,
                            sleep_state.schedule);
+    }
   }
   sleep_state.schedule = {};
 }

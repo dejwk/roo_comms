@@ -10,8 +10,9 @@
 using namespace roo_comms::radio;
 namespace {
 EspNowLink radio_link;
-PreferenceBlobs primary("roo-v1-hub"), alternate("roo-v1-hub-b"),
-    heads("roo-v1-hub-h");
+PreferenceBlobs primary("roo-v1-hub");
+PreferenceBlobs alternate("roo-v1-hub-b");
+PreferenceBlobs heads("roo-v1-hub-h");
 WitnessedBlobs blobs(primary, alternate, heads);
 Registry registry(blobs);
 class Events : public StationEvents {
@@ -76,19 +77,21 @@ class Events : public StationEvents {
       const auto& plug = msg.smart_plug();
       Serial.printf("Outlet %s", plug.on() ? "on" : "off");
       if (plug.has_power_watts()) Serial.printf(" %.2f W", plug.power_watts());
-      if (plug.has_energy_wh())
+      if (plug.has_energy_wh()) {
         Serial.printf(" %llu Wh",
                       static_cast<unsigned long long>(plug.energy_wh()));
+      }
       Serial.println();
     } else if (msg.has_binary_sensor()) {
       Serial.println(msg.binary_sensor().active() ? "Active" : "Inactive");
-    } else if (msg.has_relay())
+    } else if (msg.has_relay()) {
       Serial.printf("%s outputs = %lu\n",
                     roo_io::MacAddress(mac.data()).asString().c_str(),
                     static_cast<unsigned long>(msg.relay().outputs()));
-    else
+    } else {
       Serial.printf("Reading from %s\n",
                     roo_io::MacAddress(mac.data()).asString().c_str());
+    }
   }
 } events;
 std::unique_ptr<Station> hub;
@@ -116,21 +119,23 @@ void command(char* line, uint64_t now) {
   mac.writeTo(addr.data());
   if (strcmp(verb, "pair") == 0 || strcmp(verb, "replace") == 0) {
     char* digits = strtok_r(nullptr, " ", &state);
-    if (digits != nullptr)
+    if (digits != nullptr) {
       Serial.println(events.shown == addr &&
                              hub->approve(now, addr, events.displayed, digits,
                                           strlen(digits),
                                           strcmp(verb, "replace") == 0)
                          ? "Approved."
                          : "Approval rejected.");
+    }
     return;
   }
   const Entry* entry = registry.device(addr);
   Profile profile;
   if (entry == nullptr ||
       !DecodeProfile(entry->descriptor.data(), entry->descriptor_size,
-                     entry->capabilities, profile))
+                     entry->capabilities, profile)) {
     return;
+  }
   bool on = strcmp(verb, "on") == 0;
   bool read = strcmp(verb, "read") == 0;
   if (!read && !on && strcmp(verb, "off") != 0) return;
@@ -141,8 +146,9 @@ void command(char* line, uint64_t now) {
   } else if (profile.descriptor.has_relay()) {
     msg.mutable_relay()->set_mask(read ? 0 : 1);
     msg.mutable_relay()->set_outputs(on ? 1 : 0);
-  } else
+  } else {
     return;
+  }
   Serial.println(hub->command(now, addr, msg) != 0 ? "Request sent."
                                                    : "Cannot send request.");
 }
@@ -151,8 +157,9 @@ void setup() {
   Serial.begin(115200);
   if (!radio_link.begin()) return;
   Read loaded = registry.load(true, Registry::Source::CurrentInstallation);
-  if (loaded == Read::Missing && registry.createHub(radio_link.first()))
+  if (loaded == Read::Missing && registry.createHub(radio_link.first())) {
     loaded = Read::Ok;
+  }
   if (loaded != Read::Ok) {
     Serial.println("Cannot load hub registry.");
     return;
@@ -167,6 +174,7 @@ void setup() {
       "Commands: open, cancel, pair MAC PAIRING_KEY, replace MAC PAIRING_KEY, "
       "read MAC, on MAC, off MAC, reset-members");
 }
+
 void loop() {
   if (hub == nullptr) {
     delay(10);
@@ -188,10 +196,11 @@ void loop() {
       crypto::Wipe(line, sizeof(line));
       used = 0;
       overflow = false;
-    } else if (used + 1 < sizeof(line))
+    } else if (used + 1 < sizeof(line)) {
       line[used++] = c;
-    else
+    } else {
       overflow = true;
+    }
   }
   delay(1);
 }

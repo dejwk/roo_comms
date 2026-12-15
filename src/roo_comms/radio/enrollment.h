@@ -8,16 +8,19 @@ struct Credentials {
   Member member{};
   Bytes<32> signing_key{};
 };
+
 /// Commits enrollment before sending the final reply or activating new keys.
 class EnrollmentStore {
  public:
   virtual ~EnrollmentStore() = default;
+
   /// Atomically replace the approved device entry and save its verified proof
   /// and reply for bounded restart recovery. Return false on storage or
   /// pairing-ID conflict.
   virtual bool commit(const Credentials& credentials, const Packet& proof,
                       const Packet& enrollment) = 0;
 };
+
 /// One direct, explicitly selected enrollment. Drive from one scheduler task
 /// using monotonic milliseconds.
 class Enrollment {
@@ -26,22 +29,28 @@ class Enrollment {
   Enrollment() = default;
   Enrollment(const Enrollment&) = delete;
   Enrollment& operator=(const Enrollment&) = delete;
+
   /// True while the exchange can still progress.
   bool active() const { return active_; }
+
   /// Drop an outstanding session and erase ephemeral secrets.
   void cancel();
+
   /// Starts the selected device's unicast discovery and human approval wait.
   bool select(uint64_t now, uint64_t window_end, const Address& device,
               const Address& hub, const Bytes<8>& network, uint8_t channel,
               const Packet& discovery, const Pin& pin);
+
   /// Starts an explicitly approved hub exchange. The caller has checked source
   /// MAC, descriptor, role and replacement consent.
   bool approve(uint64_t now, uint64_t window_end, const Address& hub,
                uint8_t channel, const Packet& discovery, const Pin& pin,
                const Credentials& proposed);
+
   /// Emits the current outbound packet immediately and at one-second intervals
   /// while waiting.
   bool poll(uint64_t now, Packet& wire);
+
   /// Processes unicast from the selected peer, returning a reply if ready.
   /// Commit must outlive the call.
   bool receive(uint64_t now, const Address& from, const Packet& wire,

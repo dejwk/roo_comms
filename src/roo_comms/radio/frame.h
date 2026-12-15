@@ -31,6 +31,7 @@ struct Header {
   uint8_t attempt;
   bool check;
   Bytes<8> pairing;
+
   /// Masked on Inspect and logical on Seal and Open.
   uint32_t sequence;
   bool phase = false;
@@ -44,23 +45,28 @@ struct Packet {
 
 /// Authenticates framing and the forwarding tag before returning header fields.
 bool Inspect(const Network& network, const Packet& packet, Header& header);
+
 /// Computes the route-independent fingerprint of an outer-authenticated frame.
 bool Fingerprint(const Network& network, const Packet& packet,
                  Bytes<16>& result);
+
 /// Advances an outer-authenticated packet one hop and replaces its forwarding
 /// tag.
 bool Forward(const Network& network, Packet& packet);
+
 /// Encrypts a new origin frame using a previously reserved sequence and
 /// attempt. Replies require the triggering request fingerprint. On failure
 /// packet.size is zero.
 bool Seal(const Network& network, const Member& member, const Header& header,
           const uint8_t* body, size_t size, const Bytes<16>* request,
           Packet& packet);
+
 /// Opens a member frame. Replies require the saved fingerprint of a live
 /// attempt. On success the body occupies packet.size minus 40 bytes of
 /// plaintext.
 bool Open(const Network& network, const Member& member, const Packet& packet,
           const Bytes<16>* request, Header& header, Bytes<208>& plaintext);
+
 /// Caches the traffic and sequence keys for one active enrollment.
 class MemberCipher {
  public:
@@ -100,6 +106,7 @@ class MemberCipher {
 /// Signs absence for a checked request after the registry confirms removal.
 bool SignAbsence(const Network& network, const Bytes<32>& seed,
                  const Packet& request, Packet& reply);
+
 /// Verifies signed absence against the pinned identity and pending request.
 bool VerifyAbsence(const Network& network, const Bytes<32>& public_key,
                    const Packet& reply, const Bytes<8>& pairing,

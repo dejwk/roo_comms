@@ -8,10 +8,12 @@ bool Repeater::receive(uint64_t now, const Packet& p) {
   Header h;
   Bytes<16> digest;
   if (!Inspect(network_, p, h) || h.hop == 3 ||
-      !Fingerprint(network_, p, digest))
+      !Fingerprint(network_, p, digest)) {
     return false;
-  for (auto& q : queued_)
+  }
+  for (auto& q : queued_) {
     if (q.packet.size != 0 && seen_[q.entry].expires <= now) q.packet.size = 0;
+  }
   size_t free_entry = 64;
   for (size_t i = 0; i < 64; ++i) {
     if (seen_[i].expires <= now) {
@@ -19,12 +21,13 @@ bool Repeater::receive(uint64_t now, const Packet& p) {
       continue;
     }
     if (seen_[i].digest != digest) continue;
-    for (auto& q : queued_)
+    for (auto& q : queued_) {
       if (q.packet.size != 0 && q.entry == i &&
           (q.packet.bytes[2] & 15) > h.hop) {
         q.packet = p;
         break;
       }
+    }
     return false;
   }
   if (free_entry == 64) return false;
@@ -40,6 +43,7 @@ bool Repeater::receive(uint64_t now, const Packet& p) {
   }
   return false;
 }
+
 bool Repeater::poll(uint64_t now, Packet& out) {
   for (auto& q : queued_) {
     if (q.packet.size == 0 || q.due > now) continue;

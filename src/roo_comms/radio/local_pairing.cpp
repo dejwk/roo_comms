@@ -65,10 +65,11 @@ void LocalPairing::begin(Blobs& storage) {
     button_.consume();
     start = Now();
     while (down() && Now() - start < 2000) delay(5);
-    if (Now() - start >= 2000)
+    if (Now() - start >= 2000) {
       requested_ = true;
-    else
+    } else {
       show(mac);
+    }
     return;
   }
 #endif
@@ -104,9 +105,9 @@ bool LocalPairing::awaitPress() {
 bool LocalPairing::poll(uint64_t now, Station& station,
                         const Descriptor& descriptor, uint8_t flags) {
   Press action = button_.update(now, down(), station.pairing());
-  if (action == Press::Cancel)
+  if (action == Press::Cancel) {
     station.cancel();
-  else if (requested_ || action == Press::Pair) {
+  } else if (requested_ || action == Press::Pair) {
     requested_ = false;
     if (deferred_ != nullptr) {
       LoadPin(*deferred_, mac_, memory_.key, pin_, true);

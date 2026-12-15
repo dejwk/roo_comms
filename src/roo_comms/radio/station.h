@@ -10,13 +10,17 @@ namespace radio {
 class Link {
  public:
   virtual ~Link() = default;
+
   /// Returns the active station MAC.
   virtual Address address() const = 0;
+
   /// Selects one locally permitted channel.
   virtual bool tune(uint8_t channel) = 0;
+
   /// Enqueues a direct unicast or broadcast on the currently selected channel.
   virtual bool send(const Address& target, const Packet& packet) = 0;
 };
+
 /// Public selection token. Retain the exact bytes for approval, including
 /// unrecognized additions. A new transaction nonce alone preserves this token.
 struct Selection {
@@ -31,10 +35,12 @@ struct Selection {
 class StationEvents {
  public:
   virtual ~StationEvents() = default;
+
   /// Presents the MAC, descriptor, and replacement status for explicit
   /// approval.
   virtual void candidate(const Address&, const Profile&, const Selection&,
                          bool) {}
+
   /// Clears any partially entered PIN for a stale, expired or disallowed
   /// selection.
   virtual void selectionCleared(const Address&) {}
@@ -61,11 +67,14 @@ class StationEvents {
   /// Receives authenticated UTC, local monotonic receipt time and elapsed
   /// milliseconds.
   virtual void hubTime(uint64_t utc, uint64_t received_at, uint64_t elapsed) {}
+
   /// Applies and, on restart, reconciles the local relay output state.
   virtual bool apply(uint32_t) { return false; }
+
   /// Reports that credentials were installed.
   virtual void enrolled(const Address&) {}
 };
+
 /// Single-task radio driver for a hub, terminal or paired repeater.
 class Station {
  public:
@@ -78,50 +87,63 @@ class Station {
           uint8_t minimum_pin = ROO_COMMS_HUB_MIN_PIN_DIGITS,
           uint32_t rotation_days = 90);
   ~Station();
+
   /// Loads enrolled endpoints and restores any local actuator target.
   bool begin();
+
   /// Opens the hub admission window after user interaction.
   bool openHub(uint64_t now);
+
   /// Begins discovery after a local button press. Supply the device's
   /// saved digits and common capability flags.
   bool openDevice(uint64_t now, const Descriptor& descriptor,
                   const char* digits, size_t length, uint8_t capabilities = 0);
+
   /// Approves the displayed candidate. Replacement needs explicit consent.
   bool approve(uint64_t now, const Address& device, const Selection& displayed,
                const char* digits, size_t length, bool replace = false);
+
   /// Cancels pending commissioning, restoring the enrolled channel.
   void cancel();
 
   /// Returns whether the local commissioning window is open.
   bool pairing() const { return window_ != 0; }
+
   /// Services timeouts, retries, discovery and forwarding on monotonic
   /// milliseconds.
   void poll(uint64_t now);
+
   /// Supplies exact radio metadata. UTC milliseconds may be zero when
   /// unavailable.
   void receive(uint64_t now, uint64_t utc, const Address& source,
                const Address& dest, uint8_t channel, const Packet& packet);
+
   /// Publishes an enrolled device's fresh reading immediately.
   bool publishState(uint64_t now, const State& data, Check check = Check::IfDue,
                     uint16_t budget_ms = 550);
+
   /// Persists an actuator target and sends fresh State.
   bool setLocalOutputs(uint64_t now, uint32_t outputs,
                        Check mode = Check::IfDue);
 
   /// Initiates a standalone membership check.
   bool probe(uint64_t now, uint16_t budget_ms = 550);
+
   /// Returns the assigned Command ID for @p device or zero on local failure.
   uint32_t command(uint64_t now, const Address& device, const Command& message,
                    uint16_t budget_ms = 550);
+
   /// Exposes operation status and last recognition time for the specified
   /// device.
   const Endpoint* endpoint(const Address& device) const;
+
   /// Consumes the retained checkpoint after a scheduled deep-sleep timer wake.
   /// Call once after begin(), before any radio traffic from this terminal.
   void resumeChecks(uint64_t now, uint64_t asleep_ms, SleepSchedule& retained);
 
   /// Removes an enrollment and any active approval for it.
   bool remove(const Address& device);
+
   /// Resets terminal memberships while retaining repeaters and recovery
   /// identity.
   bool reset();

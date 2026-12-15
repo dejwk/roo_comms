@@ -33,10 +33,12 @@ enum class Outcome { Satisfied, Mismatch, Superseded, Unconfirmed, LocalError };
 class JournalStore {
  public:
   virtual ~JournalStore() = default;
+
   /// Returns true only after durable commit. A failed operation must be
   /// recovered before reuse.
   virtual bool save(const Journal& journal) = 0;
 };
+
 /// Local renewal progress, independent of the last membership result.
 enum class RotationStatus {
   Idle,
@@ -56,6 +58,7 @@ enum class Status {
   LocalError,
   CommandCompleted
 };
+
 enum class Check { None, IfDue, Now };
 
 /// Default time between membership checks, measured from the last attempt.
@@ -73,11 +76,13 @@ struct SleepSchedule {
   uint32_t reserved = 0;
   Bytes<32> checksum{};
 };
+
 /// Application callbacks run on the scheduler task after authentication and
 /// durable acceptance.
 class Delivery {
  public:
   virtual ~Delivery() = default;
+
   /// Receives each newly committed snapshot, including its common fields.
   virtual void deliver(uint32_t sequence, const Snapshot& sample) {}
 
@@ -102,6 +107,7 @@ class Delivery {
   /// reconciliation on retry.
   virtual bool apply(uint32_t outputs) = 0;
 };
+
 /// Maintains one side of an enrolled pairing. Serialize calls on one task.
 /// Construct once per restored pairing. The caller broadcasts emitted packets.
 class Endpoint {
@@ -113,6 +119,7 @@ class Endpoint {
            const Journal& restored, JournalStore& store, Delivery& sink,
            uint32_t check_interval_ms = kDefaultCheckIntervalMs,
            uint32_t rotation_days = 90);
+
   /// Constructs a known role without optional power reporting.
   Endpoint(bool hub, const Credentials& credentials,
            const Descriptor& descriptor, const Journal& restored,
@@ -123,8 +130,10 @@ class Endpoint {
 
   Endpoint(const Endpoint&) = delete;
   Endpoint& operator=(const Endpoint&) = delete;
+
   /// Restores the saved output target on a relay after reboot.
   bool restoreOutputs();
+
   /// Reports whether a terminal is due for a scheduled report check or probe.
   /// Poll the endpoint first to expire any pending exchange.
   bool checkDue(uint64_t now) const;
@@ -133,6 +142,7 @@ class Endpoint {
   /// confirmation.
   bool publishState(uint64_t now, const State& message, Check check,
                     Packet& out, uint16_t budget_ms = 550);
+
   /// Persists an actuator target and publishes it with the unchanged Command
   /// cursor.
   bool setLocalOutputs(uint64_t now, uint32_t outputs, Check check,
@@ -140,19 +150,25 @@ class Endpoint {
 
   /// Opens a standalone device membership check.
   bool probe(uint64_t now, Packet& out, uint16_t budget_ms = 550);
+
   /// Starts a hub read or write, returning the assigned ID or zero on failure.
   uint32_t command(uint64_t now, const Command& request, Packet& out,
                    uint16_t budget_ms = 550);
+
   /// Services retry times and deadlines. True supplies a packet to broadcast.
   bool poll(uint64_t now, Packet& out);
+
   /// Authenticates incoming data, commits accepted state, and optionally emits
   /// a reply.
   bool receive(uint64_t now, const Packet& packet, Packet& reply,
                uint64_t utc = 0);
+
   /// Reports the current or most recently completed operation.
   Status status() const { return status_; }
+
   /// Monotonic time of the last positive membership check in this boot.
   uint64_t recognizedAt() const { return recognized_at_; }
+
   /// Current local key generation, scoped to this pairing ID.
   uint32_t generation() const { return journal_.generation; }
 
@@ -239,6 +255,7 @@ class Endpoint {
   };
   ReplyHistory history_[3]{};
 };
+
 /// Signs authoritative absence with a per-hub rolling budget. Use only after a
 /// successful registry lookup.
 class AbsenceResponder {

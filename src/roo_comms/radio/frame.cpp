@@ -17,8 +17,9 @@ bool IsReply(Kind k) { return k == Kind::Recognized; }
 
 bool Valid(const Header& h, size_t size) {
   if (h.hop > 3 || h.attempt > 2 || (h.check && h.kind != Kind::State) ||
-      (h.phase && h.kind != Kind::State && h.kind != Kind::MembershipProbe))
+      (h.phase && h.kind != Kind::State && h.kind != Kind::MembershipProbe)) {
     return false;
+  }
   switch (h.kind) {
     case Kind::State:
       if (h.attempt != 0) return false;
@@ -64,8 +65,9 @@ bool Parse(const Packet& p, Header& h) {
 bool Mask(const Bytes<16>& key, const Packet& p, uint32_t& sequence) {
   Bytes<16> mask;
   if (!crypto::SampleMask(key, p.bytes.data() + kHeader, mask)) return false;
-  for (unsigned i = 0; i < 4; ++i)
+  for (unsigned i = 0; i < 4; ++i) {
     sequence ^= uint32_t(mask[i]) << (24 - 8 * i);
+  }
   crypto::Wipe(mask.data(), mask.size());
   return true;
 }
@@ -78,11 +80,13 @@ size_t Transcript(const Network& n, const Packet& p, size_t count,
   if (normalize) out[8 + 2] &= 0xf0;
   return count + 8;
 }
+
 bool Outer(const Network& n, const Packet& p, Bytes<32>& tag) {
   Bytes<250> input;
   size_t len = Transcript(n, p, p.size - kOuter, false, input.data());
   return crypto::Mac(n.forwarding, input.data(), len, tag);
 }
+
 bool Finish(const Network& n, Packet& p) {
   Bytes<32> tag;
   if (!Outer(n, p, tag)) {
@@ -92,6 +96,7 @@ bool Finish(const Network& n, Packet& p) {
   std::copy_n(tag.begin(), kOuter, p.bytes.begin() + p.size - kOuter);
   return true;
 }
+
 bool Crypt(bool seal, uint32_t logical, const Network& n, const Bytes<16>& key,
            const Packet& p, const Bytes<16>* request, const uint8_t* input,
            size_t size, uint8_t* output, Bytes<16>& tag) {
@@ -103,11 +108,13 @@ bool Crypt(bool seal, uint32_t logical, const Network& n, const Bytes<16>& key,
   }
   Bytes<12> nonce{};
   nonce[7] = p.bytes[2] >> 4;
-  for (unsigned i = 0; i < 4; ++i)
+  for (unsigned i = 0; i < 4; ++i) {
     nonce[8 + i] = aad[20 + i] = logical >> (24 - 8 * i);
+  }
   return crypto::Gcm(seal, key, nonce, aad.data(), aad_size, input, size,
                      output, tag);
 }
+
 using Statement = Bytes<sizeof(kUnknown) - 1 + 24 + 16>;
 void AbsenceInput(const Network& n, const Packet& p, const Bytes<16>& req,
                   Statement& out) {
@@ -120,11 +127,13 @@ bool Inspect(const Network& n, const Packet& p, Header& h) {
   Bytes<32> tag;
   Header parsed;
   if (!Parse(p, parsed) || !Outer(n, p, tag) ||
-      !crypto::Equal(tag.data(), p.bytes.data() + p.size - kOuter, kOuter))
+      !crypto::Equal(tag.data(), p.bytes.data() + p.size - kOuter, kOuter)) {
     return false;
+  }
   h = parsed;
   return true;
 }
+
 bool Fingerprint(const Network& n, const Packet& p, Bytes<16>& result) {
   Header h;
   if (!Parse(p, h)) return false;
@@ -135,19 +144,23 @@ bool Fingerprint(const Network& n, const Packet& p, Bytes<16>& result) {
   std::copy_n(digest.begin(), 16, result.begin());
   return true;
 }
+
 bool Forward(const Network& n, Packet& p) {
   Header h;
   if (!Inspect(n, p, h) || h.hop >= 3) return false;
   return detail::ForwardAuthenticated(n, p);
 }
+
 bool detail::ForwardAuthenticated(const Network& n, Packet& p) {
   ++p.bytes[2];
   return Finish(n, p);
 }
+
 bool Seal(const Network& n, const Member& m, const Header& h,
           const uint8_t* body, size_t size, const Bytes<16>* req, Packet& p) {
   return MemberCipher(n, m).seal(h, body, size, req, p);
 }
+
 const MemberCipher::Keys* MemberCipher::key(Kind kind) {
   size_t i = static_cast<size_t>(kind) - 1;
   if (i >= 4) return nullptr;
@@ -162,8 +175,9 @@ const MemberCipher::Keys* MemberCipher::key(Kind kind) {
                             info.data(), len + 9, out.data(), 16);
     };
     if (!derive(kAead, keys_[i].traffic) ||
-        !derive("roo_comms/v1/sn", keys_[i].protection))
+        !derive("roo_comms/v1/sn", keys_[i].protection)) {
       return nullptr;
+    }
     cached_ |= 1u << i;
   }
   return &keys_[i];
@@ -174,16 +188,18 @@ bool MemberCipher::seal(const Header& h, const uint8_t* body, size_t size,
   p.size = 0;
   if (h.sequence == 0 || size > 208 || (size != 0 && body == nullptr) ||
       h.hop != 0 || h.pairing != member_.id || h.kind == Kind::UnknownPairing ||
-      IsReply(h.kind) != (req != nullptr) || !Valid(h, size + 40))
+      IsReply(h.kind) != (req != nullptr) || !Valid(h, size + 40)) {
     return false;
+  }
   Write(h, p);
   Bytes<16> tag;
   const uint8_t empty = 0;
   const auto* traffic = key(h.kind);
   if (traffic == nullptr || !Crypt(true, h.sequence, network_, traffic->traffic,
                                    p, req, body == nullptr ? &empty : body,
-                                   size, p.bytes.data() + kHeader, tag))
+                                   size, p.bytes.data() + kHeader, tag)) {
     return false;
+  }
   std::copy(tag.begin(), tag.end(), p.bytes.begin() + kHeader + size);
   Header wire = h;
   if (!Mask(traffic->protection, p, wire.sequence)) return false;
@@ -191,20 +207,24 @@ bool MemberCipher::seal(const Header& h, const uint8_t* body, size_t size,
   p.size = 40 + size;
   return Finish(network_, p);
 }
+
 bool Open(const Network& n, const Member& m, const Packet& p,
           const Bytes<16>* req, Header& h, Bytes<208>& plaintext) {
   Header parsed;
   if (!Inspect(n, p, parsed) ||
-      !MemberCipher(n, m).openVerified(p, parsed, req, plaintext))
+      !MemberCipher(n, m).openVerified(p, parsed, req, plaintext)) {
     return false;
+  }
   h = parsed;
   return true;
 }
+
 bool MemberCipher::openVerified(const Packet& p, Header& parsed,
                                 const Bytes<16>* req, Bytes<208>& plaintext) {
   if (parsed.kind == Kind::UnknownPairing || parsed.pairing != member_.id ||
-      IsReply(parsed.kind) != (req != nullptr))
+      IsReply(parsed.kind) != (req != nullptr)) {
     return false;
+  }
   size_t size = p.size - 40;
   Bytes<16> tag;
   std::copy_n(p.bytes.begin() + kHeader + size, 16, tag.begin());
@@ -218,6 +238,7 @@ bool MemberCipher::openVerified(const Packet& p, Header& parsed,
   }
   return true;
 }
+
 bool SignAbsence(const Network& n, const Bytes<32>& seed, const Packet& request,
                  Packet& reply) {
   reply.size = 0;
@@ -225,8 +246,9 @@ bool SignAbsence(const Network& n, const Bytes<32>& seed, const Packet& request,
   Bytes<16> digest;
   if (!Inspect(n, request, h) ||
       (!h.check && h.kind != Kind::MembershipProbe) ||
-      !Fingerprint(n, request, digest))
+      !Fingerprint(n, request, digest)) {
     return false;
+  }
   h.kind = Kind::UnknownPairing;
   h.hop = 0;
   h.check = false;
@@ -240,13 +262,15 @@ bool SignAbsence(const Network& n, const Bytes<32>& seed, const Packet& request,
   reply.size = 88;
   return Finish(n, reply);
 }
+
 bool VerifyAbsence(const Network& n, const Bytes<32>& pub, const Packet& p,
                    const Bytes<8>& pairing, uint32_t seq, uint8_t attempt,
                    const Bytes<16>& request) {
   Header h;
   if (!Inspect(n, p, h) || h.kind != Kind::UnknownPairing ||
-      h.pairing != pairing || h.sequence != seq || h.attempt != attempt)
+      h.pairing != pairing || h.sequence != seq || h.attempt != attempt) {
     return false;
+  }
   Statement input;
   AbsenceInput(n, p, request, input);
   Bytes<64> sig;

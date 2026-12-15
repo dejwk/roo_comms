@@ -23,6 +23,7 @@ struct Object {
   Object(const Object&) = delete;
   Object& operator=(const Object&) = delete;
 };
+
 using Group =
     Object<mbedtls_ecp_group, mbedtls_ecp_group_init, mbedtls_ecp_group_free>;
 using Point =
@@ -36,6 +37,7 @@ constexpr Bytes<65> kM = {
     0x65, 0xff, 0x02, 0xac, 0x8e, 0x5c, 0x7b, 0xe0, 0x94, 0x19, 0xc7,
     0x85, 0xe0, 0xca, 0x54, 0x7d, 0x55, 0xa1, 0x2e, 0x2d, 0x20,
 };
+
 constexpr Bytes<65> kN = {
     0x04, 0xd8, 0xbb, 0xd6, 0xc6, 0x39, 0xc6, 0x29, 0x37, 0xb0, 0x4d,
     0x99, 0x7f, 0x38, 0xc3, 0x77, 0x07, 0x19, 0xc6, 0x29, 0xd7, 0x01,
@@ -44,9 +46,11 @@ constexpr Bytes<65> kN = {
     0x33, 0x7f, 0x51, 0x68, 0xc6, 0x4d, 0x9b, 0xd3, 0x60, 0x34, 0x80,
     0x8c, 0xd5, 0x64, 0x49, 0x0b, 0x1e, 0x65, 0x6e, 0xdb, 0xe7,
 };
+
 int BlindingRandom(void*, unsigned char* out, size_t size) {
   return Random(out, size) ? 0 : -1;
 }
+
 // Use blinded scalar multiplication for both secrets. Only the public
 // coefficients +1 and -1 go into the variable-time group addition routine.
 bool Multiply(bool hub, const Scalars& s, const Bytes<65>* peer,
@@ -70,12 +74,14 @@ bool Multiply(bool hub, const Scalars& s, const Bytes<65>* peer,
       mbedtls_mpi_lset(&sign.v, sending ? 1 : -1) != 0 ||
       mbedtls_ecp_point_read_binary(&g.v, &base.v, encoded.data(), 65) != 0 ||
       mbedtls_ecp_mul(&g.v, &mask.v, &w.v, &base.v, BlindingRandom, nullptr) !=
-          0)
+          0) {
     return false;
+  }
   if (sending) {
     if (mbedtls_ecp_mul(&g.v, &input.v, &x.v, &g.v.G, BlindingRandom,
-                        nullptr) != 0)
+                        nullptr) != 0) {
       return false;
+    }
   } else if ((*peer)[0] != 4 ||
              mbedtls_ecp_point_read_binary(&g.v, &input.v, peer->data(), 65) !=
                  0 ||
@@ -84,11 +90,13 @@ bool Multiply(bool hub, const Scalars& s, const Bytes<65>* peer,
   }
   if (mbedtls_ecp_muladd(&g.v, &product.v, &one.v, &input.v, &sign.v,
                          &mask.v) != 0 ||
-      mbedtls_ecp_check_pubkey(&g.v, &product.v) != 0)
+      mbedtls_ecp_check_pubkey(&g.v, &product.v) != 0) {
     return false;
+  }
   if (!sending && mbedtls_ecp_mul(&g.v, &result.v, &x.v, &product.v,
-                                  BlindingRandom, nullptr) != 0)
+                                  BlindingRandom, nullptr) != 0) {
     return false;
+  }
   size_t size = 0;
   return mbedtls_ecp_point_write_binary(&g.v, sending ? &product.v : &result.v,
                                         MBEDTLS_ECP_PF_UNCOMPRESSED, &size,
@@ -104,6 +112,7 @@ bool Random(uint8_t* out, size_t n) {
   return RAND_bytes(out, n) == 1;
 #endif
 }
+
 bool Start(const Pin& pin, const Address& device, Scalars& s, bool* zero) {
   if (zero != nullptr) *zero = false;
   constexpr char label[] = "roo_comms/v1/pin";
@@ -135,9 +144,11 @@ bool Start(const Pin& pin, const Address& device, Scalars& s, bool* zero) {
   crypto::Wipe(derived.data(), derived.size());
   return ok;
 }
+
 bool Share(bool hub, const Scalars& s, Bytes<65>& out) {
   return Multiply(hub, s, nullptr, out);
 }
+
 bool Confirm(bool hub, const Scalars& s, const Address& hub_mac,
              const Address& device_mac, const Bytes<65>& ha,
              const Bytes<65>& db, const Bytes<32>* context, Proofs& proofs) {

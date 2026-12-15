@@ -9,6 +9,7 @@ bool Same(const Packet& a, const Packet& b) {
   return a.size == b.size &&
          std::equal(a.bytes.begin(), a.bytes.begin() + a.size, b.bytes.begin());
 }
+
 void TransferCredentials(bool encode, Credentials& c, Bytes<104>& plain) {
   size_t pos = 0;
   auto field = [&](uint8_t* value, size_t size) {
@@ -34,14 +35,17 @@ void Enrollment::cancel() {
   outgoing_.size = 0;
   previous_.size = 0;
 }
+
 bool Enrollment::start(bool hub, uint64_t now, uint64_t end,
                        const Address& addr, uint8_t channel, const Packet& wire,
                        const Pin& pin) {
   cancel();
   Commission d;
   if (now >= end || end - now > 120000 || channel < 1 || channel > 14 ||
-      !Decode(wire, d) || d.step != Step::Discover || d.fields[0] != pin.length)
+      !Decode(wire, d) || d.step != Step::Discover ||
+      d.fields[0] != pin.length) {
     return false;
+  }
   device_ = d.device;
   hub_ = addr;
   channel_ = channel;
@@ -59,6 +63,7 @@ bool Enrollment::start(bool hub, uint64_t now, uint64_t end,
   deadline_ = end;
   return true;
 }
+
 bool Enrollment::select(uint64_t now, uint64_t end, const Address& device,
                         const Address& hub, const Bytes<8>& network,
                         uint8_t channel, const Packet& d, const Pin& pin) {
@@ -72,6 +77,7 @@ bool Enrollment::select(uint64_t now, uint64_t end, const Address& device,
   expected_ = Step::Invite;
   return true;
 }
+
 bool Enrollment::approve(uint64_t now, uint64_t end, const Address& hub,
                          uint8_t channel, const Packet& d, const Pin& pin,
                          const Credentials& proposed) {
@@ -98,6 +104,7 @@ bool Enrollment::approve(uint64_t now, uint64_t end, const Address& hub,
   expected_ = Step::Request;
   return true;
 }
+
 bool Enrollment::poll(uint64_t now, Packet& wire) {
   if (!active_) return false;
   if (now >= deadline_) {
@@ -109,11 +116,13 @@ bool Enrollment::poll(uint64_t now, Packet& wire) {
   wire = outgoing_;
   return true;
 }
+
 bool Enrollment::advance(uint64_t now, const Commission& m) {
   deadline_ = std::min(window_end_, now + 10000);
   next_send_ = now;
   return Encode(m, outgoing_);
 }
+
 bool Enrollment::exchangeKeys(const Packet& request) {
   constexpr char label[] = "roo_comms/v1/pair";
   Bytes<sizeof(label) - 1 + 94 + 124 + 109> transcript;
@@ -136,6 +145,7 @@ bool Enrollment::exchangeKeys(const Packet& request) {
                         reinterpret_cast<const uint8_t*>(info),
                         sizeof(info) - 1, enroll_key_.data(), 16);
 }
+
 bool Enrollment::makeEnrollment(Packet& wire) {
   Commission m{Step::Enroll, device_, nonce_};
   m.size = 136;
@@ -151,6 +161,7 @@ bool Enrollment::makeEnrollment(Packet& wire) {
   if (ok) std::copy(tag.begin(), tag.end(), wire.bytes.begin() + 148);
   return ok;
 }
+
 bool Enrollment::receive(uint64_t now, const Address& from, const Packet& wire,
                          EnrollmentStore& store, Packet& reply) {
   reply.size = 0;
@@ -160,24 +171,27 @@ bool Enrollment::receive(uint64_t now, const Address& from, const Packet& wire,
   }
   if (from != (hub_role_ ? device_ : hub_)) return false;
   Commission m;
-  if (!Decode(wire, m) || m.device != device_ || m.transaction != nonce_)
+  if (!Decode(wire, m) || m.device != device_ || m.transaction != nonce_) {
     return false;
+  }
   if (Same(wire, previous_)) {
     reply = outgoing_;
     return true;
   }
   if (m.step != expected_) return false;
   if (m.step != Step::Invite &&
-      !std::equal(hub_nonce_.begin(), hub_nonce_.end(), m.fields.begin()))
+      !std::equal(hub_nonce_.begin(), hub_nonce_.end(), m.fields.begin())) {
     return false;
+  }
   Commission next{Step::Ready, device_, nonce_};
   next.size = 48;
   if (m.step == Step::Invite) {
     if (!std::equal(hub_.begin(), hub_.end(), m.fields.begin() + 16) ||
         !std::equal(credentials_.network.id.begin(),
                     credentials_.network.id.end(), m.fields.begin() + 22) ||
-        channel_ != m.fields[30])
+        channel_ != m.fields[30]) {
       return false;
+    }
     invite_ = wire;
     std::copy_n(m.fields.begin(), 16, hub_nonce_.begin());
     next.step = Step::Request;

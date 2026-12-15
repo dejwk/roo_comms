@@ -42,9 +42,11 @@ void Wipe(void* p, size_t n) { sodium_memzero(p, n); }
 bool Equal(const uint8_t* a, const uint8_t* b, size_t n) {
   return sodium_memcmp(a, b, n) == 0;
 }
+
 bool Hash(const uint8_t* p, size_t n, Bytes<32>& out) {
   return crypto_hash_sha256(out.data(), p, n) == 0;
 }
+
 static bool Hmac(const uint8_t* key, size_t k, const uint8_t* p, size_t n,
                  Bytes<32>& out) {
   crypto_auth_hmacsha256_state ctx;
@@ -54,6 +56,7 @@ static bool Hmac(const uint8_t* key, size_t k, const uint8_t* p, size_t n,
   Wipe(&ctx, sizeof(ctx));
   return ok;
 }
+
 bool Gcm(bool seal, const Bytes<16>& key, const Bytes<12>& nonce,
          const uint8_t* aad, size_t aad_size, const uint8_t* input, size_t n,
          uint8_t* out, Bytes<16>& tag) {
@@ -74,6 +77,7 @@ bool Gcm(bool seal, const Bytes<16>& key, const Bytes<12>& nonce,
   mbedtls_gcm_free(&ctx);
   return rc == 0;
 }
+
 bool PublicKey(const Bytes<32>& seed, Bytes<32>& pub) {
   Bytes<64> secret;
   bool ok =
@@ -82,6 +86,7 @@ bool PublicKey(const Bytes<32>& seed, Bytes<32>& pub) {
   Wipe(secret.data(), secret.size());
   return ok;
 }
+
 bool Sign(const Bytes<32>& seed, const uint8_t* p, size_t n, Bytes<64>& sig) {
   Bytes<32> pub;
   Bytes<64> secret;
@@ -92,6 +97,7 @@ bool Sign(const Bytes<32>& seed, const uint8_t* p, size_t n, Bytes<64>& sig) {
   Wipe(secret.data(), secret.size());
   return ok;
 }
+
 bool Verify(const Bytes<32>& pub, const uint8_t* p, size_t n,
             const Bytes<64>& sig) {
   return sodium_init() >= 0 &&
@@ -102,13 +108,16 @@ void Wipe(void* p, size_t n) { OPENSSL_cleanse(p, n); }
 bool Equal(const uint8_t* a, const uint8_t* b, size_t n) {
   return CRYPTO_memcmp(a, b, n) == 0;
 }
+
 bool Hash(const uint8_t* p, size_t n, Bytes<32>& out) {
   return EVP_Digest(p, n, out.data(), nullptr, EVP_sha256(), nullptr) == 1;
 }
+
 static bool Hmac(const uint8_t* key, size_t k, const uint8_t* p, size_t n,
                  Bytes<32>& out) {
   return HMAC(EVP_sha256(), key, k, p, n, out.data(), nullptr) != nullptr;
 }
+
 bool Gcm(bool seal, const Bytes<16>& key, const Bytes<12>& nonce,
          const uint8_t* aad, size_t aad_size, const uint8_t* input, size_t n,
          uint8_t* out, Bytes<16>& tag) {
@@ -130,6 +139,7 @@ bool Gcm(bool seal, const Bytes<16>& key, const Bytes<12>& nonce,
   EVP_CIPHER_CTX_free(ctx);
   return ok;
 }
+
 bool PublicKey(const Bytes<32>& seed, Bytes<32>& pub) {
   EVP_PKEY* key = EVP_PKEY_new_raw_private_key(EVP_PKEY_ED25519, nullptr,
                                                seed.data(), seed.size());
@@ -140,6 +150,7 @@ bool PublicKey(const Bytes<32>& seed, Bytes<32>& pub) {
   EVP_PKEY_free(key);
   return ok;
 }
+
 bool Sign(const Bytes<32>& seed, const uint8_t* p, size_t n, Bytes<64>& sig) {
   EVP_PKEY* key = EVP_PKEY_new_raw_private_key(EVP_PKEY_ED25519, nullptr,
                                                seed.data(), seed.size());
@@ -153,6 +164,7 @@ bool Sign(const Bytes<32>& seed, const uint8_t* p, size_t n, Bytes<64>& sig) {
   EVP_PKEY_free(key);
   return ok;
 }
+
 bool Verify(const Bytes<32>& pub, const uint8_t* p, size_t n,
             const Bytes<64>& sig) {
   EVP_PKEY* key = EVP_PKEY_new_raw_public_key(EVP_PKEY_ED25519, nullptr,
@@ -169,6 +181,7 @@ bool Verify(const Bytes<32>& pub, const uint8_t* p, size_t n,
 bool Mac(const Bytes<32>& key, const uint8_t* p, size_t n, Bytes<32>& mac) {
   return Hmac(key.data(), key.size(), p, n, mac);
 }
+
 bool Derive(const uint8_t* secret, size_t secret_size, const uint8_t* salt,
             size_t salt_size, const uint8_t* info, size_t info_size,
             uint8_t* out, size_t out_size) {

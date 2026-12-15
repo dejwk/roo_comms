@@ -26,8 +26,9 @@ PairingMemory pairing_memory{};
 LocalPairing pairing(ROO_PAIRING_BUTTON, pairing_memory);
 
 EspNowLink radio_link;
-PreferenceBlobs primary("roo-v1-device"), alternate("roo-v1-device-b"),
-    heads("roo-v1-device-h");
+PreferenceBlobs primary("roo-v1-device");
+PreferenceBlobs alternate("roo-v1-device-b");
+PreferenceBlobs heads("roo-v1-device-h");
 WitnessedBlobs blobs(primary, alternate, heads);
 Registry registry(blobs);
 class Events : public StationEvents {
@@ -42,8 +43,9 @@ void setup() {
   Serial.begin(115200);
   pairing.begin(blobs);
   if (!radio_link.begin() ||
-      registry.load(false, Registry::Source::CurrentInstallation) != Read::Ok)
+      registry.load(false, Registry::Source::CurrentInstallation) != Read::Ok) {
     return;
+  }
   descriptor.mutable_sensor()->set_temperature_probe_count(1);
   descriptor.mutable_sensor()->set_has_aht20(true);
   descriptor.mutable_sensor()->set_has_bmp280(true);
@@ -63,6 +65,7 @@ void setup() {
       "Press again to "
       "cancel.");
 }
+
 void loop() {
   if (device == nullptr) {
     delay(10);
@@ -104,8 +107,9 @@ void loop() {
     Serial.printf("%u,%s,%lu\n", sent, outcome,
                   static_cast<unsigned long>(now - started));
     waiting = false;
-    if (sent == 1000 || endpoint->status() == Status::PairingLost)
+    if (sent == 1000 || endpoint->status() == Status::PairingLost) {
       running = false;
+    }
   }
   if (running && !waiting && now >= next_send && !device->pairing()) {
     State msg;
