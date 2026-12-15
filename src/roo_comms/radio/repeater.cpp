@@ -21,7 +21,7 @@ bool Repeater::receive(uint64_t now, const Packet& p) {
     if (seen_[i].digest != digest) continue;
     for (auto& q : queued_)
       if (q.packet.size != 0 && q.entry == i &&
-          (q.packet.bytes[5] & 15) > h.hop) {
+          (q.packet.bytes[2] & 15) > h.hop) {
         q.packet = p;
         break;
       }

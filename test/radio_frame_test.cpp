@@ -7,24 +7,6 @@
 namespace roo_comms {
 namespace radio {
 namespace {
-const char* const request_wire[] = {
-    "524f4f430100010100000000000000000000005146d0342e6759931d223675589f09f457e4"
-    "2f4d77b1982e64dd78",
-    "524f4f430100030000000000000000000000005160045bfe44ea644e71d591932b3f369ced"
-    "1902f6f795f9f1f9db",
-    "524f4f4301000500000000000000000000000051a12ed71192180b458b14115234acb22a79"
-    "5b4cfae05be302"};
-const char* const reply_wire[] = {
-    "524f4f4301000200000000000000000000000007f232ad0077e16264d3b398a87cf2983dd1"
-    "e64c39c16df119",
-    "524f4f4301000400000000000000000000000007bb132bd8b418ecb642691edf2827121495"
-    "55de550af00cdc47fc",
-    "524f4f4301000200000000000000000000000007097f981d47449ca30377c0005ef5fe4111"
-    "96d81d03afac66"};
-const char* const absence_wire =
-    "524f4f430100060000000000000000000000005167aafd6eac48232a9d1c8019f2c6ac617a"
-    "ed8258e0fd1360c5f9a9b5b177562ebe423518c01cd92befd4aa5d63dd82d79d3385186d8a"
-    "611a05b63023129f2500de597fb984dc0b3e";
 std::string Hex(const Packet& p) {
   constexpr char digits[] = "0123456789abcdef";
   std::string result;
@@ -34,83 +16,81 @@ std::string Hex(const Packet& p) {
   }
   return result;
 }
-// Verifies independent wire fixtures including nonce, response binding, both
-// tags and signature.
+// Verifies the independently specified probe, rotation offer and both tags.
 TEST(RadioFrame, WireFixtures) {
-  Network n{};
-  Member m{};
+  Network n;
+  Member m;
+  for (unsigned i = 0; i < 8; ++i) {
+    n.id[i] = i;
+    m.id[i] = 8 + i;
+  }
+  Bytes<40> offer{};
+  for (unsigned i = 0; i < 32; ++i) {
+    m.root[i] = 16 + i;
+    n.forwarding[i] = 48 + i;
+    offer[8 + i] = 80 + i;
+  }
+  Header h{Kind::MembershipProbe, 0, 0, false, m.id, 0xffff0000};
+  Packet p;
+  ASSERT_TRUE(Seal(n, m, h, nullptr, 0, nullptr, p));
+  EXPECT_EQ(Hex(p),
+            "52c1000308090a0b0c0d0e0f97a2689664ddb2344f372337e9b88f709caef58d64"
+            "a590483fda119f");
+  Bytes<16> digest;
+  ASSERT_TRUE(Fingerprint(n, p, digest));
+  Packet reply;
+  Header response{Kind::Recognized, 0, 0, false, m.id, 42};
+  ASSERT_TRUE(Seal(n, m, response, offer.data(), 40, &digest, reply));
+  EXPECT_EQ(Hex(reply),
+            "52c1000408090a0b0c0d0e0f79a84d221fe376e1be1fe4f4fd12c6c4fef32f0c23"
+            "2116b5524e60da7d92a1748ac00682b974ffc45790d87a7608ba84510aad0f9574"
+            "050320a2bcc7c6efb40468cde0ba");
+  Bytes<208> body;
+  Header parsed;
+  for (int hop = 0; hop <= 3; ++hop) {
+    ASSERT_TRUE(Open(n, m, reply, &digest, parsed, body));
+    ASSERT_EQ(parsed.sequence, 42u);
+    ASSERT_TRUE(Open(n, m, p, nullptr, parsed, body));
+    EXPECT_EQ(parsed.sequence, h.sequence);
+    EXPECT_EQ(Forward(n, p), hop < 3);
+    EXPECT_EQ(Forward(n, reply), hop < 3);
+  }
   Bytes<32> seed{};
   Bytes<32> pub;
   ASSERT_TRUE(crypto::PublicKey(seed, pub));
-  const uint8_t bodies[][2] = {{0x2a, 0}, {0x32, 0}, {0, 0}};
-  const Kind kinds[] = {Kind::Notification, Kind::RelayRequest, Kind::Probe};
-  for (int i = 0; i < 3; ++i) {
-    Header h{kinds[i], 0, 0, i == 0, m.id, 81};
-    Packet req;
-    ASSERT_TRUE(Seal(n, m, h, bodies[i], i == 2 ? 0 : 2, nullptr, req));
-    EXPECT_EQ(Hex(req), request_wire[i]);
-    Bytes<16> digest;
-    ASSERT_TRUE(Fingerprint(n, req, digest));
-    Bytes<206> plain;
-    Header parsed;
-    ASSERT_TRUE(Open(n, m, req, nullptr, parsed, plain));
-    if (i < 2) {
-      EXPECT_EQ(plain[0], bodies[i][0]);
-    }
-    Packet reply;
-    const uint8_t state[] = {0x3a, 0};
-    h.kind = i == 1 ? Kind::RelayResult : Kind::Recognized;
-    h.check = false;
-    h.sequence = 7;
-    ASSERT_TRUE(Seal(n, m, h, state, i == 1 ? 2 : 0, &digest, reply));
-    EXPECT_EQ(Hex(reply), reply_wire[i]);
-    for (int hop = 1; hop <= 3; ++hop) {
-      ASSERT_TRUE(Forward(n, req));
-      Bytes<16> via;
-      ASSERT_TRUE(Fingerprint(n, req, via));
-      EXPECT_EQ(via, digest);
-      ASSERT_TRUE(Forward(n, reply));
-      ASSERT_TRUE(Open(n, m, reply, &via, parsed, plain));
-    }
-    EXPECT_FALSE(Forward(n, req));
-    EXPECT_FALSE(Forward(n, reply));
-    if (i == 2) {
-      Packet absent;
-      ASSERT_TRUE(SignAbsence(n, seed, req, absent));
-      EXPECT_EQ(Hex(absent), absence_wire);
-      ASSERT_TRUE(VerifyAbsence(n, pub, absent, m.id, 81, 0, digest));
-      digest[0] ^= 1;
-      EXPECT_FALSE(VerifyAbsence(n, pub, absent, m.id, 81, 0, digest));
-    } else {
-      digest[0] ^= 1;
-    }
-    EXPECT_FALSE(Open(n, m, reply, &digest, parsed, plain));
-  }
+  ASSERT_TRUE(SignAbsence(n, seed, p, reply));
+  ASSERT_TRUE(Inspect(n, p, parsed));
+  EXPECT_TRUE(VerifyAbsence(n, pub, reply, m.id, parsed.sequence, 0, digest));
+  digest[0] ^= 1;
+  EXPECT_FALSE(VerifyAbsence(n, pub, reply, m.id, parsed.sequence, 0, digest));
 }
-// Verifies the two nibbles, payload boundary and authentication of immutable
-// bytes.
+
+// Verifies both packed bytes exhaustively after recomputing the group tag.
 TEST(RadioFrame, BoundsAndIntegrity) {
   Network n{};
   Member m{};
   Packet p;
-  Bytes<207> body{};
-  Header h{Kind::RelayRequest, 0, 0, false, m.id, 1};
-  ASSERT_FALSE(Seal(n, m, h, body.data(), 207, nullptr, p));
-  ASSERT_TRUE(Seal(n, m, h, body.data(), 206, nullptr, p));
-  EXPECT_EQ(p.size, 250u);
-  for (unsigned packed = 0; packed < 256; ++packed) {
-    Packet changed = p;
-    changed.bytes[5] = packed;
-    Bytes<250> input{};
-    std::copy_n(changed.bytes.begin(), 242, input.begin() + 8);
-    Bytes<32> tag;
-    ASSERT_TRUE(crypto::Mac(n.forwarding, input.data(), input.size(), tag));
-    std::copy_n(tag.begin(), 8, changed.bytes.begin() + 242);
-    Header parsed;
-    EXPECT_EQ(Inspect(n, changed, parsed),
-              (packed >> 4) <= 2 && (packed & 15) <= 3);
-    Bytes<206> out;
-    EXPECT_EQ(Open(n, m, changed, nullptr, parsed, out), packed <= 3);
+  Bytes<208> body{};
+  Header h{Kind::Command, 0, 0, false, m.id, 1};
+  ASSERT_FALSE(Seal(n, m, h, body.data(), 209, nullptr, p));
+  ASSERT_TRUE(Seal(n, m, h, body.data(), 208, nullptr, p));
+  EXPECT_EQ(p.size, 248u);
+  for (size_t index : {2, 3}) {
+    for (unsigned packed = 0; packed < 256; ++packed) {
+      Packet changed = p;
+      changed.bytes[index] = packed;
+      Bytes<248> input{};
+      std::copy_n(changed.bytes.begin(), 240, input.begin() + 8);
+      Bytes<32> tag;
+      ASSERT_TRUE(crypto::Mac(n.forwarding, input.data(), input.size(), tag));
+      std::copy_n(tag.begin(), 8, changed.bytes.begin() + 240);
+      Header parsed;
+      EXPECT_EQ(Inspect(n, changed, parsed),
+                index == 2 ? (packed >> 4) <= 2 && (packed & 15) <= 3
+                           : packed == 1 || (packed & 63) == 2);
+      EXPECT_EQ(Open(n, m, changed, nullptr, parsed, body),
+                index == 2 ? packed <= 3 : packed == 1);
+    }
   }
 }
 }  // namespace

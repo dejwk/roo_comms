@@ -25,9 +25,28 @@ class StationEvents {
   /// Presents the MAC, descriptor, and replacement status for explicit
   /// approval.
   virtual void candidate(const Address&, const Descriptor&, bool) {}
-  /// Reports accepted sensor data or a completed relay query to the
-  /// application.
-  virtual void data(const Address&, const Data&) {}
+  /// Reports a new supported snapshot. A null acknowledgment indicates a
+  /// sensor.
+  virtual void state(const Address&, uint32_t sequence, const uint32_t* ack_id,
+                     const PowerState&, const State&) {}
+
+  /// Samples common power information for a local State.
+  virtual PowerState powerState() { return {}; }
+
+  /// Supplies available meter readings before the endpoint sets the switch.
+  virtual void plugMeasurements(roo::comms::SmartPlugState&) {}
+
+  /// Receives each committed power observation, including from unknown roles.
+  virtual void powerStateReceived(const Address&, uint32_t generation,
+                                  uint32_t sequence, const PowerState&) {}
+
+  /// Reports one result with the remaining goal mask and any mismatched bits.
+  virtual void commandFinished(const Address&, uint32_t id, Outcome,
+                               uint32_t remaining, uint32_t different) {}
+
+  /// Receives authenticated UTC, local monotonic receipt time and elapsed
+  /// milliseconds.
+  virtual void hubTime(uint64_t utc, uint64_t received_at, uint64_t elapsed) {}
   /// Applies and, on restart, reconciles the local relay output state.
   virtual bool apply(uint32_t) { return false; }
   /// Reports that credentials were installed.
@@ -67,13 +86,17 @@ class Station {
   void receive(uint64_t now, uint64_t utc, const Address& source,
                const Address& dest, uint8_t channel, const Packet& packet);
   /// Publishes an enrolled device's fresh reading immediately.
-  bool report(uint64_t now, const Data& data, Check check = Check::IfDue,
-              uint16_t budget_ms = 550);
+  bool publishState(uint64_t now, const State& data, Check check = Check::IfDue,
+                    uint16_t budget_ms = 550);
+  /// Persists an actuator target and sends fresh State.
+  bool setLocalOutputs(uint64_t now, uint32_t outputs,
+                       Check mode = Check::IfDue);
+
   /// Initiates a standalone membership check.
   bool probe(uint64_t now, uint16_t budget_ms = 550);
-  /// Issues a serialized hub command to the enrolled station @p device.
-  bool command(uint64_t now, const Address& device, const Data& message,
-               uint16_t budget_ms = 550);
+  /// Returns the assigned Command ID for @p device or zero on local failure.
+  uint32_t command(uint64_t now, const Address& device, const Command& message,
+                   uint16_t budget_ms = 550);
   /// Exposes operation status and last recognition time for the specified
   /// device.
   const Endpoint* endpoint(const Address& device) const;

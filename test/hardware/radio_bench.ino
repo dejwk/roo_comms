@@ -11,19 +11,16 @@ namespace {
 EspNowLink radio;
 struct BenchLink : Link {
   unsigned transmissions = 0;
-  uint32_t last_sequence = 0;
+
   bool last_checked = false;
   Address address() const override { return radio.address(); }
   bool tune(uint8_t ch) override { return radio.tune(ch); }
   bool send(const Address& target, const Packet& p) override {
     bool ok = radio.send(target, p);
-    if (ok && p.bytes[3] == 'C') {
+    if (ok && p.bytes[1] == 0xc1) {
       ++transmissions;
-      if (p.bytes[6] == unsigned(Kind::Notification)) {
-        last_checked = p.bytes[7] != 0;
-        last_sequence = 0;
-        for (unsigned i = 16; i < 20; ++i)
-          last_sequence = (last_sequence << 8) | p.bytes[i];
+      if ((p.bytes[3] & 63) == unsigned(Kind::State)) {
+        last_checked = (p.bytes[3] & 64) != 0;
       }
     }
     return ok;
@@ -36,7 +33,10 @@ struct Events : StationEvents {
     pending = mac;
     Serial.println("CANDIDATE");
   }
-  void data(const Address&, const Data&) override { ++delivered; }
+  void state(const Address&, uint32_t, const uint32_t*, const PowerState&,
+             const State&) override {
+    ++delivered;
+  }
   void enrolled(const Address&) override { Serial.println("ENROLLED"); }
 } events;
 PreferenceBlobs primary("radio-bench"), alternate("radio-bench-b"),
@@ -73,14 +73,14 @@ unsigned remaining = 0;
 uint64_t start_ms = 0, next_ms = 0;
 char line[64];
 unsigned pos = 0;
-Data sample() {
-  Data d;
-  auto* s = d.mutable_environmental_sensor_readings();
-  s->set_generic_temperature_celsius(20);
-  s->mutable_aht20()->set_temperature_celsius(21);
-  s->mutable_aht20()->set_humidity_percent(50);
-  s->mutable_bmp280()->set_temperature_celsius(22);
-  s->mutable_bmp280()->set_pressure_pa(100000);
+State sample() {
+  State d;
+  auto* s = d.mutable_sensor()->set_temperature_probe_count(1);
+  s->add_probe_temperatures_celsius(20);
+  s->set_aht20_temperature_celsius(21);
+  s->set_aht20_humidity_percent(50);
+  s->set_bmp280_temperature_celsius(22);
+  s->set_bmp280_pressure_pa(100000);
   return d;
 }
 bool command(char* cmd, uint64_t now) {
@@ -94,6 +94,7 @@ bool command(char* cmd, uint64_t now) {
     if (!strcmp(cmd, "repeater"))
       role.mutable_repeater();
     else {
+      role.mutable_sensor()->set_temperature_probe_count(1);
       role.mutable_sensor()->set_has_aht20(true);
       role.mutable_sensor()->set_has_bmp280(true);
     }
@@ -180,7 +181,7 @@ void loop() {
     EspNowLink::Received r;
     for (unsigned i = 0; i < 8 && radio.receive(r); ++i) {
       // Ignore the direct copy at the two endpoints on a forced relay path.
-      if (via && r.packet.bytes[3] == 'C' && (r.packet.bytes[5] & 15) == 0)
+      if (via && r.packet.bytes[1] == 0xc1 && (r.packet.bytes[2] & 15) == 0)
         continue;
       station->receive(now, 0, r.source, r.dest, r.channel, r.packet);
     }
@@ -189,7 +190,7 @@ void loop() {
     if (sleep_run && ep) {
       if (!sleep_sent) {
         sent_at = now;
-        sleep_sent = station->report(
+        sleep_sent = station->publishState(
             now, sample(), wakes_left == 14 ? Check::Now : Check::IfDue);
         if (!sleep_sent) {
           Serial.println("SLEEP_ERROR");
@@ -197,7 +198,7 @@ void loop() {
         }
       } else if (now - sent_at >= 50 && ep->status() != Status::Pending) {
         Serial.printf("WAKE,%u,%lu,%u,%u,%u\n", wakes_left,
-                      (unsigned long)bench_link.last_sequence,
+                      (unsigned long)ep->sleepSchedule(now).cursor,
                       bench_link.last_checked, counters.saves,
                       unsigned(ep->status()));
         if (--wakes_left == 0) {
@@ -222,7 +223,7 @@ void loop() {
       --remaining;
       start_ms = now;
       next_ms = now + 120;
-      measuring = station->report(now, sample(), Check::Now);
+      measuring = station->publishState(now, sample(), Check::Now);
       if (!measuring) {
         Serial.println("ROW,5,0");
         if (!remaining) Serial.println("DONE");

@@ -10,7 +10,7 @@ TEST(Repeater, BranchAndChain) {
   Network n{};
   Member m{};
   Packet p, a, b, c, unused;
-  Header h{Kind::Probe, 0, 1, false, m.id, 7};
+  Header h{Kind::MembershipProbe, 0, 1, false, m.id, 7};
   ASSERT_TRUE(Seal(n, m, h, nullptr, 0, nullptr, p));
   Repeater left(n), right(n), shed(n), door(n);
   ASSERT_TRUE(left.receive(0, p));
@@ -23,13 +23,13 @@ TEST(Repeater, BranchAndChain) {
   ASSERT_TRUE(shed.poll(30, b));
   ASSERT_TRUE(door.receive(30, b));
   ASSERT_TRUE(door.poll(45, c));
-  EXPECT_EQ(c.bytes[5], 0x13);
+  EXPECT_EQ(c.bytes[2], 0x13);
   Repeater next(n);
   EXPECT_FALSE(next.receive(45, c));
   ASSERT_TRUE(next.receive(46, b));
   EXPECT_FALSE(next.receive(47, p));
   ASSERT_TRUE(next.poll(75, c));
-  EXPECT_EQ(c.bytes[5], 0x11);
+  EXPECT_EQ(c.bytes[2], 0x11);
   EXPECT_FALSE(next.receive(90, p));
   EXPECT_FALSE(next.poll(100, unused));
 }
@@ -42,7 +42,7 @@ TEST(Repeater, Budgets) {
   uint32_t seq = 0;
   for (int batch = 0; batch < 5; ++batch) {
     for (int i = 0; i < 9; ++i) {
-      Header h{Kind::Probe, 0, 0, false, m.id, ++seq};
+      Header h{Kind::MembershipProbe, 0, 0, false, m.id, ++seq};
       ASSERT_TRUE(Seal(n, m, h, nullptr, 0, nullptr, p));
       EXPECT_EQ(r.receive(20 * batch, p), i < 8);
     }

@@ -30,7 +30,24 @@ struct Station::Peer : JournalStore, Delivery {
         endpoint(station.hub_, entry.credentials, role, j, *this, *this,
                  station.check_interval_ms_) {}
   bool save(const Journal& j) override { return registry.save(pairing, j); }
-  void deliver(const Data& d) override { events.data(mac, d); }
+  void deliver(uint32_t id, const Snapshot& s) override {
+    events.state(mac, id, s.has_ack ? &s.ack_id : nullptr, s.power, s.state);
+  }
+  PowerState powerState() override { return events.powerState(); }
+  void plugMeasurements(roo::comms::SmartPlugState& s) override {
+    events.plugMeasurements(s);
+  }
+  void powerStateReceived(uint32_t gen, uint32_t id,
+                          const PowerState& power) override {
+    events.powerStateReceived(mac, gen, id, power);
+  }
+  void commandFinished(uint32_t id, Outcome result, uint32_t remaining,
+                       uint32_t different) override {
+    events.commandFinished(mac, id, result, remaining, different);
+  }
+  void hubTime(uint64_t utc, uint64_t now, uint64_t elapsed) override {
+    events.hubTime(utc, now, elapsed);
+  }
   bool apply(uint32_t state) override { return events.apply(state); }
 };
 struct Station::Attempt : EnrollmentStore {
@@ -330,14 +347,14 @@ void Station::receive(uint64_t now, uint64_t utc, const Address& from,
     commission(now, utc, from, dest, channel, p, m);
     return;
   }
-  if (dest != kBroadcast || p.size < 44 || p.size > 250) return;
+  if (dest != kBroadcast || p.size < 40 || p.size > 248) return;
   if (!hub_ && (registry_.entries().empty() ||
                 channel != registry_.entries()[0].channel))
     return;
   if (hub_ && channel != registry_.identity().channel) return;
   if (repeater_ != nullptr) repeater_->receive(now, p);
   Bytes<8> id;
-  std::copy_n(p.bytes.begin() + 8, 8, id.begin());
+  std::copy_n(p.bytes.begin() + 4, 8, id.begin());
   const Entry* e = registry_.find(id);
   Packet out;
   if (e == nullptr) {
@@ -348,7 +365,7 @@ void Station::receive(uint64_t now, uint64_t utc, const Address& from,
   }
   auto* peer = lookup(e->device);
   if (peer == nullptr) return;
-  if (peer->endpoint.receive(now, p, out)) sendEndpoint(*peer, out);
+  if (peer->endpoint.receive(now, p, out, utc)) sendEndpoint(*peer, out);
   if (peer->endpoint.status() == Status::PairingLost) repeater_.reset();
 }
 void Station::poll(uint64_t now) {
@@ -371,26 +388,35 @@ void Station::poll(uint64_t now) {
   while (repeater_ != nullptr && repeater_->poll(now, out))
     link_.send(kBroadcast, out);
 }
-bool Station::report(uint64_t now, const Data& msg, Check check,
-                     uint16_t budget_ms) {
+bool Station::publishState(uint64_t now, const State& msg, Check check,
+                           uint16_t budget_ms) {
   auto* p = lookup(own_);
   Packet out;
   return registry_.ready() && p != nullptr &&
-         p->endpoint.report(now, msg, check, out, budget_ms) &&
+         p->endpoint.publishState(now, msg, check, out, budget_ms) &&
          sendEndpoint(*p, out);
 }
+bool Station::setLocalOutputs(uint64_t now, uint32_t outputs, Check mode) {
+  auto* p = lookup(own_);
+  Packet out;
+  return registry_.ready() && p != nullptr &&
+         p->endpoint.setLocalOutputs(now, outputs, mode, out) &&
+         sendEndpoint(*p, out);
+}
+
 bool Station::probe(uint64_t now, uint16_t budget_ms) {
   auto* p = lookup(own_);
   Packet out;
   return registry_.ready() && p != nullptr &&
          p->endpoint.probe(now, out, budget_ms) && sendEndpoint(*p, out);
 }
-bool Station::command(uint64_t now, const Address& device, const Data& msg,
-                      uint16_t budget_ms) {
+uint32_t Station::command(uint64_t now, const Address& device,
+                          const Command& msg, uint16_t budget_ms) {
   auto* p = lookup(device);
   Packet out;
-  return registry_.ready() && p != nullptr &&
-         p->endpoint.command(now, msg, out, budget_ms) && sendEndpoint(*p, out);
+  if (!registry_.ready() || p == nullptr) return 0;
+  uint32_t id = p->endpoint.command(now, msg, out, budget_ms);
+  return id != 0 && sendEndpoint(*p, out) ? id : 0;
 }
 void Station::resumeChecks(uint64_t now, uint64_t asleep_ms,
                            SleepSchedule& retained) {

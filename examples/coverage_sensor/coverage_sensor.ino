@@ -37,6 +37,7 @@ void setup() {
   if (!radio_link.begin() ||
       registry.load(false, Registry::Source::CurrentInstallation) != Read::Ok)
     return;
+  descriptor.mutable_sensor()->set_temperature_probe_count(1);
   descriptor.mutable_sensor()->set_has_aht20(true);
   descriptor.mutable_sensor()->set_has_bmp280(true);
   device = std::make_unique<Station>(false, registry, radio_link, events,
@@ -117,17 +118,17 @@ void loop() {
       running = false;
   }
   if (running && !waiting && now >= next_send && !device->pairing()) {
-    Data msg;
-    auto* sample = msg.mutable_environmental_sensor_readings();
-    sample->set_generic_temperature_celsius(20);
-    sample->mutable_aht20()->set_temperature_celsius(20);
-    sample->mutable_aht20()->set_humidity_percent(50);
-    sample->mutable_bmp280()->set_temperature_celsius(20);
-    sample->mutable_bmp280()->set_pressure_pa(100000);
+    State msg;
+    auto* sample = msg.mutable_sensor();
+    sample->add_probe_temperatures_celsius(20);
+    sample->set_aht20_temperature_celsius(20);
+    sample->set_aht20_humidity_percent(50);
+    sample->set_bmp280_temperature_celsius(20);
+    sample->set_bmp280_pressure_pa(100000);
     ++sent;
     started = now;
     next_send = now + 1000;
-    waiting = device->report(now, msg, Check::Now, ROO_CHECK_BUDGET_MS);
+    waiting = device->publishState(now, msg, Check::Now, ROO_CHECK_BUDGET_MS);
     if (!waiting) {
       Serial.printf("%u,local_error,0\n", sent);
       if (sent == 1000) running = false;

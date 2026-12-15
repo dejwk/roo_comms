@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstring>
 #if defined(ESP_PLATFORM) && !defined(ROO_TESTING)
+#include <mbedtls/aes.h>
 #include <mbedtls/gcm.h>
 #include <sodium.h>
 #else
@@ -14,6 +15,28 @@
 namespace roo_comms {
 namespace radio {
 namespace crypto {
+bool SampleMask(const Bytes<16>& key, const uint8_t* sample, Bytes<16>& mask) {
+#if defined(ESP_PLATFORM) && !defined(ROO_TESTING)
+  mbedtls_aes_context ctx;
+  mbedtls_aes_init(&ctx);
+  bool ok = mbedtls_aes_setkey_enc(&ctx, key.data(), 128) == 0 &&
+            mbedtls_aes_crypt_ecb(&ctx, MBEDTLS_AES_ENCRYPT, sample,
+                                  mask.data()) == 0;
+  mbedtls_aes_free(&ctx);
+#else
+  EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
+  int length = 0;
+  bool ok = ctx != nullptr &&
+            EVP_EncryptInit_ex(ctx, EVP_aes_128_ecb(), nullptr, key.data(),
+                               nullptr) == 1 &&
+            EVP_CIPHER_CTX_set_padding(ctx, 0) == 1 &&
+            EVP_EncryptUpdate(ctx, mask.data(), &length, sample, 16) == 1 &&
+            length == 16;
+  EVP_CIPHER_CTX_free(ctx);
+#endif
+  return ok;
+}
+
 #if defined(ESP_PLATFORM) && !defined(ROO_TESTING)
 void Wipe(void* p, size_t n) { sodium_memzero(p, n); }
 bool Equal(const uint8_t* a, const uint8_t* b, size_t n) {

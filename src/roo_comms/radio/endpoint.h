@@ -1,18 +1,24 @@
 #pragma once
-#include "comms.pb.h"
+#include <memory>
+
+#include "codec.h"
 #include "enrollment.h"
 namespace roo_comms {
 namespace radio {
-using Descriptor = roo::comms::PairingDescriptor;
-using Data = roo::comms::DataMessage;
 /// Replay and application state stored atomically for one pairing.
 struct Journal {
-  uint32_t reserved[6]{};
-  uint32_t accepted[6]{};
-  uint32_t last_checked_notification = 0;
+  uint32_t reserved = 0;
+  uint32_t last_state = 0;
+  uint32_t last_checked = 0;
+  uint32_t last_probe = 0;
+  uint32_t ack_id = 0;
   uint32_t outputs = 0;
   uint8_t lost = 0;
 };
+
+/// Result of a tracked read or remaining output goal.
+enum class Outcome { Satisfied, Mismatch, Superseded, Unconfirmed, LocalError };
+
 /// Saves one complete journal atomically under the currently enrolled
 /// credentials.
 class JournalStore {
@@ -29,7 +35,7 @@ enum class Status {
   PairingLost,
   Unconfirmed,
   LocalError,
-  RelayCompleted
+  CommandCompleted
 };
 enum class Check { None, IfDue, Now };
 
@@ -51,8 +57,26 @@ struct SleepSchedule {
 class Delivery {
  public:
   virtual ~Delivery() = default;
-  /// Receives a freshly authenticated notification or the result of a command.
-  virtual void deliver(const Data& message) = 0;
+  /// Receives each newly committed snapshot, including its common fields.
+  virtual void deliver(uint32_t sequence, const Snapshot& sample) {}
+
+  /// Supplies a previously sampled power reading for the local terminal.
+  virtual PowerState powerState() { return {}; }
+
+  /// Adds available meter readings. The endpoint supplies the switch value.
+  virtual void plugMeasurements(roo::comms::SmartPlugState& state) {}
+
+  /// Reports a committed power sample, including on unsupported terminals.
+  virtual void powerStateReceived(uint32_t generation, uint32_t sequence,
+                                  const PowerState& power) {}
+
+  /// Reports the outcome and remaining and mismatched port masks once per ID.
+  virtual void commandFinished(uint32_t id, Outcome outcome, uint32_t remaining,
+                               uint32_t different) {}
+
+  /// Reports a nonzero UTC sample with its monotonic arrival and round trip.
+  virtual void hubTime(uint64_t utc, uint64_t received_at, uint64_t elapsed) {}
+
   /// Applies the durable relay target. False leaves the command eligible for
   /// reconciliation on retry.
   virtual bool apply(uint32_t outputs) = 0;
@@ -64,10 +88,16 @@ class Endpoint {
   /// Restores credentials and durable counters. The supplied store and sink
   /// must outlive the endpoint. Set @p check_interval_ms to zero to disable
   /// scheduled checks while keeping explicit requests available.
+  Endpoint(bool hub, const Credentials& credentials, const Profile& profile,
+           const Journal& restored, JournalStore& store, Delivery& sink,
+           uint32_t check_interval_ms = kDefaultCheckIntervalMs);
+  /// Constructs a known role without optional power reporting.
   Endpoint(bool hub, const Credentials& credentials,
            const Descriptor& descriptor, const Journal& restored,
            JournalStore& store, Delivery& sink,
            uint32_t check_interval_ms = kDefaultCheckIntervalMs);
+  ~Endpoint();
+
   Endpoint(const Endpoint&) = delete;
   Endpoint& operator=(const Endpoint&) = delete;
   /// Restores the saved output target on a relay after reboot.
@@ -78,23 +108,29 @@ class Endpoint {
 
   /// Publishes a fresh sample immediately, optionally requesting membership
   /// confirmation.
-  bool report(uint64_t now, const Data& message, Check check, Packet& out,
-              uint16_t budget_ms = 550);
+  bool publishState(uint64_t now, const State& message, Check check,
+                    Packet& out, uint16_t budget_ms = 550);
+  /// Persists an actuator target and publishes it with the unchanged Command
+  /// cursor.
+  bool setLocalOutputs(uint64_t now, uint32_t outputs, Check check,
+                       Packet& out);
+
   /// Opens a standalone device membership check.
   bool probe(uint64_t now, Packet& out, uint16_t budget_ms = 550);
-  /// Starts a hub read or write for an actuator.
-  bool command(uint64_t now, const Data& request, Packet& out,
-               uint16_t budget_ms = 550);
+  /// Starts a hub read or write, returning the assigned ID or zero on failure.
+  uint32_t command(uint64_t now, const Command& request, Packet& out,
+                   uint16_t budget_ms = 550);
   /// Services retry times and deadlines. True supplies a packet to broadcast.
   bool poll(uint64_t now, Packet& out);
   /// Authenticates incoming data, commits accepted state, and optionally emits
   /// a reply.
-  bool receive(uint64_t now, const Packet& packet, Packet& reply);
+  bool receive(uint64_t now, const Packet& packet, Packet& reply,
+               uint64_t utc = 0);
   /// Reports the current or most recently completed operation.
   Status status() const { return status_; }
   /// Monotonic time of the last positive membership check in this boot.
   uint64_t recognizedAt() const { return recognized_at_; }
-  /// Captures the notification cursor and check interval immediately before
+  /// Captures the sender cursor and check interval immediately before
   /// sleep.
   SleepSchedule sleepSchedule(uint64_t now) const;
 
@@ -107,23 +143,37 @@ class Endpoint {
 
  private:
   bool persist(const Journal& next);
-  bool next(Kind kind, uint32_t& number);
-  bool begin(uint64_t now, Kind kind, const uint8_t* body, size_t size,
-             Packet& out, uint16_t budget_ms = 550);
-  bool transmit(uint8_t attempt, Packet& out);
-  bool complete(uint64_t now, const Packet& packet, const Header& h);
-  bool allowed(Kind kind, const Data& msg) const;
-  bool ack(const Header& request, const Bytes<16>& digest, const Data* result,
-           Packet& reply);
+  struct Goal {
+    uint64_t start = 0;
+    uint32_t id = 0;
+    uint16_t budget = 0;
+    uint8_t remaining = 0;
+    uint32_t desired = 0;
+    uint8_t attempts = 0;
+    uint32_t wire = 0;
+  };
+  bool next(uint32_t& number);
+  bool sendCommand(Goal& goal, Packet& out);
+  void finish(Goal& goal, Outcome outcome, uint32_t different = 0);
+  void expire(uint64_t now);
+  void resolve(const Snapshot& sample);
+  bool check(uint64_t now, Packet& out);
+  bool remember(uint64_t now, const Packet& out);
+  bool complete(uint64_t now, const Packet& packet, Header h);
+  bool acceptCommand(uint64_t now, const Header& h, const Body& body,
+                     size_t size, Packet& reply);
+  bool acceptReport(uint64_t now, const Header& h, const Body& body,
+                    const Packet& p, Packet& reply, uint64_t utc);
+  bool duplicate(const Header& h, uint64_t now);
   bool applied_ = false;
   bool hub_;
   Credentials credentials_;
   MemberCipher cipher_;
-  Descriptor descriptor_;
+  Profile profile_;
   Journal journal_;
   JournalStore& store_;
   Delivery& sink_;
-  uint32_t cursor_[6]{};
+  uint32_t cursor_ = 0;
   bool can_resume_ = true;
   bool failed_ = false;
   uint32_t check_interval_ms_;
@@ -131,14 +181,19 @@ class Endpoint {
   uint8_t signature_checks_ = 0;
   uint64_t recognized_at_ = 0;
   Status status_ = Status::Idle;
-  Kind pending_ = Kind::Probe;
+  Kind pending_ = Kind::MembershipProbe;
   uint32_t sequence_ = 0;
   uint64_t start_ = 0;
   uint16_t budget_ms_ = 550;
   uint8_t attempts_ = 0;
-  Bytes<16> digests_[3]{};
-  Bytes<12> retry_body_{};
-  size_t retry_size_ = 0;
+  struct Attempt {
+    Bytes<16> digest{};
+    uint32_t wire = 0;
+    uint64_t sent = 0;
+  };
+  Attempt attempts_sent_[3]{};
+  std::unique_ptr<Goal[]> goals_;
+  size_t capacity_ = 0;
   struct ReplyHistory {
     uint32_t sequence = 0;
     uint64_t last[3]{};

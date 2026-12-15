@@ -53,7 +53,7 @@ void setup() {
   if (!radio_link.begin() ||
       registry.load(false, Registry::Source::CurrentInstallation) != Read::Ok)
     return;
-  descriptor.mutable_sensor();
+  descriptor.mutable_sensor()->set_temperature_probe_count(1);
   device = std::make_unique<Station>(false, registry, radio_link, events,
                                      radio_link.first(), radio_link.count());
   if (!device->begin()) {
@@ -108,10 +108,10 @@ void loop() {
       endpoint->status() != Status::PairingLost) {
     if (!sent) {
       // Replace the synthetic temperature with the physical sensor's sample.
-      Data reading;
-      reading.mutable_environmental_sensor_readings()
-          ->set_generic_temperature_celsius(20);
-      sent = device->report(now, reading, Check::IfDue, ROO_CHECK_BUDGET_MS);
+      State reading;
+      reading.mutable_sensor()->add_probe_temperatures_celsius(20);
+      sent =
+          device->publishState(now, reading, Check::IfDue, ROO_CHECK_BUDGET_MS);
     }
     if (endpoint->status() != Status::Pending && radio_link.idle()) {
       sleep_state.schedule = endpoint->sleepSchedule(now);

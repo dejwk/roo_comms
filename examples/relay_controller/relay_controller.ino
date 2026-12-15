@@ -31,11 +31,12 @@ class Events : public StationEvents {
     Serial.printf("Enrolled %s\n",
                   roo_io::MacAddress(mac.data()).asString().c_str());
   }
-  void data(const Address& mac, const Data& msg) override {
-    if (msg.has_relay_response())
+  void state(const Address& mac, uint32_t, const uint32_t*, const PowerState&,
+             const State& msg) override {
+    if (msg.has_relay())
       Serial.printf("%s outputs = %lu\n",
                     roo_io::MacAddress(mac.data()).asString().c_str(),
-                    static_cast<unsigned long>(msg.relay_response().state()));
+                    static_cast<unsigned long>(msg.relay().outputs()));
     else
       Serial.printf("Reading from %s\n",
                     roo_io::MacAddress(mac.data()).asString().c_str());
@@ -73,15 +74,17 @@ void command(char* line, uint64_t now) {
                          : "Approval rejected.");
     return;
   }
-  Data msg;
-  auto* req = msg.mutable_relay_request();
+  Command msg;
+  auto* req = msg.mutable_relay();
+  req->set_mask(0);
+  req->set_outputs(0);
   if (strcmp(verb, "on") == 0 || strcmp(verb, "off") == 0) {
     req->set_mask(1);
-    req->set_write(strcmp(verb, "on") == 0 ? 1 : 0);
+    req->set_outputs(strcmp(verb, "on") == 0 ? 1 : 0);
   } else if (strcmp(verb, "read") != 0)
     return;
-  Serial.println(hub->command(now, addr, msg) ? "Request sent."
-                                              : "Cannot send request.");
+  Serial.println(hub->command(now, addr, msg) != 0 ? "Request sent."
+                                                   : "Cannot send request.");
 }
 }  // namespace
 void setup() {

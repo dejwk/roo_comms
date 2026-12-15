@@ -22,7 +22,7 @@ TEST(Registry, RebootAndAtomicReplacement) {
   e.credentials.network = r.identity().network;
   e.descriptor_size = 2;
   Descriptor role;
-  role.mutable_sensor();
+  role.mutable_sensor()->set_temperature_probe_count(1);
   size_t encoded;
   ASSERT_EQ(roo_pb::Serialize(role, e.descriptor.data(), 64, encoded),
             roo_pb::Status::kOk);
@@ -37,7 +37,7 @@ TEST(Registry, RebootAndAtomicReplacement) {
   ASSERT_TRUE(Registry::Cache(e, proof, final, 120001));
   ASSERT_TRUE(r.install(e, false));
   Journal j;
-  j.reserved[1] = 256;
+  j.reserved = 256;
   ASSERT_TRUE(r.save(e.credentials.member.id, j));
   Registry boot(blobs);
   ASSERT_EQ(boot.load(true, Registry::Source::CurrentInstallation), Read::Ok);
@@ -55,7 +55,7 @@ TEST(Registry, RebootAndAtomicReplacement) {
   ASSERT_EQ(boot.load(true, Registry::Source::CurrentInstallation), Read::Ok);
   ASSERT_NE(boot.find(Bytes<8>{}), nullptr);
   ASSERT_TRUE(boot.restore(Bytes<8>{}, j));
-  EXPECT_EQ(j.reserved[1], 256u);
+  EXPECT_EQ(j.reserved, 256u);
   ASSERT_TRUE(boot.install(e, true));
   EXPECT_EQ(boot.find(Bytes<8>{}), nullptr);
   ASSERT_TRUE(boot.reset());
@@ -80,7 +80,7 @@ TEST(Registry, WellFormedRollbackFailsClosed) {
   e.device[0] = 1;
   e.credentials.network = hub.identity().network;
   Descriptor d;
-  d.mutable_sensor();
+  d.mutable_sensor()->set_temperature_probe_count(1);
   size_t size;
   ASSERT_EQ(roo_pb::Serialize(d, e.descriptor.data(), 64, size),
             roo_pb::Status::kOk);
@@ -88,9 +88,9 @@ TEST(Registry, WellFormedRollbackFailsClosed) {
   ASSERT_TRUE(hub.install(e, false));
   auto enrolled_first = first.values, enrolled_second = second.values;
   Journal j;
-  j.reserved[2] = 256;
+  j.reserved = 256;
   ASSERT_TRUE(hub.save(e.credentials.member.id, j));
-  j.reserved[2] = 512;
+  j.reserved = 512;
   ASSERT_TRUE(hub.save(e.credentials.member.id, j));
   auto current_first = first.values, current_second = second.values;
   first.values = enrolled_first;

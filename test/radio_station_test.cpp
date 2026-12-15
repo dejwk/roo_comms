@@ -38,7 +38,10 @@ struct Events : StationEvents {
     pending = d;
   }
   void enrolled(const Address&) override { ++pairs; }
-  void data(const Address&, const Data&) override { ++samples; }
+  void state(const Address&, uint32_t, const uint32_t*, const PowerState&,
+             const State&) override {
+    ++samples;
+  }
 };
 // Verifies the firmware entry points from a full channel sweep through
 // enrollment, loss recovery, fresh reports, authoritative reset and persistence
@@ -55,7 +58,7 @@ TEST(Station, CommissionAndRecover) {
   ASSERT_TRUE(hub.begin());
   ASSERT_TRUE(dev.begin());
   Descriptor role;
-  role.mutable_sensor();
+  role.mutable_sensor()->set_temperature_probe_count(1);
   ASSERT_TRUE(hub.openHub(0));
   ASSERT_TRUE(dev.openDevice(1, role, "0000000042", 10));
   bool dropped = false;
@@ -87,11 +90,10 @@ TEST(Station, CommissionAndRecover) {
   EXPECT_EQ(he.pairs, 1);
   EXPECT_EQ(de.pairs, 1);
   ASSERT_NE(dev.endpoint(dl.mac), nullptr);
-  Data sample;
-  sample.mutable_environmental_sensor_readings()
-      ->set_generic_temperature_celsius(20);
-  ASSERT_TRUE(dev.report(40000, sample));
-  ASSERT_TRUE(dev.report(40001, sample));
+  State sample;
+  sample.mutable_sensor()->add_probe_temperatures_celsius(20);
+  ASSERT_TRUE(dev.publishState(40000, sample));
+  ASSERT_TRUE(dev.publishState(40001, sample));
   drain(40002);
   EXPECT_EQ(he.samples, 2);
   EXPECT_EQ(dev.endpoint(dl.mac)->status(), Status::Recognized);
@@ -121,7 +123,7 @@ TEST(Station, PacketLossAtEachCommissioningFlight) {
     ASSERT_TRUE(hub.begin());
     ASSERT_TRUE(dev.begin());
     Descriptor role;
-    role.mutable_sensor();
+    role.mutable_sensor()->set_temperature_probe_count(1);
     ASSERT_TRUE(hub.openHub(0));
     ASSERT_TRUE(dev.openDevice(1, role, "0000000042", 10));
     bool lost = false, approved = false;
@@ -180,7 +182,7 @@ TEST(Station, LostEnrollmentAcrossHubRestart) {
     Station device(false, dr, dl, de, 1, 3);
     ASSERT_TRUE(device.begin());
     Descriptor role;
-    role.mutable_sensor();
+    role.mutable_sensor()->set_temperature_probe_count(1);
     bool dropped = false;
     for (unsigned round = 0; round < (clock ? 2u : 3u); ++round) {
       unsigned start = round * 40000 + 1;
@@ -243,7 +245,7 @@ TEST(Station, TerminalResetPreservesItsOnlyRepeater) {
     if (repeater)
       role.mutable_repeater();
     else
-      role.mutable_sensor();
+      role.mutable_sensor()->set_temperature_probe_count(1);
     size_t size;
     ASSERT_EQ(roo_pb::Serialize(role, entry.descriptor.data(), 64, size),
               roo_pb::Status::kOk);
@@ -293,7 +295,7 @@ TEST(Station, UntrustedRestoreSuppressesAbsenceFromAnAlreadyRunningHub) {
   ASSERT_TRUE(hub.begin());
   Packet check;
   Member unknown{};
-  Header header{Kind::Probe, 0, 0, false, unknown.id, 1};
+  Header header{Kind::MembershipProbe, 0, 0, false, unknown.id, 1};
   ASSERT_TRUE(
       Seal(hr.identity().network, unknown, header, nullptr, 0, nullptr, check));
   Address broadcast;

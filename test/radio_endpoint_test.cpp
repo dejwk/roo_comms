@@ -8,6 +8,11 @@
 namespace roo_comms {
 namespace radio {
 namespace {
+bool Logical(const Credentials& c, const Packet& p, Header& h) {
+  Body body;
+  return Open(c.network, c.member, p, nullptr, h, body);
+}
+
 struct Memory : JournalStore, Delivery {
   Journal j{};
   int samples = 0;
@@ -20,7 +25,7 @@ struct Memory : JournalStore, Delivery {
     j = v;
     return true;
   }
-  void deliver(const Data&) override { ++samples; }
+  void deliver(uint32_t, const Snapshot&) override { ++samples; }
   bool apply(uint32_t) override {
     ++writes;
     return true;
@@ -33,16 +38,15 @@ TEST(Endpoint, ReportsAcrossReset) {
   Bytes<32> seed{};
   ASSERT_TRUE(crypto::PublicKey(seed, c.signing_key));
   Descriptor role;
-  role.mutable_sensor();
+  role.mutable_sensor()->set_temperature_probe_count(1);
   Memory a, b;
   Endpoint terminal(false, c, role, a.j, a, a), hub(true, c, role, b.j, b, b);
-  Data sample;
-  sample.mutable_environmental_sensor_readings()
-      ->set_generic_temperature_celsius(5);
+  State sample;
+  sample.mutable_sensor()->add_probe_temperatures_celsius(5);
   Packet checked, fresh, ack, unused, nack;
-  ASSERT_TRUE(terminal.report(1, sample, Check::IfDue, checked));
+  ASSERT_TRUE(terminal.publishState(1, sample, Check::IfDue, checked));
   ASSERT_TRUE(hub.receive(2, checked, ack));
-  ASSERT_TRUE(terminal.report(3, sample, Check::IfDue, fresh));
+  ASSERT_TRUE(terminal.publishState(3, sample, Check::IfDue, fresh));
   EXPECT_FALSE(hub.receive(4, fresh, unused));
   EXPECT_EQ(b.samples, 2);
   EXPECT_FALSE(terminal.receive(5, ack, unused));
@@ -56,30 +60,29 @@ TEST(Endpoint, ReportsAcrossReset) {
   EXPECT_FALSE(terminal.receive(60005, nack, unused));
   EXPECT_EQ(terminal.status(), Status::PairingLost);
   Endpoint reboot(false, c, role, a.j, a, a);
-  EXPECT_FALSE(reboot.report(1, sample, Check::None, unused));
+  EXPECT_FALSE(reboot.publishState(1, sample, Check::None, unused));
 }
+// Verifies a delayed check never republishes an older reading.
 TEST(Endpoint, CheckedReadingCanArriveAfterNewerTelemetry) {
   Credentials c{};
   Descriptor d;
-  d.mutable_sensor();
+  d.mutable_sensor()->set_temperature_probe_count(1);
   Memory terminal_store, hub_store;
-  terminal_store.j.reserved[1] = 80;
+  terminal_store.j.reserved = 80;
   Endpoint device(false, c, d, terminal_store.j, terminal_store,
                   terminal_store);
   Endpoint hub(true, c, d, hub_store.j, hub_store, hub_store);
-  Data reading;
-  reading.mutable_environmental_sensor_readings()
-      ->set_generic_temperature_celsius(81);
+  State reading;
+  reading.mutable_sensor()->add_probe_temperatures_celsius(81);
   Packet checked, newer, reply, unused;
-  ASSERT_TRUE(device.report(0, reading, Check::Now, checked));
-  reading.mutable_environmental_sensor_readings()
-      ->set_generic_temperature_celsius(82);
-  ASSERT_TRUE(device.report(1, reading, Check::None, newer));
+  ASSERT_TRUE(device.publishState(0, reading, Check::Now, checked));
+  *reading.mutable_sensor()->mutable_probe_temperatures_celsius(0) = 82;
+  ASSERT_TRUE(device.publishState(1, reading, Check::None, newer));
   EXPECT_FALSE(hub.receive(2, newer, unused));
   ASSERT_TRUE(hub.receive(3, checked, reply));
   EXPECT_FALSE(hub.receive(4, checked, unused));
-  EXPECT_EQ(hub_store.j.accepted[1], 82u);
-  EXPECT_EQ(hub_store.j.last_checked_notification, 81u);
+  EXPECT_EQ(hub_store.j.last_state, 82u);
+  EXPECT_EQ(hub_store.j.last_checked, 81u);
   EXPECT_EQ(hub_store.samples, 1);
   device.receive(5, reply, unused);
   EXPECT_EQ(device.status(), Status::Recognized);
@@ -92,9 +95,9 @@ TEST(Endpoint, RelayAndLoss) {
   d.mutable_relay()->set_port_count(2);
   Memory a, b;
   Endpoint hub(true, c, d, a.j, a, a), relay(false, c, d, b.j, b, b);
-  Data cmd;
-  cmd.mutable_relay_request()->set_mask(1);
-  cmd.mutable_relay_request()->set_write(1);
+  Command cmd;
+  cmd.mutable_relay()->set_mask(1);
+  cmd.mutable_relay()->set_outputs(1);
   Packet first, retry, late, ack, none;
   ASSERT_TRUE(hub.command(0, cmd, first));
   ASSERT_TRUE(relay.receive(1, first, late));
@@ -105,14 +108,14 @@ TEST(Endpoint, RelayAndLoss) {
   EXPECT_EQ(b.writes, 1);
   EXPECT_FALSE(relay.receive(162, retry, none));
   EXPECT_FALSE(hub.receive(163, late, none));
-  EXPECT_EQ(hub.status(), Status::RelayCompleted);
+  EXPECT_EQ(hub.status(), Status::CommandCompleted);
   EXPECT_FALSE(hub.receive(164, ack, none));
-  EXPECT_EQ(a.samples, 1);
+  EXPECT_EQ(a.samples, 2);
   Endpoint restarted(true, c, d, a.j, a, a);
   ASSERT_TRUE(restarted.command(0, cmd, retry));
   Header before, after;
-  ASSERT_TRUE(Inspect(c.network, first, before));
-  ASSERT_TRUE(Inspect(c.network, retry, after));
+  ASSERT_TRUE(Logical(c, first, before));
+  ASSERT_TRUE(Logical(c, retry, after));
   EXPECT_GT(after.sequence, before.sequence);
   EXPECT_FALSE(restarted.poll(550, none));
   EXPECT_EQ(restarted.status(), Status::Unconfirmed);
@@ -140,15 +143,16 @@ TEST(Endpoint, ShortWakeBudget) {
 TEST(Endpoint, FourCoverageProfiles) {
   Credentials c;
   Descriptor sensor;
+  sensor.mutable_sensor()->set_temperature_probe_count(1);
   sensor.mutable_sensor()->set_has_aht20(true);
   sensor.mutable_sensor()->set_has_bmp280(true);
-  Data msg;
-  auto* reading = msg.mutable_environmental_sensor_readings();
-  reading->set_generic_temperature_celsius(20);
-  reading->mutable_aht20()->set_temperature_celsius(21);
-  reading->mutable_aht20()->set_humidity_percent(50);
-  reading->mutable_bmp280()->set_temperature_celsius(22);
-  reading->mutable_bmp280()->set_pressure_pa(100000);
+  State msg;
+  auto* reading = msg.mutable_sensor();
+  reading->add_probe_temperatures_celsius(20);
+  reading->set_aht20_temperature_celsius(21);
+  reading->set_aht20_humidity_percent(50);
+  reading->set_bmp280_temperature_celsius(22);
+  reading->set_bmp280_pressure_pa(100000);
   for (int hops = 0; hops <= 3; ++hops) {
     Memory a, b;
     Endpoint terminal(false, c, sensor, a.j, a, a),
@@ -161,15 +165,15 @@ TEST(Endpoint, FourCoverageProfiles) {
     for (int i = 0; i < 1000; ++i) {
       uint64_t time = 60000ULL * i;
       Packet p, ack, unused;
-      ASSERT_TRUE(terminal.report(time, msg, Check::Now, p));
-      ASSERT_EQ(p.size, 75u);
+      ASSERT_TRUE(terminal.publishState(time, msg, Check::Now, p));
+      ASSERT_EQ(p.size, 68u);
       for (auto& relay : forward) {
         ASSERT_TRUE(relay->receive(time, p));
         time += 15;
         ASSERT_TRUE(relay->poll(time, p));
       }
       ASSERT_TRUE(hub.receive(time, p, ack));
-      ASSERT_EQ(ack.size, 44u);
+      ASSERT_EQ(ack.size, 48u);
       for (auto& relay : reverse) {
         ASSERT_TRUE(relay->receive(time, ack));
         time += 15;
@@ -188,12 +192,10 @@ TEST(Endpoint, DescriptorPermissions) {
   sensor.mutable_sensor()->set_has_bmp280(true);
   Memory a;
   Endpoint terminal(false, c, sensor, a.j, a, a);
-  Data msg;
-  msg.mutable_environmental_sensor_readings()
-      ->mutable_aht20()
-      ->set_humidity_percent(20);
+  State msg;
+  msg.mutable_sensor()->set_aht20_humidity_percent(20);
   Packet p;
-  EXPECT_FALSE(terminal.report(1, msg, Check::None, p));
+  EXPECT_FALSE(terminal.publishState(1, msg, Check::None, p));
 }
 // Verifies an explicitly configured one-minute check across a timer wake.
 TEST(Endpoint, CustomCadenceAcrossSleep) {
@@ -201,21 +203,21 @@ TEST(Endpoint, CustomCadenceAcrossSleep) {
   Descriptor sensor;
   sensor.mutable_sensor();
   Memory memory;
-  Data msg;
-  msg.mutable_environmental_sensor_readings();
+  State msg;
+  msg.mutable_sensor();
   Packet packet;
   Endpoint first(false, c, sensor, memory.j, memory, memory, 60000);
-  ASSERT_TRUE(first.report(10, msg, Check::IfDue, packet));
+  ASSERT_TRUE(first.publishState(10, msg, Check::IfDue, packet));
   auto kept = first.sleepSchedule(510);
   EXPECT_EQ(kept.remaining_ms, 59500u);
   Endpoint wake(false, c, sensor, memory.j, memory, memory, 60000);
   wake.resumeChecks(2, 4500, kept);
   Header header;
-  ASSERT_TRUE(wake.report(55001, msg, Check::IfDue, packet));
-  ASSERT_TRUE(Inspect(c.network, packet, header));
+  ASSERT_TRUE(wake.publishState(55001, msg, Check::IfDue, packet));
+  ASSERT_TRUE(Logical(c, packet, header));
   EXPECT_FALSE(header.check);
-  ASSERT_TRUE(wake.report(55002, msg, Check::IfDue, packet));
-  ASSERT_TRUE(Inspect(c.network, packet, header));
+  ASSERT_TRUE(wake.publishState(55002, msg, Check::IfDue, packet));
+  ASSERT_TRUE(Logical(c, packet, header));
   EXPECT_TRUE(header.check);
 }
 
@@ -226,29 +228,29 @@ TEST(Endpoint, ChangeCadenceAndRequestExplicitChecks) {
   Descriptor sensor;
   sensor.mutable_sensor();
   Memory memory;
-  Data sample;
-  sample.mutable_environmental_sensor_readings();
+  State sample;
+  sample.mutable_sensor();
   Packet packet;
   Header header;
   Endpoint first(false, c, sensor, memory.j, memory, memory);
-  ASSERT_TRUE(first.report(0, sample, Check::IfDue, packet));
+  ASSERT_TRUE(first.publishState(0, sample, Check::IfDue, packet));
   auto retained = first.sleepSchedule(550);
   Endpoint manual(false, c, sensor, memory.j, memory, memory, 0);
   manual.resumeChecks(0, 4450, retained);
   EXPECT_FALSE(manual.checkDue(300000));
-  ASSERT_TRUE(manual.report(300000, sample, Check::IfDue, packet));
-  ASSERT_TRUE(Inspect(c.network, packet, header));
+  ASSERT_TRUE(manual.publishState(300000, sample, Check::IfDue, packet));
+  ASSERT_TRUE(Logical(c, packet, header));
   EXPECT_FALSE(header.check);
   EXPECT_EQ(header.sequence, 2u);
-  ASSERT_TRUE(manual.report(300001, sample, Check::Now, packet));
-  ASSERT_TRUE(Inspect(c.network, packet, header));
+  ASSERT_TRUE(manual.publishState(300001, sample, Check::Now, packet));
+  ASSERT_TRUE(Logical(c, packet, header));
   EXPECT_TRUE(header.check);
   retained = manual.sleepSchedule(300551);
   Endpoint longer(false, c, sensor, memory.j, memory, memory, 900000);
   longer.resumeChecks(0, 4450, retained);
   EXPECT_TRUE(longer.checkDue(0));
-  ASSERT_TRUE(longer.report(0, sample, Check::IfDue, packet));
-  ASSERT_TRUE(Inspect(c.network, packet, header));
+  ASSERT_TRUE(longer.publishState(0, sample, Check::IfDue, packet));
+  ASSERT_TRUE(Logical(c, packet, header));
   EXPECT_EQ(header.sequence, 4u);
   EXPECT_TRUE(header.check);
   ASSERT_TRUE(longer.probe(1000, packet));
@@ -267,15 +269,15 @@ TEST(Endpoint, ScheduledWakesConsumeOneReservationAndColdBootSkipsTheTail) {
   d.mutable_sensor();
   Memory memory;
   SleepSchedule retained{};
-  Data sample;
-  sample.mutable_environmental_sensor_readings();
+  State sample;
+  sample.mutable_sensor();
   Packet packet;
   Header h;
   for (unsigned wake = 0; wake < 270; ++wake) {
     Endpoint sensor(false, c, d, memory.j, memory, memory);
     if (wake != 0) sensor.resumeChecks(0, 5000, retained);
-    ASSERT_TRUE(sensor.report(0, sample, Check::IfDue, packet));
-    ASSERT_TRUE(Inspect(c.network, packet, h));
+    ASSERT_TRUE(sensor.publishState(0, sample, Check::IfDue, packet));
+    ASSERT_TRUE(Logical(c, packet, h));
     EXPECT_EQ(h.sequence, wake + 1);
     EXPECT_EQ(h.check, wake % 60 == 0);
     retained = sensor.sleepSchedule(0);
@@ -284,8 +286,8 @@ TEST(Endpoint, ScheduledWakesConsumeOneReservationAndColdBootSkipsTheTail) {
   retained.cursor--;  // Damaged RTC cursor within an otherwise valid lease.
   Endpoint cold(false, c, d, memory.j, memory, memory);
   cold.resumeChecks(0, 5000, retained);
-  ASSERT_TRUE(cold.report(0, sample, Check::IfDue, packet));
-  ASSERT_TRUE(Inspect(c.network, packet, h));
+  ASSERT_TRUE(cold.publishState(0, sample, Check::IfDue, packet));
+  ASSERT_TRUE(Logical(c, packet, h));
   EXPECT_EQ(h.sequence, 513u);
   EXPECT_TRUE(h.check);
 }

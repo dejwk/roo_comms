@@ -18,6 +18,9 @@ bool Mac(const Bytes<32>& key, const uint8_t* input, size_t size,
 bool Derive(const uint8_t* secret, size_t secret_size, const uint8_t* salt,
             size_t salt_size, const uint8_t* info, size_t info_size,
             uint8_t* out, size_t out_size);
+/// Encrypts a single 16-byte ciphertext sample for sequence protection.
+bool SampleMask(const Bytes<16>& key, const uint8_t* sample, Bytes<16>& mask);
+
 /// Seals or opens one GCM body. On open, callers discard output on failure.
 bool Gcm(bool seal, const Bytes<16>& key, const Bytes<12>& nonce,
          const uint8_t* aad, size_t aad_size, const uint8_t* input, size_t size,

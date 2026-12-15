@@ -3,12 +3,12 @@
 
 namespace roo_comms {
 namespace radio {
+/// Enrolled frame kinds, excluding the authenticated flags.
 enum class Kind : uint8_t {
-  Notification = 1,
+  Command = 1,
+  State,
+  MembershipProbe,
   Recognized,
-  RelayRequest,
-  RelayResult,
-  Probe,
   UnknownPairing
 };
 
@@ -31,7 +31,9 @@ struct Header {
   uint8_t attempt;
   bool check;
   Bytes<8> pairing;
+  /// Masked on Inspect and logical on Seal and Open.
   uint32_t sequence;
+  bool phase = false;
 };
 
 /// One bounded ESP-NOW payload. Only the first size bytes are on the wire.
@@ -55,11 +57,11 @@ bool Seal(const Network& network, const Member& member, const Header& header,
           const uint8_t* body, size_t size, const Bytes<16>* request,
           Packet& packet);
 /// Opens a member frame. Replies require the saved fingerprint of a live
-/// attempt. On success the body occupies packet.size minus 44 bytes of
+/// attempt. On success the body occupies packet.size minus 40 bytes of
 /// plaintext.
 bool Open(const Network& network, const Member& member, const Packet& packet,
-          const Bytes<16>* request, Header& header, Bytes<206>& plaintext);
-/// Caches the five kind-specific traffic keys for one active enrollment.
+          const Bytes<16>* request, Header& header, Bytes<208>& plaintext);
+/// Caches the traffic and sequence keys for one active enrollment.
 class MemberCipher {
  public:
   /// Borrows immutable credentials for the lifetime of this cipher.
@@ -77,13 +79,21 @@ class MemberCipher {
  private:
   friend class Endpoint;
   friend bool Open(const Network&, const Member&, const Packet&,
-                   const Bytes<16>*, Header&, Bytes<206>&);
-  bool openVerified(const Packet& frame, const Header& verified,
-                    const Bytes<16>* request, Bytes<206>& plaintext);
-  const Bytes<16>* key(Kind kind);
+                   const Bytes<16>*, Header&, Bytes<208>&);
+  bool openVerified(const Packet& frame, Header& verified,
+                    const Bytes<16>* request, Bytes<208>& plaintext);
+  struct Keys {
+    Bytes<16> traffic;
+    Bytes<16> protection;
+  };
+  const Keys* key(Kind kind);
+  void reset() {
+    crypto::Wipe(keys_, sizeof(keys_));
+    cached_ = 0;
+  }
   const Network& network_;
   const Member& member_;
-  Bytes<16> keys_[5]{};
+  Keys keys_[4]{};
   uint8_t cached_ = 0;
 };
 
