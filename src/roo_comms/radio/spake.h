@@ -3,6 +3,10 @@
 namespace roo_comms {
 namespace radio {
 namespace detail {
+
+/// Fixed PBKDF2 iteration count shared by every v1 PIN profile and both peers.
+inline constexpr unsigned kPinIterations = 100;
+
 /// Sensitive inputs for one PAKE exchange. Generate anew per approval.
 struct Scalars {
   Bytes<32> password{};

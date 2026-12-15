@@ -10,11 +10,14 @@ template <size_t N>
 Bytes<N> Unhex(const char (&input)[N * 2 + 1]) {
   Bytes<N> out;
   auto digit = [](char c) { return c <= '9' ? c - '0' : c - 'a' + 10; };
-  for (size_t i = 0; i < N; ++i)
+  for (size_t i = 0; i < N; ++i) {
     out[i] = digit(input[i * 2]) * 16 + digit(input[i * 2 + 1]);
+  }
   return out;
 }
-// Verifies the six-digit specification vector after P-256 reduction.
+
+// Verifies the 100-iteration PIN vector with leading zeros after P-256
+// reduction.
 TEST(Spake, LeadingZeros) {
   Pin pin;
   ASSERT_TRUE(ParseCode("004271", 6, pin));
@@ -23,7 +26,7 @@ TEST(Spake, LeadingZeros) {
   EXPECT_EQ(
       scalars.password,
       Unhex<32>(
-          "ee2d957bf92d48101fcd18072233495b8591975abe870cf7c6ffa084fd74190e"));
+          "2ba4e3539ddd7dd6d41618ba93cfdc28cf787e653dfa93e59a960a03d08f82fc"));
 }
 
 // Verifies both roles against the first P-256 vector in RFC 9382 Appendix B.

@@ -7,6 +7,8 @@ roo_comms connects sleeping sensors, relay actuators and a home automation hub o
 
 ## Run the secure protocol
 
+For new pairings, update both peers to the [100-iteration PIN derivation](docs/secure_radio_protocol.md#key-derivation-and-confirmation). A peer using the earlier 10,000-iteration build cannot confirm a new pairing with this build. Existing pairings and printed PINs remain valid.
+
 Use the `roo_comms::radio::Station` API and the ESP32 Arduino SDK with Mbed TLS 3.x, libsodium and ESP-NOW receive metadata. The examples build with Arduino-ESP32 3.3.7. Host tests use OpenSSL and the Bazel-pinned Mbed TLS dependency.
 
 1. Flash [relay_controller](examples/relay_controller/relay_controller.ino) to the hub. On first boot it creates an installation identity in NVS. On its 115200-baud serial console, enter `open`.
@@ -49,7 +51,7 @@ Applications using the earlier `Hub`, `PairableDevice` or raw `WriteRelay` helpe
 
 The [coverage sensor](examples/coverage_sensor/coverage_sensor.ino) sends 1,000 checked 68-byte reports with fixed sensor values. Pair it like a relay, enter `b` on its serial console, and capture the outcome and elapsed milliseconds for each sample. Run once with a direct link and once for each chain length from one to three. Isolate the intermediate links to eliminate shortcuts. Capture radio traffic to count transmissions and use an external power monitor for awake energy. `ROO_CHECK_BUDGET_MS` defaults to 550 and can be set to 750 for the follow-up profile.
 
-The [December 15 v1 bench](docs/validation/secure_radio/v1/README.md) records 1,000 direct and 1,000 forced one-repeater checks, timer-driven deep sleep, rotation, signed absence after a reset and 100 PIN derivations. The emulator also covers chains of two and three repeaters. [Measurements and raw traces](docs/validation/secure_radio/README.md)
+The [December 15 v1 bench](docs/validation/secure_radio/v1/README.md) records 1,000 direct and 1,000 forced one-repeater checks, timer-driven deep sleep, rotation, signed absence after a reset and PIN derivation timings at both work factors. The emulator also covers chains of two and three repeaters. [Measurements and raw traces](docs/validation/secure_radio/README.md)
 
 ## Host emulation
 

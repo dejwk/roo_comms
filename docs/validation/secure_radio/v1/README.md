@@ -2,7 +2,7 @@
 
 On December 15, 2026 the [bench sketch](../../../../test/hardware/radio_bench.ino) ran on three nearby ESP32 boards in ESP-NOW long-range mode on channel 3. The S3 was the hub, the classic ESP32 was the sleeping sensor and the C3 was the paired repeater. The S3 used serial I/O. The display was unused.
 
-The PlatformIO build used pioarduino 55.03.37, Arduino-ESP32 3.3.7, `min_spiffs.csv`, the `esp32dev`, `esp32-s3-devkitc-1` and `seeed_xiao_esp32c3` board definitions and native USB CDC on the S3 and C3. Libraries came from sibling checkouts, including `roo_pb`, `roo_collections`, `roo_prefs` and `roo_transceivers`. Each device enrolled over the air using an ephemeral six-digit test PIN. The [driver](../../../../test/hardware/run_bench.py) ran the direct profile before commissioning the repeater.
+The PlatformIO build used pioarduino 55.03.37, Arduino-ESP32 3.3.7, `min_spiffs.csv`, the `esp32dev`, `esp32-s3-devkitc-1` and `seeed_xiao_esp32c3` board definitions and native USB CDC on the S3 and C3. Libraries came from sibling checkouts, including `roo_pb`, `roo_collections`, `roo_prefs` and `roo_transceivers`. Each device enrolled over the air using an ephemeral six-digit test PIN and the earlier 10,000-iteration setting. The follow-up at 100 iterations covered derivation and a local exchange on the C3. The [driver](../../../../test/hardware/run_bench.py) ran the direct profile before commissioning the repeater.
 
 Use a disposable PlatformIO Core environment, package directory and Python virtual environment for this SDK. Its installer can change the active Core and esptool versions even with a separate package directory. The bench uses a test network. Back up the devices first and keep flash images private.
 
@@ -25,6 +25,13 @@ Advancing synthetic hub UTC by 91 days triggered a rotation through the repeater
 
 ## Pairing cost and limits
 
-The `derive` bench command timed [100 PBKDF2 calls](derivations.csv) on the C3 using the public six-digit test vector, 10,000 iterations and a 48-byte output. The median was **1009.507 ms** and p95 was **1009.665 ms**. Timing excludes SPAKE2 point operations, console output and radio exchanges. A synchronous approval on a C3 can occupy the station task longer than a 550 ms check. Concurrent delivery during approval remains unqualified.
+The ESP32-C3 timed 100 PBKDF2 calls per setting with the [public six-digit fixture](../../../secure_radio_protocol.md#key-derivation-and-confirmation) and a 48-byte output. Each row links to the raw measurements. Timing excludes SPAKE2 point operations, console output and radio exchanges.
+
+| PBKDF2 iterations | Median | p95 | Maximum |
+| --- | ---: | ---: | ---: |
+| [100, current](derivations-100.csv) | 10.080 ms | 10.080 ms | 10.190 ms |
+| [10,000, earlier bench](derivations.csv) | 1009.507 ms | 1009.665 ms | 1009.733 ms |
+
+The earlier measurement used the full bench sketch. The follow-up used its `Derivations()` function in a standalone sketch on the same C3 at 160 MHz with Arduino-ESP32 3.3.7. Every call matched all 48 expected bytes. A separate local check ran both SPAKE2 roles on the C3, verified the reduced password scalar and compared the resulting keys and proofs. Concurrent delivery during approval remains unqualified.
 
 The host suite covers chains up to three repeaters. The physical run did not measure two- or three-repeater paths, the 1,000-sweep discovery matrix, busy-channel behavior, supply current, thermal bias or flash endurance. Button recovery, real meters and relay power interruption still need fixture testing. The delivery run preceded the final fixes to approval input, PIN caching on timer wakes, relay width checks and recovery of unapplied outputs. Host tests cover those changes.

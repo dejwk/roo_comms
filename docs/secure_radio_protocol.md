@@ -312,21 +312,23 @@ In all byte formulas, `+` concatenates bytes. Quoted labels are ASCII without a 
 
 | Stage | Exact inputs and operation | Result |
 | --- | --- | --- |
-| Password derivation | PBKDF2-HMAC-SHA-256 with the exact advertised number of ASCII PIN digits, salt `"roo_comms/v1/pin" + pin_profile + device MAC`, 10,000 iterations | 48 bytes |
+| Password derivation | PBKDF2-HMAC-SHA-256 with the exact advertised number of ASCII PIN digits, salt `"roo_comms/v1/pin" + pin_profile + device MAC`, 100 iterations | 48 bytes |
 | Password scalar | Interpret those bytes as an unsigned big-endian integer modulo the P-256 subgroup order | RFC scalar w. Reject zero. |
 | Share exchange | Encode both shares as uncompressed SEC1 points. Validate each received point before use. | 65 bytes per share |
 | Pairing context | SHA-256 of `"roo_comms/v1/pair" + Discover + Invite + Request` using each complete packet once, including its header | 32 bytes, called C |
 | Mutual confirmation | Supply C as [RFC key-confirmation AAD](https://www.rfc-editor.org/rfc/rfc9382.html#section-4). Verify cA before sending cB. Verify cB before committing enrollment. | Proofs of 32 bytes each and a 16-byte shared secret Ke |
 | Enrollment key | HKDF-SHA-256 with input Ke, salt C and info `"roo_comms/v1/enroll"` | 16 bytes, for this exchange only |
 
+The iteration count is fixed for v1. Both peers must use it for new pairings. Never negotiate the count or retry with a different value. Existing enrolled traffic uses the stored root independently of this setting.
+
 The password input contains only the digits, including leading zeros. Exclude separators, padding and terminators. After the fixed label, the salt uses only the single binary profile byte and the six raw MAC bytes. Capabilities do not enter the password derivation. The device uses its stored profile and original Discover. The hub uses the profile and exact Discover approved by the operator. [SPAKE2 confirmation](https://www.rfc-editor.org/rfc/rfc9382.html#section-4) binds that profile, the capability byte, the descriptor and both MACs through C. A disagreement fails confirmation. Never send the PIN, its hash or a MAC keyed directly by it.
 
 For a reproducible example, use the public test PIN `004271`, profile `0x06` and device MAC `02 00 00 00 00 01`. The password bytes are `30 30 34 32 37 31`. PBKDF2 produces the following 48 bytes before scalar reduction.
 
 ```text
-ec2b3d98b70f96ab1e949624c126f4cb
-925b0eb3e2f14568ab7d3098451f83ff
-203a06fab8bd70f51bbc6b4e798bff44
+53d97e309fa118b9b3004bfc1d4e2c74
+ebd72fc6bf915ac67af8b55e10142d98
+51af8b70a41d0e57e2438e80e07df13c
 ```
 
 #### Encrypted credentials

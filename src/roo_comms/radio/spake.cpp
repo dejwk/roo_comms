@@ -128,9 +128,10 @@ bool Start(const Pin& pin, const Address& device, Scalars& s, bool* zero) {
   Group g;
   Scalar w;
   Scalar x;
-  bool ok = mbedtls_pkcs5_pbkdf2_hmac_ext(
-                MBEDTLS_MD_SHA256, pin.digits.data(), pin.length, salt.data(),
-                salt.size(), 10000, derived.size(), derived.data()) == 0 &&
+  bool ok = mbedtls_pkcs5_pbkdf2_hmac_ext(MBEDTLS_MD_SHA256, pin.digits.data(),
+                                          pin.length, salt.data(), salt.size(),
+                                          kPinIterations, derived.size(),
+                                          derived.data()) == 0 &&
             mbedtls_ecp_group_load(&g.v, MBEDTLS_ECP_DP_SECP256R1) == 0 &&
             mbedtls_mpi_read_binary(&w.v, derived.data(), 48) == 0 &&
             mbedtls_mpi_mod_mpi(&w.v, &w.v, &g.v.N) == 0;

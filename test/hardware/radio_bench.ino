@@ -6,6 +6,7 @@
 #include <sys/time.h>
 
 #include "roo_comms/radio/esp_now_link.h"
+#include "roo_comms/radio/spake.h"
 
 using namespace roo_comms::radio;
 namespace {
@@ -97,6 +98,12 @@ State sample() {
 // I/O. Use the public six-digit test vector and never the device key.
 bool Derivations() {
   constexpr uint8_t pin[] = {'0', '0', '4', '2', '7', '1'};
+  constexpr Bytes<48> expected = {
+      0x53, 0xd9, 0x7e, 0x30, 0x9f, 0xa1, 0x18, 0xb9, 0xb3, 0x00, 0x4b, 0xfc,
+      0x1d, 0x4e, 0x2c, 0x74, 0xeb, 0xd7, 0x2f, 0xc6, 0xbf, 0x91, 0x5a, 0xc6,
+      0x7a, 0xf8, 0xb5, 0x5e, 0x10, 0x14, 0x2d, 0x98, 0x51, 0xaf, 0x8b, 0x70,
+      0xa4, 0x1d, 0x0e, 0x57, 0xe2, 0x43, 0x8e, 0x80, 0xe0, 0x7d, 0xf1, 0x3c,
+  };
   constexpr char label[] = "roo_comms/v1/pin";
   Bytes<sizeof(label) + 6> salt{};
   std::copy_n(label, sizeof(label) - 1, salt.begin());
@@ -106,11 +113,11 @@ bool Derivations() {
   for (unsigned i = 0; i < 100; ++i) {
     Bytes<48> output;
     int64_t start = esp_timer_get_time();
-    int rc = mbedtls_pkcs5_pbkdf2_hmac_ext(MBEDTLS_MD_SHA256, pin, sizeof(pin),
-                                           salt.data(), salt.size(), 10000,
-                                           output.size(), output.data());
+    int rc = mbedtls_pkcs5_pbkdf2_hmac_ext(
+        MBEDTLS_MD_SHA256, pin, sizeof(pin), salt.data(), salt.size(),
+        roo_comms::radio::detail::kPinIterations, output.size(), output.data());
     int64_t elapsed = esp_timer_get_time() - start;
-    if (rc != 0 || output.front() != 0xec || output.back() != 0x44) {
+    if (rc != 0 || output != expected) {
       return false;
     }
     Serial.printf("KDF,%u,%lu\n", i + 1, static_cast<unsigned long>(elapsed));

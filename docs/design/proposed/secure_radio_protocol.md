@@ -206,14 +206,16 @@ Corrections belong to the controller. When policy still requires a change, issue
 | --- | --- |
 | Each State, Recognized, Command or MembershipProbe | AES-128-GCM protects a small body. HMAC-SHA-256 covers the complete packet for forwarding. ESP-IDF provides these primitives through Mbed TLS. Hardware AES and SHA acceleration are configurable on ESP32, C3 and S3. Acceleration of an entire GCM or HMAC operation depends on the target, backend and message length. Cache the two 16-byte keys per active kind and generation. [Sequence protection](../../secure_radio_protocol.md#sequence-number-protection) adds one AES block per seal or open. No masking key is needed for UnknownPairing. |
 | Each forwarded attempt | A repeater verifies one HMAC, hashes the immutable bytes for duplicate suppression, and produces one HMAC when forwarding. It uses no terminal root or public-key operation on this path. |
-| Key generation and enrollment | P-256 arithmetic and PBKDF2-HMAC-SHA-256 are available through Mbed TLS. Check the [SPAKE2 implementation](../../../src/roo_comms/radio/spake.cpp) against RFC 9382 test vectors. Matter's SPAKE2+ is a different wire protocol. The 10,000-iteration password derivation runs at key generation and enrollment, outside routine reporting. |
+| Key generation and enrollment | P-256 arithmetic and PBKDF2-HMAC-SHA-256 are available through Mbed TLS. Check the [SPAKE2 implementation](../../../src/roo_comms/radio/spake.cpp) against RFC 9382 test vectors. Matter's SPAKE2+ is a different wire protocol. The password derivation runs at key generation and enrollment, outside routine reporting. |
 | Pairing lost | The hub signs an UnknownPairing reply with Ed25519. The device verifies one for a matching pending check. Espressif distributes an ESP-IDF libsodium port providing signing and verification. Positive membership checks use symmetric authentication. Filter unrelated replies before signature verification and bound verification work per pending check. |
 
 #### Cost of pairing
 
-The [10,000-iteration setting](../../secure_radio_protocol.md#key-derivation-and-confirmation) sets the work required to derive the password scalar. [PBKDF2](https://www.rfc-editor.org/rfc/rfc8018.html#section-5.2) with HMAC-SHA-256 produces 32 bytes per block. The 48-byte output requires two blocks, hence **20,000 HMAC evaluations per derivation**. A terminal that generates its key and pairs once normally performs two derivations, one for each step. An ordinary reboot with the key already stored performs none.
+A hub processing an approval synchronously can delay replies to other devices. At 10,000 iterations, [PIN derivation alone](../../validation/secure_radio/v1/README.md#pairing-cost-and-limits) took about one second on the ESP32-C3, exceeding the 550 ms check budget. At 100 iterations the median fell to 10.080 ms.
 
-Doubling the count roughly doubles derivation work for both peers and for anyone computing a candidate scalar. It leaves the PIN space and the success probability of an online guess unchanged. Under SPAKE2's assumptions a passive recording supplies no offline test for PIN guesses. The physical pairing action and explicit approval limit online attempts. Both peers must use the same count to derive the same scalar. [RFC 9382](https://www.rfc-editor.org/rfc/rfc9382.html#section-3.2) recommends a memory-hard function. PBKDF2 trades that resistance for bounded working memory on the device.
+The [100-iteration setting](../../secure_radio_protocol.md#key-derivation-and-confirmation) reduces this work by a factor of 100. [PBKDF2](https://www.rfc-editor.org/rfc/rfc8018.html#section-5.2) with HMAC-SHA-256 produces 32 bytes per block. The 48-byte output requires two blocks, hence **200 HMAC evaluations per derivation**. A terminal that generates its key and pairs once normally performs two derivations, one for each step. An ordinary reboot with the key already stored performs none.
+
+The lower count also reduces the work per guess if a failure such as exposure of an ephemeral secret makes offline verification possible. It leaves the PIN space and the success probability of an online guess unchanged. Under SPAKE2's assumptions a passive recording supplies no offline test for PIN guesses. The physical pairing action and explicit approval limit online attempts. Both peers must use the same count to derive the same scalar. [RFC 9382](https://www.rfc-editor.org/rfc/rfc9382.html#section-3.2) recommends a memory-hard function. PBKDF2 trades that resistance for bounded working memory on the device.
 
 | Trigger | Permitted work |
 | --- | --- |
@@ -224,7 +226,7 @@ Doubling the count roughly doubles derivation work for both peers and for anyone
 
 A received Ready can trigger the device's one derivation during an operator-opened window. Consume that allowance before starting the work. On failure require a fresh local action. Bound discovery entries, callback queues and Ready replies independently. A burst of Discover packets can still consume airtime and scheduling time. Keep expensive cryptography off the radio callback task.
 
-Measure the exact 48-byte derivation separately from point arithmetic, discovery and keypad entry on ESP32-C3. Record median and p95 elapsed time, charge at the battery, and the longest gap in radio servicing during an approval. A derivation lasting 250 ms at an illustrative 100 mA costs 0.0069 mAh. Measure actual charge on the target board.
+The [C3 benchmark](../../validation/secure_radio/v1/README.md#pairing-cost-and-limits) isolates derivation from point arithmetic, discovery and keypad entry. To qualify approval during normal traffic, measure charge at the battery and the longest gap in radio servicing across the full approval.
 
 #### Routine traffic
 
