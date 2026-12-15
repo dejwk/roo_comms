@@ -16,10 +16,26 @@ WitnessedBlobs blobs(primary, alternate, heads);
 Registry registry(blobs);
 class Events : public StationEvents {
  public:
+  char line[80]{};
+  size_t used = 0;
+  bool overflow = false;
+  void clearInput() {
+    crypto::Wipe(line, sizeof(line));
+    used = 0;
+    overflow = false;
+  }
+  void selectionCleared(const Address& mac) override {
+    if (shown == mac) {
+      clearInput();
+      displayed = {};
+      shown = {};
+    }
+  }
   Selection displayed;
   Address shown{};
   void candidate(const Address& mac, const Profile& profile,
                  const Selection& selection, bool replacement) override {
+    clearInput();
     displayed = selection;
     shown = mac;
     Serial.printf(
@@ -160,9 +176,9 @@ void loop() {
   // This standalone hub has no trusted UTC source. A restart during final
   // enrollment delivery requires opening a new replacement pairing.
   radio_link.service(*hub, now);
-  static char line[80];
-  static size_t used = 0;
-  static bool overflow = false;
+  auto& line = events.line;
+  auto& used = events.used;
+  auto& overflow = events.overflow;
   while (Serial.available() > 0) {
     char c = Serial.read();
     if (c == '\r') continue;

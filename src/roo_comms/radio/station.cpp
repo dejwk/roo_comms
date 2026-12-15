@@ -161,6 +161,7 @@ void Station::cancel() {
   window_ = 0;
   selected_ = false;
   local_.reset();
+  for (const auto& c : candidates_) events_.selectionCleared(c->mac);
   candidates_.clear();
   pin_ = {};
   restoreChannel();
@@ -315,7 +316,18 @@ void Station::commission(uint64_t now, uint64_t utc, const Address& from,
     return;
   }
   if (m.device != from || channel != registry_.identity().channel) return;
-  if (m.step == Step::Discover && m.fields[0] < minimum_pin_) return;
+  if (m.step == Step::Discover && m.fields[0] < minimum_pin_) {
+    if (dest == own_) {
+      for (auto& c : candidates_) {
+        if (c->mac == from && c->attempt == nullptr) {
+          c->consumed = true;
+          c->request.size = 0;
+          events_.selectionCleared(from);
+        }
+      }
+    }
+    return;
+  }
   if (dest == kBroadcast && m.step == Step::Discover) {
     Profile role;
     if (!DescriptorOf(m, role)) return;
@@ -336,17 +348,22 @@ void Station::commission(uint64_t now, uint64_t utc, const Address& from,
       cand = c.get();
       break;
     }
-  if (cand != nullptr && m.step == Step::Discover) {
-    if (cand->request.size == p.size &&
-        std::equal(p.bytes.begin(), p.bytes.begin() + p.size,
-                   cand->request.bytes.begin()))
-      return;
+  if (cand != nullptr && m.step == Step::Discover && cand->attempt == nullptr) {
+    // Approval freezes the exact transcript until that attempt terminates.
+
     Commission previous;
-    Decode(cand->request, previous);
-    if (previous.transaction == m.transaction) return;
-    cand->attempt.reset();
-    cand->consumed = false;
+    bool had = Decode(cand->request, previous);
+    bool same = had && previous.size == m.size &&
+                std::equal(m.fields.begin(), m.fields.begin() + m.size,
+                           previous.fields.begin());
+    if (had && previous.transaction == m.transaction &&
+        (same || cand->consumed))
+      return;
+    bool pending = had && !cand->consumed;
     cand->request = p;
+    cand->consumed = false;
+    if (pending && same) return;
+    events_.selectionCleared(from);
     Profile role;
     if (DescriptorOf(m, role))
       events_.candidate(from, role, SelectionOf(m),

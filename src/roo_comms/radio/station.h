@@ -35,6 +35,10 @@ class StationEvents {
   /// approval.
   virtual void candidate(const Address&, const Profile&, const Selection&,
                          bool) {}
+  /// Clears any partially entered PIN for a stale, expired or disallowed
+  /// selection.
+  virtual void selectionCleared(const Address&) {}
+
   /// Reports a new supported snapshot. A null acknowledgment indicates a
   /// sensor.
   virtual void state(const Address&, uint32_t sequence, const uint32_t* ack_id,

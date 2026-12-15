@@ -29,6 +29,8 @@ struct TestLink : Link {
   }
 };
 struct Events : StationEvents {
+  int cleared = 0;
+  void selectionCleared(const Address&) override { ++cleared; }
   int candidates = 0;
   int samples = 0;
   int pairs = 0;
@@ -46,6 +48,59 @@ struct Events : StationEvents {
     ++samples;
   }
 };
+// Verifies nonce-only restarts preserve input, changes invalidate stale
+// approval, and a competing advertisement cannot restart an approved PAKE.
+TEST(Station, ExactApproval) {
+  testing::MemoryBlobs hb;
+  Registry registry(hb);
+  ASSERT_TRUE(registry.createHub(3));
+  std::deque<Air> bus;
+  TestLink link(1, bus);
+  Events events;
+  Station hub(true, registry, link, events, 1, 3);
+  ASSERT_TRUE(hub.begin());
+  ASSERT_TRUE(hub.openHub(0));
+  Address sender{2};
+  Commission d{Step::Discover, sender, {}};
+  d.size = 4;
+  d.fields[0] = 6;
+  d.fields[2] = 42;
+  auto offer = [&]() {
+    Packet p;
+    ++d.transaction[0];
+    ASSERT_TRUE(Encode(d, p));
+    hub.receive(10, 0, sender, link.mac, 3, p);
+  };
+  offer();
+  Selection old = events.selection;
+  offer();
+  EXPECT_EQ(events.candidates, 1);
+  EXPECT_EQ(events.cleared, 0);
+  d.fields[1] = kPower;
+  offer();
+  EXPECT_EQ(events.candidates, 2);
+  EXPECT_FALSE(hub.approve(12, sender, old, "000001", 6));
+  d.fields[0] = 4;
+  offer();
+  EXPECT_FALSE(hub.approve(12, sender, events.selection, "000001", 6));
+  d.fields[0] = 6;
+  offer();
+  ASSERT_TRUE(hub.approve(12, sender, events.selection, "000001", 6));
+  hub.poll(12);
+  ASSERT_FALSE(bus.empty());
+  Packet invite = bus.back().packet;
+  Packet repeat;
+  ASSERT_TRUE(Encode(d, repeat));
+  bus.clear();
+  hub.receive(13, 0, sender, link.mac, 3, repeat);
+  ASSERT_EQ(bus.size(), 1u);
+  EXPECT_EQ(invite.bytes, bus.back().packet.bytes);
+  d.fields[1] = 0;
+  offer();
+  EXPECT_EQ(events.candidates, 3);
+  EXPECT_FALSE(hub.approve(13, sender, events.selection, "000001", 6));
+}
+
 // Verifies the firmware entry points from a full channel sweep through
 // enrollment, loss recovery, fresh reports, authoritative reset and persistence
 // of pairing loss. Both clocks start unsynchronized.
