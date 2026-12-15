@@ -37,6 +37,7 @@ TEST(Registry, RebootAndAtomicReplacement) {
   ASSERT_TRUE(Registry::Cache(e, proof, final, 120001));
   ASSERT_TRUE(r.install(e, false));
   Journal j;
+  j.initialized = 1;
   j.reserved = 256;
   ASSERT_TRUE(r.save(e.credentials.member.id, j));
   Registry boot(blobs);
@@ -88,6 +89,7 @@ TEST(Registry, WellFormedRollbackFailsClosed) {
   ASSERT_TRUE(hub.install(e, false));
   auto enrolled_first = first.values, enrolled_second = second.values;
   Journal j;
+  j.initialized = 1;
   j.reserved = 256;
   ASSERT_TRUE(hub.save(e.credentials.member.id, j));
   j.reserved = 512;

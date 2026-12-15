@@ -5,6 +5,10 @@
 namespace roo_comms {
 namespace radio {
 namespace {
+constexpr uint32_t kRenew = 0xc0000000;
+constexpr uint32_t kReserve = 0xffff0000;
+constexpr uint64_t kDay = 86400000;
+
 uint32_t WireId(const Packet& p) {
   uint32_t id = 0;
   for (unsigned i = 12; i < 16; ++i) id = (id << 8) | p.bytes[i];
@@ -22,17 +26,17 @@ bool Retry(uint64_t elapsed, uint8_t attempts) {
 
 Endpoint::Endpoint(bool hub, const Credentials& c, const Descriptor& d,
                    const Journal& j, JournalStore& store, Delivery& sink,
-                   uint32_t interval)
+                   uint32_t interval, uint32_t days)
     : Endpoint(
           hub, c,
           Profile{d, static_cast<uint32_t>(d.role_case()),
                   static_cast<uint8_t>(
                       d.has_relay() || d.has_smart_plug() ? kActuator : 0)},
-          j, store, sink, interval) {}
+          j, store, sink, interval, days) {}
 
 Endpoint::Endpoint(bool hub, const Credentials& c, const Profile& p,
                    const Journal& j, JournalStore& store, Delivery& sink,
-                   uint32_t interval)
+                   uint32_t interval, uint32_t days)
     : hub_(hub),
       credentials_(c),
       cipher_(credentials_.network, credentials_.member),
@@ -41,7 +45,14 @@ Endpoint::Endpoint(bool hub, const Credentials& c, const Profile& p,
       store_(store),
       sink_(sink),
       cursor_(j.reserved),
+      rotation_ms_(days * kDay),
       check_interval_ms_(interval) {
+  if (j.initialized != 0) {
+    credentials_.member.root = j.root;
+  } else {
+    journal_.root = c.member.root;
+    journal_.initialized = 1;
+  }
   if (j.lost != 0) status_ = Status::PairingLost;
   if (hub && p.supported() && (p.flags & kActuator) != 0 && Ports(p) <= 8) {
     capacity_ = Ports(p) + 1;
@@ -49,7 +60,10 @@ Endpoint::Endpoint(bool hub, const Credentials& c, const Profile& p,
   }
 }
 
-Endpoint::~Endpoint() { crypto::Wipe(&credentials_, sizeof(credentials_)); }
+Endpoint::~Endpoint() {
+  crypto::Wipe(&credentials_, sizeof(credentials_));
+  crypto::Wipe(&journal_, sizeof(journal_));
+}
 
 bool Endpoint::restoreOutputs() {
   if (hub_ || (profile_.flags & kActuator) == 0 || journal_.lost != 0)
@@ -67,16 +81,65 @@ bool Endpoint::persist(const Journal& state) {
       if (goals_[i].id != 0) finish(goals_[i], Outcome::LocalError);
     return false;
   }
+  if (state.generation != journal_.generation) {
+    // Old outcomes still refer to the old generation during their callbacks.
+    for (size_t i = 0; i < capacity_; ++i) {
+      if (goals_[i].id != 0) finish(goals_[i], Outcome::Unconfirmed);
+    }
+    cipher_.reset();
+    credentials_.member.root = state.root;
+    cursor_ = 0;
+    for (auto& h : history_) h = {};
+    attempts_ = 0;
+    can_resume_ = false;
+    maintenance_at_ = 0;
+    status_ = Status::Idle;
+    publish_outputs_ = !hub_ && (profile_.flags & kActuator) != 0;
+  }
   journal_ = state;
   return true;
 }
 
-bool Endpoint::next(uint32_t& number) {
+RotationStatus Endpoint::rotationStatus() const {
+  if (cursor_ == UINT32_MAX) return RotationStatus::Exhausted;
+  if (cursor_ >= kReserve - 1) return RotationStatus::Emergency;
+  if (journal_.confirming != 0) return RotationStatus::Confirming;
+  if (journal_.staged != 0) return RotationStatus::Offered;
+  if (cursor_ >= kRenew - 1 || journal_.ack_id >= kRenew)
+    return RotationStatus::Due;
+  return RotationStatus::Idle;
+}
+
+bool Endpoint::maintenance() const {
+  return !hub_ && (cursor_ >= kRenew - 1 || journal_.ack_id >= kRenew ||
+                   journal_.confirming != 0);
+}
+
+// Derive into an empty journal. The caller must add the first accepted
+// cursor before making the promotion durable.
+bool Endpoint::successor(const uint8_t* secret, Journal& state) const {
+  if (journal_.generation == UINT32_MAX) return false;
+  state = {};
+  state.initialized = 1;
+  state.generation = journal_.generation + 1;
+  state.outputs = journal_.outputs;
+  constexpr char label[] = "roo_comms/v1/rotate";
+  return crypto::Derive(journal_.root.data(), 32, secret, 32,
+                        reinterpret_cast<const uint8_t*>(label),
+                        sizeof(label) - 1, state.root.data(), 32);
+}
+
+bool Endpoint::next(uint32_t& number, bool maintenance) {
+  if (!maintenance && cursor_ >= kReserve - 1) return false;
   can_resume_ = false;
   if (failed_ || journal_.lost != 0 || cursor_ == UINT32_MAX) return false;
   if (cursor_ == journal_.reserved) {
     Journal state = journal_;
-    state.reserved += std::min(uint32_t{256}, UINT32_MAX - cursor_);
+    if (cursor_ >= kReserve - 1) {
+      state.reserved += std::min(uint32_t{4}, UINT32_MAX - cursor_);
+    } else {
+      state.reserved += std::min(uint32_t{256}, kReserve - 1 - cursor_);
+    }
     if (!persist(state)) return false;
   }
   number = ++cursor_;
@@ -85,8 +148,9 @@ bool Endpoint::next(uint32_t& number) {
 
 bool Endpoint::checkDue(uint64_t now) const {
   return !hub_ && !failed_ && journal_.lost == 0 &&
-         status_ != Status::Pending && check_interval_ms_ != 0 &&
-         now >= next_check_;
+         status_ != Status::Pending &&
+         ((check_interval_ms_ != 0 && now >= next_check_) ||
+          (maintenance() && now >= maintenance_at_));
 }
 
 bool Endpoint::publishState(uint64_t now, const State& message, Check mode,
@@ -108,13 +172,20 @@ bool Endpoint::publishState(uint64_t now, const State& message, Check mode,
       plug->set_on(journal_.outputs != 0);
     }
   }
-  bool ask = (mode == Check::Now && status_ != Status::Pending) ||
-             (mode == Check::IfDue && checkDue(now));
+  bool ask =
+      !maintenance() && ((mode == Check::Now && status_ != Status::Pending) ||
+                         (mode == Check::IfDue && checkDue(now)));
   Body body;
   size_t size;
   uint32_t id;
   if (!EncodeState(profile_, sample, body, size) || !next(id)) return false;
-  Header h{Kind::State, 0, 0, ask, credentials_.member.id, id};
+  Header h{Kind::State,
+           0,
+           0,
+           ask,
+           credentials_.member.id,
+           id,
+           (generation() & 1) != 0};
   if (!cipher_.seal(h, body.data(), size, nullptr, out)) return false;
   if (!ask) return true;
   sequence_ = id;
@@ -149,6 +220,11 @@ bool Endpoint::remember(uint64_t now, const Packet& p) {
   if (attempts_ == 0) {
     start_ = now;
     next_check_ = now + check_interval_ms_;
+    if (maintenance())
+      maintenance_at_ =
+          now + (check_interval_ms_ == 0
+                     ? kDefaultCheckIntervalMs
+                     : std::min(check_interval_ms_, kDefaultCheckIntervalMs));
     status_ = Status::Pending;
     signature_checks_ = 0;
   }
@@ -157,8 +233,13 @@ bool Endpoint::remember(uint64_t now, const Packet& p) {
 }
 
 bool Endpoint::check(uint64_t now, Packet& out) {
-  Header h{Kind::MembershipProbe,  0,        attempts_, false,
-           credentials_.member.id, sequence_};
+  Header h{Kind::MembershipProbe,
+           0,
+           attempts_,
+           false,
+           credentials_.member.id,
+           sequence_,
+           (generation() & 1) != 0};
   if (!cipher_.seal(h, nullptr, 0, nullptr, out)) {
     status_ = Status::LocalError;
     return false;
@@ -168,7 +249,8 @@ bool Endpoint::check(uint64_t now, Packet& out) {
 
 bool Endpoint::probe(uint64_t now, Packet& out, uint16_t budget) {
   expire(now);
-  if (hub_ || status_ == Status::Pending || !next(sequence_)) return false;
+  if (hub_ || status_ == Status::Pending || !next(sequence_, true))
+    return false;
   pending_ = Kind::MembershipProbe;
   attempts_ = 0;
   budget_ms_ = budget;
@@ -270,6 +352,12 @@ bool Endpoint::poll(uint64_t now, Packet& out) {
     if (g.id != 0 && Retry(now - g.start, g.attempts))
       return sendCommand(g, out);
   }
+  if (maintenance() && status_ != Status::Pending && now >= maintenance_at_)
+    return probe(now, out);
+  if (publish_outputs_ && publishState(now, {}, Check::None, out)) {
+    publish_outputs_ = false;
+    return true;
+  }
   return !hub_ && status_ == Status::Pending &&
          pending_ == Kind::MembershipProbe && Retry(now - start_, attempts_) &&
          check(now, out);
@@ -279,8 +367,12 @@ SleepSchedule Endpoint::sleepSchedule(uint64_t now) const {
 
   SleepSchedule state{
       credentials_.member.id,
+      generation(),
+      static_cast<uint32_t>(maintenance_at_ > now ? maintenance_at_ - now : 0),
       static_cast<uint32_t>(std::min<uint64_t>(left, check_interval_ms_)),
-      check_interval_ms_, cursor_, journal_.reserved};
+      check_interval_ms_,
+      cursor_,
+      journal_.reserved};
   if (hub_ || failed_ || journal_.lost != 0 ||
       !crypto::Hash(reinterpret_cast<const uint8_t*>(&state),
                     offsetof(SleepSchedule, checksum), state.checksum))
@@ -297,14 +389,19 @@ void Endpoint::resumeChecks(uint64_t now, uint64_t asleep_ms,
   can_resume_ = false;
   if (hub_ || status_ != Status::Idle ||
       kept.pairing != credentials_.member.id ||
+      kept.generation != generation() ||
+      kept.maintenance_ms > kDefaultCheckIntervalMs ||
       kept.remaining_ms > kept.interval_ms ||
       kept.reserved != journal_.reserved || kept.cursor > kept.reserved ||
-      kept.reserved - kept.cursor >= 256 ||
+      kept.reserved - kept.cursor >= (kept.reserved >= kReserve ? 4u : 256u) ||
       !crypto::Hash(reinterpret_cast<const uint8_t*>(&kept),
                     offsetof(SleepSchedule, checksum), checksum) ||
       checksum != kept.checksum)
     return;
   cursor_ = kept.cursor;
+  maintenance_at_ =
+      now +
+      (kept.maintenance_ms > asleep_ms ? kept.maintenance_ms - asleep_ms : 0);
   // A new cadence starts on the next report without wasting the reservation.
   if (kept.interval_ms != check_interval_ms_) return;
   next_check_ =
@@ -350,10 +447,22 @@ bool Endpoint::complete(uint64_t now, const Packet& p, Header h) {
     return false;
   }
   Body body;
-  if (!cipher_.openVerified(p, h, &a.digest, body) || p.size != 48)
+  if (!cipher_.openVerified(p, h, &a.digest, body) ||
+      (h.sequence >= kReserve && p.size != 80))
     return false;
   uint64_t utc = 0;
   for (unsigned i = 0; i < 8; ++i) utc = (utc << 8) | body[i];
+  if (p.size == 80) {
+    Journal fresh;
+    bool ok = successor(body.data() + 8, fresh);
+    crypto::Wipe(body.data(), body.size());
+    fresh.confirming = 1;
+    if (!ok || !persist(fresh)) return false;
+  } else if (journal_.confirming != 0) {
+    Journal state = journal_;
+    state.confirming = 0;
+    if (!persist(state)) return false;
+  }
   recognized_at_ = now;
   status_ = Status::Recognized;
   if (utc != 0) sink_.hubTime(utc, now, now - a.sent);
@@ -377,6 +486,7 @@ bool Endpoint::duplicate(const Header& h, uint64_t now) {
 bool Endpoint::acceptCommand(uint64_t now, const Header& h, const Body& body,
                              size_t size, Packet& reply) {
   Command cmd;
+  if (h.sequence >= kReserve || cursor_ >= kReserve - 1) return false;
   if (h.sequence < journal_.ack_id || !DecodeCommand(profile_, body, size, cmd))
     return false;
   if (!applied_ && journal_.ack_id != 0 && !restoreOutputs()) return false;
@@ -396,18 +506,28 @@ bool Endpoint::acceptCommand(uint64_t now, const Header& h, const Body& body,
 }
 
 bool Endpoint::acceptReport(uint64_t now, const Header& h, const Body& body,
-                            const Packet& p, Packet& reply, uint64_t utc) {
-  Journal state = journal_;
+                            const Packet& p, Packet& reply, uint64_t utc,
+                            Journal& state) {
+  bool promoting = state.generation != generation();
+  if (promoting) state.installed_utc = utc;
+  // Initialize the emergency replay floor before the first reserve request
+  // contributes to the receive cursors.
+  if (!promoting && cursor_ >= kReserve - 1 && state.answered == 0) {
+    state.answered = std::max(state.last_state, state.last_probe);
+    state.answered_attempt = 2;
+  }
   if (h.kind == Kind::State) {
     Snapshot sample;
-    if (!DecodeState(profile_, body, p.size - 40, sample)) return false;
+    if (h.sequence >= kReserve ||
+        !DecodeState(profile_, body, p.size - 40, sample))
+      return false;
     bool fresh = h.sequence > state.last_state;
     if (!fresh && (!h.check || state.last_state - h.sequence >= 32))
       return false;
     if (h.check && h.sequence < state.last_checked) return false;
     if (fresh) {
-      if (sample.has_ack &&
-          (sample.ack_id < state.ack_id || sample.ack_id > cursor_))
+      if (sample.has_ack && (sample.ack_id < state.ack_id ||
+                             sample.ack_id > (promoting ? 0 : cursor_)))
         return false;
       state.last_state = h.sequence;
       state.ack_id = sample.ack_id;
@@ -418,28 +538,70 @@ bool Endpoint::acceptReport(uint64_t now, const Header& h, const Body& body,
       return false;
     if (fresh) {
       if ((profile_.flags & kPower) != 0)
-        sink_.powerStateReceived(0, h.sequence, sample.power);
+        sink_.powerStateReceived(generation(), h.sequence, sample.power);
       if (profile_.supported()) {
         sink_.deliver(h.sequence, sample);
         if (sample.has_ack) resolve(sample);
       }
     }
-    if (!h.check) return false;
+    if (!h.check) {
+      if (promoting) installed_at_ = now;
+      return false;
+    }
   } else {
     if (h.sequence < state.last_probe) return false;
     state.last_probe = h.sequence;
-    if (state.last_probe != journal_.last_probe && !persist(state))
+    if ((promoting || state.last_probe != journal_.last_probe) &&
+        !persist(state))
       return false;
   }
-  if (duplicate(h, now)) return false;
+  if (promoting) installed_at_ = now;
+  return recognize(now, utc, h, p, reply);
+}
+
+bool Endpoint::recognize(uint64_t now, uint64_t utc, const Header& h,
+                         const Packet& p, Packet& reply) {
+  if (duplicate(h, now) || cursor_ == UINT32_MAX) return false;
+  Journal state = journal_;
+  bool save = false;
+  if (state.installed_utc == 0 && utc != 0 && rotation_ms_ != 0) {
+    state.installed_utc = utc;
+    save = true;
+  }
+  bool due = rotation_ms_ != 0 &&
+             ((utc >= state.installed_utc && state.installed_utc != 0 &&
+               utc - state.installed_utc >= rotation_ms_) ||
+              now - installed_at_ >= rotation_ms_);
+  if (state.staged == 0 &&
+      (due || h.sequence >= kRenew || cursor_ >= kRenew - 1)) {
+    if (!detail::Random(state.secret.data(), 32)) return false;
+    state.staged = 1;
+    save = true;
+  }
+  if (cursor_ >= kReserve - 1) {
+    if (h.sequence < state.answered ||
+        (h.sequence == state.answered && h.attempt <= state.answered_attempt))
+      return false;
+    state.answered = h.sequence;
+    state.answered_attempt = h.attempt;
+    save = true;
+  }
+  if (save && !persist(state)) return false;
   Bytes<16> digest;
   uint32_t id;
-  if (!Fingerprint(credentials_.network, p, digest) || !next(id)) return false;
-  Bytes<8> time;
-  for (unsigned i = 0; i < 8; ++i) time[i] = utc >> (56 - 8 * i);
-  Header response{Kind::Recognized,       0, h.attempt, false,
-                  credentials_.member.id, id};
-  return cipher_.seal(response, time.data(), time.size(), &digest, reply);
+  if (!Fingerprint(credentials_.network, p, digest) ||
+      !next(id, state.staged != 0))
+    return false;
+  Bytes<40> response;
+  for (unsigned i = 0; i < 8; ++i) response[i] = utc >> (56 - 8 * i);
+  if (state.staged != 0)
+    std::copy(state.secret.begin(), state.secret.end(), response.begin() + 8);
+  Header header{Kind::Recognized,       0, h.attempt, false,
+                credentials_.member.id, id};
+  bool sealed = cipher_.seal(header, response.data(),
+                             state.staged != 0 ? 40 : 8, &digest, reply);
+  crypto::Wipe(response.data(), response.size());
+  return sealed;
 }
 
 bool Endpoint::receive(uint64_t now, const Packet& p, Packet& reply,
@@ -452,10 +614,20 @@ bool Endpoint::receive(uint64_t now, const Packet& p, Packet& reply,
     return false;
   if (h.kind == Kind::Recognized || h.kind == Kind::UnknownPairing)
     return complete(now, p, h);
-  if (hub_ == (h.kind == Kind::Command) || h.phase) return false;
+  if (hub_ == (h.kind == Kind::Command)) return false;
   Body body;
-  if (!cipher_.openVerified(p, h, nullptr, body)) return false;
-  return hub_ ? acceptReport(now, h, body, p, reply, utc)
+  Journal state = journal_;
+  if (hub_ && h.phase != ((generation() & 1) != 0)) {
+    if (journal_.staged == 0 || !successor(journal_.secret.data(), state))
+      return false;
+    Member candidate{credentials_.member.id, state.root};
+    bool ok = MemberCipher(credentials_.network, candidate)
+                  .openVerified(p, h, nullptr, body);
+    crypto::Wipe(candidate.root.data(), candidate.root.size());
+    if (!ok) return false;
+  } else if (!cipher_.openVerified(p, h, nullptr, body))
+    return false;
+  return hub_ ? acceptReport(now, h, body, p, reply, utc, state)
               : acceptCommand(now, h, body, p.size - 40, reply);
 }
 bool AbsenceResponder::answer(uint64_t now, const Network& n,

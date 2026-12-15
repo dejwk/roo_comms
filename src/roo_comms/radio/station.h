@@ -71,7 +71,8 @@ class Station {
   Station(bool hub, Registry& registry, Link& link, StationEvents& events,
           uint8_t first, uint8_t count,
           uint32_t check_interval_ms = kDefaultCheckIntervalMs,
-          uint8_t minimum_pin = ROO_COMMS_HUB_MIN_PIN_DIGITS);
+          uint8_t minimum_pin = ROO_COMMS_HUB_MIN_PIN_DIGITS,
+          uint32_t rotation_days = 90);
   ~Station();
   /// Loads enrolled endpoints and restores any local actuator target.
   bool begin();
@@ -148,6 +149,7 @@ class Station {
   bool selected_ = false;
   Pin pin_{};
   uint8_t minimum_pin_;
+  uint32_t rotation_days_;
   Discovery discovery_;
   Packet discover_;
   Address own_{};

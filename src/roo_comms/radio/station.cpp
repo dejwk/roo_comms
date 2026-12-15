@@ -33,7 +33,7 @@ struct Station::Peer : JournalStore, Delivery {
         mac(entry.device),
         pairing(entry.credentials.member.id),
         endpoint(station.hub_, entry.credentials, role, j, *this, *this,
-                 station.check_interval_ms_) {}
+                 station.check_interval_ms_, station.rotation_days_) {}
   bool save(const Journal& j) override { return registry.save(pairing, j); }
   void deliver(uint32_t id, const Snapshot& s) override {
     events.state(mac, id, s.has_ack ? &s.ack_id : nullptr, s.power, s.state);
@@ -61,6 +61,7 @@ struct Station::Attempt : EnrollmentStore {
   bool replace = false;
   bool installed = false;
   uint64_t expiry = 0;
+  uint64_t installed_utc = 0;
   Enrollment session;
   Attempt(Station& s, const Commission& d, const Address& hub, uint8_t channel,
           bool replacing)
@@ -78,7 +79,7 @@ struct Station::Attempt : EnrollmentStore {
     entry.credentials = c;
     if (station.hub_ && !Registry::Cache(entry, proof, final, expiry))
       return false;
-    if (!station.registry_.install(entry, replace)) return false;
+    if (!station.registry_.install(entry, replace, installed_utc)) return false;
     installed = station.attach(*station.registry_.device(entry.device));
     return installed;
   }
@@ -91,7 +92,7 @@ struct Station::Candidate {
 };
 Station::Station(bool hub, Registry& r, Link& link, StationEvents& events,
                  uint8_t first, uint8_t count, uint32_t check_interval_ms,
-                 uint8_t minimum_pin)
+                 uint8_t minimum_pin, uint32_t rotation_days)
     : hub_(hub),
       registry_(r),
       link_(link),
@@ -99,7 +100,8 @@ Station::Station(bool hub, Registry& r, Link& link, StationEvents& events,
       first_(first),
       count_(count),
       check_interval_ms_(check_interval_ms),
-      minimum_pin_(minimum_pin) {}
+      minimum_pin_(minimum_pin),
+      rotation_days_(rotation_days) {}
 Station::~Station() = default;
 bool Station::legal(uint8_t ch) const {
   return ch >= first_ && ch < first_ + count_;
@@ -364,6 +366,7 @@ void Station::commission(uint64_t now, uint64_t utc, const Address& from,
   }
   if (cand->attempt == nullptr) return;
   auto& a = *cand->attempt;
+  a.installed_utc = utc;
   a.expiry = utc == 0 ? 0 : utc + (window_ - now);
   if (a.session.receive(now, from, p, a, out)) link_.send(from, out);
   if (a.installed) {

@@ -188,7 +188,7 @@ bool Registry::updateJournal(const Entry& e, const Journal& state) {
   }
   return true;
 }
-bool Registry::install(Entry e, bool replace) {
+bool Registry::install(Entry e, bool replace, uint64_t utc) {
   if (!ready_ || !ValidEntry(e) || find(e.credentials.member.id) != nullptr ||
       (hub_ &&
        (e.credentials.network.id != identity_.network.id ||
@@ -203,7 +203,12 @@ bool Registry::install(Entry e, bool replace) {
   size_t idx = old == nullptr ? entries_.size()
                               : static_cast<size_t>(old - entries_.data());
   e.bank = old == nullptr ? 0 : 1 - old->bank;
-  if (!updateJournal(e, Journal{})) return false;
+  Journal fresh;
+  fresh.initialized = 1;
+  fresh.installed_utc = utc;
+  fresh.root = e.credentials.member.root;
+  crypto::Wipe(e.credentials.member.root.data(), 32);
+  if (!updateJournal(e, fresh)) return false;
   if (idx == updated.size()) {
     updated.push_back(e);
   } else {
@@ -259,6 +264,13 @@ bool Registry::restore(const Bytes<8>& id, Journal& out) {
     return false;
   }
   memcpy(&out, data.data() + 8, sizeof(out));
+  if (out.initialized != 1 || out.lost > 1 || out.staged > 1 ||
+      out.confirming > 1 || out.answered_attempt > 2 ||
+      out.last_checked > out.last_state ||
+      (hub_ ? out.confirming != 0 : out.staged != 0)) {
+    ready_ = false;
+    return false;
+  }
   return true;
 }
 bool Registry::save(const Bytes<8>& id, const Journal& j) {

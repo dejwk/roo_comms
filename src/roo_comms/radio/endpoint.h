@@ -7,6 +7,15 @@ namespace roo_comms {
 namespace radio {
 /// Replay and application state stored atomically for one pairing.
 struct Journal {
+  Bytes<32> root{};
+  Bytes<32> secret{};
+  uint64_t installed_utc = 0;
+  uint32_t generation = 0;
+  uint32_t answered = 0;
+  uint8_t answered_attempt = 0;
+  uint8_t staged = 0;
+  uint8_t confirming = 0;
+  uint8_t initialized = 0;
   uint32_t reserved = 0;
   uint32_t last_state = 0;
   uint32_t last_checked = 0;
@@ -28,6 +37,16 @@ class JournalStore {
   /// recovered before reuse.
   virtual bool save(const Journal& journal) = 0;
 };
+/// Local renewal progress, independent of the last membership result.
+enum class RotationStatus {
+  Idle,
+  Due,
+  Offered,
+  Confirming,
+  Emergency,
+  Exhausted
+};
+
 enum class Status {
   Idle,
   Pending,
@@ -46,6 +65,8 @@ constexpr uint32_t kDefaultCheckIntervalMs = 5 * 60 * 1000;
 /// Never restore a backup of this structure.
 struct SleepSchedule {
   Bytes<8> pairing{};
+  uint32_t generation = 0;
+  uint32_t maintenance_ms = 0;
   uint32_t remaining_ms = 0;
   uint32_t interval_ms = 0;
   uint32_t cursor = 0;
@@ -90,12 +111,14 @@ class Endpoint {
   /// scheduled checks while keeping explicit requests available.
   Endpoint(bool hub, const Credentials& credentials, const Profile& profile,
            const Journal& restored, JournalStore& store, Delivery& sink,
-           uint32_t check_interval_ms = kDefaultCheckIntervalMs);
+           uint32_t check_interval_ms = kDefaultCheckIntervalMs,
+           uint32_t rotation_days = 90);
   /// Constructs a known role without optional power reporting.
   Endpoint(bool hub, const Credentials& credentials,
            const Descriptor& descriptor, const Journal& restored,
            JournalStore& store, Delivery& sink,
-           uint32_t check_interval_ms = kDefaultCheckIntervalMs);
+           uint32_t check_interval_ms = kDefaultCheckIntervalMs,
+           uint32_t rotation_days = 90);
   ~Endpoint();
 
   Endpoint(const Endpoint&) = delete;
@@ -130,6 +153,12 @@ class Endpoint {
   Status status() const { return status_; }
   /// Monotonic time of the last positive membership check in this boot.
   uint64_t recognizedAt() const { return recognized_at_; }
+  /// Current local key generation, scoped to this pairing ID.
+  uint32_t generation() const { return journal_.generation; }
+
+  /// Exposes renewal progress and remaining sender availability.
+  RotationStatus rotationStatus() const;
+
   /// Captures the sender cursor and check interval immediately before
   /// sleep.
   SleepSchedule sleepSchedule(uint64_t now) const;
@@ -152,7 +181,11 @@ class Endpoint {
     uint8_t attempts = 0;
     uint32_t wire = 0;
   };
-  bool next(uint32_t& number);
+  bool next(uint32_t& number, bool maintenance = false);
+  bool maintenance() const;
+  bool successor(const uint8_t* secret, Journal& state) const;
+  bool recognize(uint64_t now, uint64_t utc, const Header& h, const Packet& p,
+                 Packet& reply);
   bool sendCommand(Goal& goal, Packet& out);
   void finish(Goal& goal, Outcome outcome, uint32_t different = 0);
   void expire(uint64_t now);
@@ -163,7 +196,8 @@ class Endpoint {
   bool acceptCommand(uint64_t now, const Header& h, const Body& body,
                      size_t size, Packet& reply);
   bool acceptReport(uint64_t now, const Header& h, const Body& body,
-                    const Packet& p, Packet& reply, uint64_t utc);
+                    const Packet& p, Packet& reply, uint64_t utc,
+                    Journal& state);
   bool duplicate(const Header& h, uint64_t now);
   bool applied_ = false;
   bool hub_;
@@ -176,6 +210,10 @@ class Endpoint {
   uint32_t cursor_ = 0;
   bool can_resume_ = true;
   bool failed_ = false;
+  uint64_t installed_at_ = 0;
+  uint64_t rotation_ms_;
+  uint64_t maintenance_at_ = 0;
+  bool publish_outputs_ = false;
   uint32_t check_interval_ms_;
   uint64_t next_check_ = 0;
   uint8_t signature_checks_ = 0;

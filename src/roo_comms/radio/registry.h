@@ -65,7 +65,7 @@ class Registry {
   /// Finds the current enrollment at a station MAC.
   const Entry* device(const Address& mac) const;
   /// Atomically installs an approved replacement and a fresh counter journal.
-  bool install(Entry entry, bool replace);
+  bool install(Entry entry, bool replace, uint64_t utc = 0);
   /// Retires a pairing. It can subsequently receive signed absence.
   bool remove(const Address& mac);
   /// Atomically retires terminal memberships while keeping enrolled repeaters.
