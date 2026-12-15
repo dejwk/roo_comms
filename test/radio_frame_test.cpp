@@ -63,6 +63,28 @@ TEST(RadioFrame, WireFixtures) {
   EXPECT_TRUE(VerifyAbsence(n, pub, reply, m.id, parsed.sequence, 0, digest));
   digest[0] ^= 1;
   EXPECT_FALSE(VerifyAbsence(n, pub, reply, m.id, parsed.sequence, 0, digest));
+
+  constexpr char label[] = "roo_comms/v1/rotate";
+  Member successor;
+  successor.id = m.id;
+  ASSERT_TRUE(crypto::Derive(m.root.data(), 32, offer.data() + 8, 32,
+                             reinterpret_cast<const uint8_t*>(label),
+                             sizeof(label) - 1, successor.root.data(), 32));
+  h.phase = true;
+  h.sequence = 1;
+  ASSERT_TRUE(Seal(n, successor, h, nullptr, 0, nullptr, p));
+  EXPECT_EQ(Hex(p),
+            "52c1008308090a0b0c0d0e0fa3bb8eeadaea2a5cd1dc023489724b2f09c348d8cc"
+            "8ce46af2bc3c86");
+  ASSERT_TRUE(Fingerprint(n, p, digest));
+  response.sequence = 1;
+  ASSERT_TRUE(Seal(n, successor, response, offer.data(), 8, &digest, reply));
+  EXPECT_EQ(Hex(reply),
+            "52c1000408090a0b0c0d0e0f481c2e89077a50e1d978d3b79096b968a9c8986035"
+            "b2c72c8e25597461f98b73e81a94f1");
+  EXPECT_FALSE(Open(n, m, reply, &digest, parsed, body));
+  digest[15] ^= 1;
+  EXPECT_FALSE(Open(n, successor, reply, &digest, parsed, body));
 }
 
 // Verifies both packed bytes exhaustively after recomputing the group tag.
