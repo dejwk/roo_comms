@@ -1,0 +1,2 @@
+[fields."roo.comms.EnvironmentalSensorState.probe_temperatures_celsius"]
+max_count = 6

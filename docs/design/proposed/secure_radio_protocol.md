@@ -1,6 +1,8 @@
 # Secure radio implementation design
 
-**Proposed implementation for wire version 1 · 2026-12-15**
+**Wire version 1 · Proposed · 2026-12-15**
+
+The v1 schema builds with the local `roo_pb` generator and runtime. The [radio implementation](../../../src/roo_comms/radio) still uses the [prototype schema](../../../proto/comms.proto). For now, override both `roo_pb` and `roo_collections` in the consuming build.
 
 The [secure radio protocol and architecture](../../secure_radio_protocol.md) defines the device behavior and wire format. This design maps those requirements to the ESP32 implementation, explains the tradeoffs and gives a [commit plan](#implementation-plan) and [validation criteria](#testing-plan).
 
@@ -101,7 +103,7 @@ When the exchange ends, release its approval slot and retain the finished D on t
 The [current station](../../../src/roo_comms/radio/station.cpp) and [registry](../../../src/roo_comms/radio/registry.cpp) require a recognized role. Use the same [capability and descriptor validation](../../secure_radio_protocol.md#discover-capabilities) during discovery, installation, startup and registry reset.
 
 1. For Discover, check that the packet contains 32–94 bytes before reading the PIN profile at offset 28 and capabilities at 29. Derive the descriptor length as `packet_size - 30`. Reject reserved bits before replying Ready.
-2. Scan the bytes starting at 30 for exactly one length-delimited role spanning the entire descriptor. Check the encoded length against the remaining bytes before decoding. A generated [oneof accessor](https://protobuf.dev/programming-guides/proto3/#oneof) alone cannot distinguish an unknown selection from an absent one.
+2. Use the [protobuf boundary check](#protobuf-codecs) from offset 30 and require the role selection to consume the entire descriptor. A generated [oneof accessor](https://protobuf.dev/programming-guides/proto3/#oneof) alone cannot distinguish an unknown selection from an absent one.
 3. Validate capabilities against known roles. Retain the role number and the exact capability byte even when the role is unfamiliar.
 
 The [registry entry](../../../src/roo_comms/radio/registry.h) reserves 64 bytes for the descriptor even when the role uses only six. The transport alone would allow 220 bytes (250 − 30). Raising the fixed slot to 220 would add 156 bytes per member to both the in-memory catalog and each serialized copy, or 4,992 bytes per copy for 32 members. It would also require larger [commissioning buffers](../../../src/roo_comms/radio/commissioning.h) and [transcript storage](../../../src/roo_comms/radio/enrollment.cpp).
@@ -116,7 +118,7 @@ A smart plug's voltage, power and switch describe one outlet. Two temperature re
 
 | Terminal | Implementation |
 | --- | --- |
-| Environmental sensor | Keep independent temperature probes in installation order, separate from the AHT20 and BMP280 readings. Validate `temperature_probe_count` from 0 to 6, requiring a probe when neither chip is present. Bound the [packed array](https://protobuf.dev/programming-guides/encoding/#packed) to six elements in the [generator settings](../../../proto/comms.roo_pb.toml). |
+| Environmental sensor | Keep independent temperature probes in installation order, separate from the AHT20 and BMP280 readings. Validate `temperature_probe_count` from 0 to 6, requiring a probe when neither chip is present. Bound the probe array to six elements in the [generator settings](../../secure_radio_v1.roo_pb.toml). |
 | Binary sensor | Present the enrolled condition, report each change and schedule the next refresh. For motion and vibration, track the [hold interval](../../secure_radio_protocol.md#environmental-and-binary-sensors) across timer sleep. A new detection replaces the expiry. The last active report alone cannot reconstruct a count of events. |
 | Relay | Keep up to eight independent output goals and report all ports together. |
 | Smart plug | Present one controllable outlet with its own advertised meter channels. Store cumulative Wh as an integer, independent of the output journal. Use a meter that retains its total or omit that capability. |
@@ -125,40 +127,36 @@ An input-only role has no actuator journal or pending Commands. A repeater keeps
 
 ### Command and State streams
 
-Use [`Command` and `State`](../../secure_radio_protocol.md#protobuf-bodies) as the two application messages. The authenticated kind chooses the decoder. Match each oneof field number to its descriptor role. Follow the [protobuf style guide](https://protobuf.dev/programming-guides/style/) with the repository's `kValue` convention for enum constants. Only the two membership replies use a saved check digest.
-
-[Discover byte 29](../../secure_radio_protocol.md#discover-capabilities) uses bit 0 for `reports_power_state` and bit 1 for `accepts_commands`. The remaining six bits are reserved. The descriptor occupies the rest of Discover, so the packet length already tells the decoder how many bytes to read. Reusing the length byte saves two bytes for a power-reporting sensor and four for a power-reporting relay. The role protobuf keeps its field numbers 2–6. Allow multi-byte tags and lengths for future roles.
+[Discover byte 29](../../secure_radio_protocol.md#discover-capabilities) selects the common State fields. Keeping those flags outside the role descriptor lets an older hub interpret power data without a decoder for that role.
 
 Compute the [State header](../../secure_radio_protocol.md#state-header) from the installed capability byte, independently of the role decoder. Emit three bytes for advertised power first, then four for the durable `ack_id` only on Command-capable terminals. With neither flag the protobuf begins immediately. Use byte-wise access for the acknowledgment, which starts at offset 19 when both flags are set. Sample battery voltage and percentage independently of the active supply. Measure after temperature sampling and before radio startup. When data is unavailable send the documented marker in the advertised slot without delaying transmission.
 
 Encode `on_battery` in bit 7 of byte 18. Seven bits suffice for 0–100% and the unavailable value, so the source costs no extra bytes. Handle the no-report marker `FF FF 7E` before extracting the bit. Deliver an absent `power_state` for that sample. Never infer the supply from battery voltage, battery presence or an earlier snapshot.
 
+#### Protobuf codecs
+
+Build the [v1 schema](../../secure_radio_v1.proto) separately because the prototype also declares `roo.comms.PairingDescriptor`. At integration, replace the prototype radio definitions, carry over the [six-probe bound](../../secure_radio_v1.roo_pb.toml) and [regenerate the headers](../../../proto/generate.sh) from the same `roo_pb` checkout as the runtime.
+
+**Send.** Build messages with generated setters. Pass the available capacity to `roo_pb::Serialize` and frame the returned bytes. Keep the original Discover bytes for pairing. Never reconstruct authenticated bytes by re-encoding.
+
+**Receive.** Use a bounded `roo_pb::Input` to locate the single length-delimited role and check the [message boundary, role and padding](../../secure_radio_protocol.md#decoding-and-future-extensions). For an [unfamiliar role](#devices-with-unfamiliar-roles), validate the bounded payload with `tag()` and `skip()`. Never use this path for a malformed known role.
+
+For known roles, set [`ParseOptions::unknown_field_policy`](https://github.com/dejwk/roo_pb/blob/main/docs/semantics.md#extensions-and-unknown-fields) once for the whole message tree.
+
+| Message | `roo_pb::UnknownFieldPolicy` | Reason |
+| --- | --- | --- |
+| `Command` | `kReject` | Reject unfamiliar operations and wrong wire types, including inside the selected command. |
+| `PairingDescriptor`, `State` | `kSkip` | Allow compatible additions inside the role. Without retention storage, the default `kPreserve` fails on these additions. |
+
+Use `Input` to reject duplicate singular fields, out-of-range numbers, booleans outside 0 and 1, and nonminimal `RelayCommand` varints. Under `kSkip`, also reject wire-type mismatches on known fields before the decoder skips them.
+
+Pass the exact protobuf bytes and options to `roo_pb::Parse`. Validate the temporary message’s selected case, required presence and role constraints before changing replay state or invoking callbacks.
+
 #### Sizing Command and State frames
 
-Use the same [four-byte rounding rule](../../secure_radio_protocol.md#frame-sizes-and-padding) for every application frame. H counts the common bytes in the encrypted body. P counts the protobuf including its outer tag and length. Round 40 + H + P up to the next multiple of four, leaving exact multiples unchanged.
+Use the [frame size and padding rules](../../secure_radio_protocol.md#frame-sizes-and-padding) with the actual serialized length. Keep the [250-byte packet buffer](../../../src/roo_comms/radio/frame.h) and increase the plaintext capacity from 206 to **208 bytes**. Subtract the common header size before serializing State. A generated `kMaxEncodedSize` bounds local output and cannot limit incoming extensions.
 
-| Payload | Power | H | P | Unpadded frame | Padding | Frame |
-| --- | --- | ---: | ---: | ---: | ---: | ---: |
-| `Command.relay`, read / turn port 8 on | — | 0 | 6 / 8 | 46 / 48 | 2 / 0 | 48 |
-| `Command.smart_plug`, read / write | — | 0 | 2 / 4 | 42 / 44 | 2 / 0 | 44 |
-| `State.sensor`, one temperature probe only | Yes | 3 | 8 | 51 | 1 | 52 |
-| `State.sensor`, both chips | No | 0 | 22 | 62 | 2 | 64 |
-| `State.sensor`, both chips | Yes | 3 | 22 | 65 | 3 | 68 |
-| `State.sensor`, both chips and one probe | Yes | 3 | 28 | 71 | 1 | 72 |
-| `State.sensor`, both chips and six probes | Yes | 3 | 48 | 91 | 1 | 92 |
-| `State.relay`, any output bitmap | No | 4 | 7 | 51 | 1 | 52 |
-| `State.relay`, any output bitmap | Yes | 7 | 7 | 54 | 2 | 56 |
-| `State.binary_sensor` | Yes | 3 | 4 | 47 | 1 | 48 |
-| `State.smart_plug`, switch only / all measurements | No | 4 | 4 / 28 | 48 / 72 | 0 / 0 | 48 / 72 |
-| `State.smart_plug`, switch only / all measurements | Yes | 7 | 4 / 28 | 51 / 75 | 1 / 1 | 52 / 76 |
-
-A [protobuf varint](https://protobuf.dev/programming-guides/encoding/#varints) takes one or two value bytes for each `RelayCommand` bitmap. Every combination fits the same 48-byte frame. In a State without power reporting, a varint would make port 8 visible through the frame length. Use `fixed32` for `RelayState.outputs` to keep the size constant for each capability setting. This costs at most four extra bytes per frame after rounding. Keep explicit presence even for zero. Reject missing fields, nonminimal Command varints and out-of-range masks or reported outputs before narrowing.
-
-For a sensor, six packed floats use 24 value bytes plus two field bytes. Both chips add 20 bytes and the outer selection adds two, for a 48-byte maximum. A fully metered plug uses two bytes for the selection, two for the switch, 15 for voltage, current and power and nine for cumulative energy.
-
-Keep the [250-byte packet buffer](../../../src/roo_comms/radio/frame.h). Increase the plaintext buffer and any ciphertext limits from 206 to **208 bytes** for the 248-byte maximum. The [repeater queue](../../../src/roo_comms/radio/repeater.h) needs no role decoder. It accepts all 52 possible aligned application lengths. Padding costs at most three bytes.
-
-After public length checks and authentication, validate H against the available body. Read the outer tag and length within the remaining space. Verify the [role, size, presence and padding](../../secure_radio_protocol.md#decoding-and-future-extensions) before dispatch. Never infer the end by trimming zeros. Skip compatible optional State extensions. Reject unknown operations. Verify any acknowledgment and power fields before committing an observation.
+Allow the [repeater queue](../../../src/roo_comms/radio/repeater.h) to carry all 52 aligned application lengths. The radio layer checks padding independently of the role decoder. For example, a future role 16 with a 130-byte submessage occupies 134 serialized bytes. With both common fields the complete frame uses 40 + 7 + 134 + 3 = 184 bytes.
 
 #### Ordering and acknowledgment
 
@@ -358,7 +356,7 @@ Follow the [C++ authoring guidance](../../../.github/instructions/general-cpp-co
 | Proposed commit | Deliverable and validation |
 | --- | --- |
 | Encode the 16-byte enrolled header | Update the [header codec](../../secure_radio_protocol.md#header-bytes), body offsets, trace examples and repeater parser together. Verify the `52 C1` prefix, reject an unknown version and keep commissioning distinct. Check all 256 byte values against the [allowed encodings](../../secure_radio_protocol.md#message-kinds). Verify the key context excludes the high bits and authenticated inputs preserve them. |
-| Define Command and State codecs | Generate the commented schema with matching role numbers and `kValue` enum constants. Test minimal `RelayCommand` varints around 127/128. Verify all 256 relay output bitmaps produce a 52-byte State without power reporting and 56 bytes with it. Test all four State header layouts, all four membership layouts, selection presence, explicit zeros, wrong roles, power and acknowledgment fields and full and sparse readings. |
+| Define Command and State codecs | Integrate the [v1 schema](../../secure_radio_v1.proto) and bounds, regenerate the messages and apply the [codec policies](#protobuf-codecs). Reject an unknown plug operation that would otherwise become a read. Accept optional State fields but reject a known field with the wrong wire type. Test duplicate singular fields, boolean 2, integer overflow and minimal `RelayCommand` varints around 127/128. Verify all 256 relay output bitmaps produce a 52-byte State without power reporting and 56 bytes with it. Test all four State header layouts, all four membership layouts, selection presence, explicit zeros, wrong roles, power and acknowledgment fields and full and sparse readings. |
 | Round application frames to four bytes | Update the [length calculation](../../secure_radio_protocol.md#frame-sizes-and-padding), 208-byte receive buffer, examples and shared parser. Test all padding lengths, unnecessary or nonzero padding, a valid final zero, a multi-byte role tag and length, 248-byte frames and oversize inputs. |
 | Share one sender sequence across kinds | Update the journal, allocator and sleep checkpoint. Verify independent reboot, interrupted reservations and no ID reuse across kinds. Reject untrusted journals and wraparound. Document the changed journal format. |
 | Mask the sequence field | Update the frame codec, membership digests, signed echo and repeater example together. Check the [wire example](../../secure_radio_protocol.md#rotation-wire-example), short ciphertext samples, zero wire field, tampering, retry masks and absence without a root. |
@@ -371,7 +369,7 @@ Follow the [C++ authoring guidance](../../../.github/instructions/general-cpp-co
 | Add local pairing key recovery | Wire readout into the terminal and repeater examples and document the procedure in the README. Test USB-C power-on with batteries removed in paired, unpaired and lost states, plus the development-board BOOT fallback. Verify exact width and leading zeros at each length. Check early release, one readout across a held press and timer wake, UART readiness via Enter, console timeout and immediate startup with the button released. Check that normal boots, USB attachment during operation, sleep wakes, pairing, cancellation, remote consoles and hub logs never emit the key. |
 | Handle pairing presses across sleep and cancellation | Update the button handling and hub approval examples. Test short release, a press spanning a scheduled sleep, pairing at two seconds and cancellation on a fresh press. Hold through timeout, wake on release and pair again before the next timer wake. Verify no wake loop. |
 | Enforce local PIN policy and preserve input across restarts | Connect the hub minimum to Ready, candidate filtering and approval. Update keypad and terminal examples with both build flags. Check mixed lengths, default and lowered minima, compile-time range errors, a changed profile or capability byte during entry, a stale UI approval and preservation only across a nonce change. Check one exchange per approval and no automatic fallback. |
-| Read capabilities independently of the role | Remove both common booleans from `PairingDescriptor` and regenerate the codec. Carry the capability byte, role number and exact descriptor through approval and restore. Test known-role conflicts, all four flag combinations with an unfamiliar role, a 64-byte descriptor with both flags, unknown binary classification, restart, reset and later recognition. Reject missing or duplicate roles, extra top-level fields, malformed fields and 65-byte descriptors. |
+| Read capabilities independently of the role | Use the [generated descriptor](#protobuf-codecs) and keep the capability byte separate. Carry the byte, role number and exact descriptor through approval and restore. Test compatible descriptor additions, known-role conflicts, all four flag combinations with an unfamiliar role, a 64-byte descriptor with both flags, unknown binary classification, restart, reset and later recognition. Reject missing or duplicate roles, extra top-level fields, malformed fields and 65-byte descriptors. |
 | Verify discovery and approval recovery | Exercise discovery with zero, one and two ready hubs, missed advertisements and an unexpected responder. Cover SPAKE2 vectors, leading zeros, all zeros and all nines at each width, MAC substitution, failed confirmation, channel discovery, lost-confirmation retries and reset-safe storage. Exercise a 30-second pause during keypad entry followed by a lost first Invite. Verify that approval remains usable, the hub resends the same Invite and duplicates cannot extend a deadline. Verify that even the sole visible candidate must complete key confirmation before enrollment. |
 | Qualify the 100 ms discovery sweep | Run 1,000 sweeps per profile with one hub and two hubs on different channels, under idle and busy conditions at the intended range limit. Require detection of the intended hub in at least 99% of single-hub sweeps and both hubs in at least 99% of two-hub sweeps on every profile. If necessary test the [longer dwells](#discovery-time) in order. Retain the first passing dwell and report any failure even at baseline. |
 | Bound and measure pairing work | Count derivations on both peers through duplicate traffic, failed confirmation and repeated sweeps. Verify the [per-action limits](#cost-of-pairing). Measure 100 derivations on ESP32-C3, then repeat approval while servicing an existing terminal. Check the ordinary delivery target during enrollment. |

@@ -1,0 +1,121 @@
+syntax = "proto3";
+
+package roo.comms;
+
+// Role and hardware advertised from Discover offset 30. Exactly one role is required.
+message PairingDescriptor {
+  message EnvironmentalSensor {
+    // Includes temperature and relative humidity from one AHT20.
+    bool has_aht20 = 1;
+    // Includes temperature and pressure from one BMP280.
+    bool has_bmp280 = 2;
+    // Number of independent temperature sensors, 0 through 6. Excludes
+    // both chip temperatures above. Probe indices stay fixed after pairing.
+    uint32 temperature_probe_count = 3;
+  }
+
+  message Relay {
+    // Number of independently switchable outputs, 1 through 8.
+    uint32 port_count = 1;
+  }
+
+  // Infrastructure only. No Command or State payload.
+  message Repeater {}
+
+  message BinarySensor {
+    // Meaning of an active input.
+    enum Type {
+      kGeneric = 0;      // Input asserted.
+      kContact = 1;      // Contact open.
+      kMotion = 2;       // Motion within the hold interval.
+      kOccupancy = 3;    // Occupied.
+      kWaterLeak = 4;    // Water detected.
+      kLiquidLevel = 5;  // Level at or above the configured threshold.
+      kVibration = 6;    // Vibration within the hold interval.
+    }
+
+    // One condition per terminal.
+    Type type = 1;
+    // Milliseconds to stay active after the latest detection. Use 1–60000
+    // for motion or vibration and zero for other types.
+    uint32 hold_ms = 2;
+  }
+
+  // One switched outlet. Each flag enables an independent meter reading.
+  message SmartPlug {
+    bool measures_voltage = 1;  // RMS voltage.
+    bool measures_current = 2;  // RMS current.
+    bool measures_power = 3;    // Active power consumed.
+    bool measures_energy = 4;   // Cumulative energy consumed.
+  }
+
+  // The field number identifies the role across all three messages.
+  oneof role {
+    EnvironmentalSensor sensor = 2;
+    Relay relay = 3;
+    Repeater repeater = 4;
+    BinarySensor binary_sensor = 5;
+    SmartPlug smart_plug = 6;
+  }
+}
+
+// Select the operation for the enrolled actuator.
+message Command {
+  oneof contents {
+    RelayCommand relay = 3;
+    SmartPlugCommand smart_plug = 6;
+  }
+}
+
+// One complete snapshot. Any common fields precede this protobuf.
+message State {
+  oneof contents {
+    EnvironmentalSensorState sensor = 2;
+    RelayState relay = 3;
+    BinarySensorState binary_sensor = 5;
+    SmartPlugState smart_plug = 6;
+  }
+}
+
+message RelayCommand {
+  // Required. Bit 0 selects port 1. Zero requests a snapshot.
+  optional uint32 mask = 1;
+  // Required. Desired logical values on selected ports. Send zero on reads.
+  optional uint32 outputs = 2;
+}
+
+message SmartPlugCommand {
+  // Absent reads the outlet. Explicit false turns it off and true turns it on.
+  optional bool on = 1;
+}
+
+message EnvironmentalSensorState {
+  // One Celsius reading per independent probe in installation order.
+  // Length equals temperature_probe_count. NaN marks a missing reading.
+  repeated float probe_temperatures_celsius = 1 [packed = true];
+  // Omit unavailable chip readings. Keep the two temperatures distinct.
+  optional float aht20_temperature_celsius = 2;
+  optional float aht20_humidity_percent = 3;  // Relative humidity.
+  optional float bmp280_temperature_celsius = 4;
+  optional float bmp280_pressure_pa = 5;  // Absolute pressure in pascals.
+}
+
+message RelayState {
+  // Required. Bit 0 is port 1. A set bit means the logical output is on.
+  optional fixed32 outputs = 1;
+}
+
+message BinarySensorState {
+  // Required even when false. The descriptor defines the condition.
+  optional bool active = 1;
+}
+
+message SmartPlugState {
+  // Required logical switch position, independent of the measured load.
+  optional bool on = 1;
+  // Report only advertised and currently available measurements.
+  optional float voltage_volts = 2;  // RMS volts.
+  optional float current_amps = 3;   // RMS amperes.
+  optional float power_watts = 4;    // Active power in watts.
+  optional fixed64 energy_wh = 5;    // Whole watt-hours since meter reset.
+}
