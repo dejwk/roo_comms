@@ -23,7 +23,7 @@ Each terminal and repeater generates its own **pairing key** on first startup. T
 
 **Pairing** starts when the operator opens pairing mode on the intended hub, then holds the pairing button on the powered device for two seconds. The same press wakes a sleeping sensor. The device presents its Wi-Fi station MAC, a public **PIN profile** specifying the entry format, a **capability byte** for common State fields and a **descriptor** describing its role and hardware. The operator selects that candidate, enters its pairing key on the hub and approves it. A password-authenticated exchange proves both sides know the key without transmitting it.
 
-Each successful enrollment creates a fresh **pairing ID** and **root key** shared by the device and hub. The hub uses the ID to look up that enrollment. The root protects ordinary traffic. Repeaters enroll in their own role and receive the shared network forwarding key. Adding one leaves terminals paired to the same hub. Terminals also pin the hub's long-lived public signing key so they can recognize it even after it has forgotten their individual secrets.
+Each successful enrollment creates a fresh **pairing ID** and **root key** shared by the device and hub. The hub uses the ID to look up that enrollment. The root protects ordinary traffic. All enrolled devices receive the network forwarding key to authenticate broadcasts. Only repeaters rebroadcast other devices' frames. Adding a repeater leaves terminal pairings intact. Both terminals and repeaters pin the hub's long-lived public signing key so they can verify a signed rejection even after the hub has forgotten their individual secrets.
 
 A device may stay installed for years. To renew its keys before the sequence space runs out, the hub offers a fresh secret in an ordinary membership reply. Each **generation** is the lifetime of one per-device root and its counters. Enrollment starts generation 0. [Rotation](#automatic-root-rotation) changes that root without a button press, PIN entry or change of ownership.
 
@@ -576,7 +576,7 @@ message EnvironmentalSensorState {
 
 message RelayState {
   // Required. Bit 0 is port 1. A set bit means the logical output is on.
-  optional uint32 outputs = 1;
+  optional fixed32 outputs = 1;
 }
 
 message BinarySensorState {
@@ -628,11 +628,11 @@ A weather station with both chips and no independent probes uses 22 protobuf byt
 
 **What an observer learns.** The pairing ID links transmissions across rotations. An observer can count frames in range and see their kind, length, timing, uplink phase and rotation offers. Masked sequence fields hide the number of allocations between captures. Discovery advertises the capabilities and descriptor in clear.
 
-Four-byte rounding can expose individual values when they change the encoded length. For example, with the current eight-port RelayState and no power reporting, port 8 OFF fits a one-byte bitmap and a 48-byte frame. Port 8 ON needs a two-byte bitmap and a 52-byte frame. With power reporting both frames occupy 52 bytes.
+Four-byte rounding can reveal which optional readings are present. To keep the position of port 8 private, `RelayState.outputs` uses a fixed-width bitmap. With the fields defined here, all 256 output combinations of an eight-port relay produce a 52-byte State without power reporting or a 56-byte State with it.
 
 #### Plaintext payload layout
 
-The Command protobuf starts at frame offset 16. The State protobuf starts at 16 + [H](#state-header). Each selection is one [length-delimited protobuf field](https://protobuf.dev/programming-guides/encoding/#length-delimited). For today's roles, one tag byte and one length byte precede the N submessage bytes, so P = 2 + N. Use [explicit presence](https://protobuf.dev/programming-guides/field_presence/) where a zero or false value differs from absence. Protobuf `fixed64` and `float` values are little-endian. Encode relay bitmaps as minimal unsigned varints. A value of 0–127 takes one value byte and 128–255 takes two.
+The Command protobuf starts at frame offset 16. The State protobuf starts at 16 + [H](#state-header). Each selection is one [length-delimited protobuf field](https://protobuf.dev/programming-guides/encoding/#length-delimited). For today's roles, one tag byte and one length byte precede the N submessage bytes, so P = 2 + N. Use [explicit presence](https://protobuf.dev/programming-guides/field_presence/) where a zero or false value differs from absence. Protobuf [`fixed32`, `fixed64` and `float` values](https://protobuf.dev/programming-guides/encoding/#non-varint-numbers) are little-endian. Encode the two `RelayCommand` bitmaps as minimal unsigned varints. A value of 0–127 takes one value byte and 128–255 takes two.
 
 The last two columns give total frame sizes or their bounds. Power reporting affects State only.
 
@@ -641,7 +641,7 @@ The last two columns give total frame sizes or their bounds. Power reporting aff
 | RelayCommand | `0x1A` | 4–6 | Required `mask` and `outputs` | 48 | 48 |
 | SmartPlugCommand | `0x32` | 0 or 2 | Absent `on` reads, present writes | 44 | 44 |
 | EnvironmentalSensorState | `0x12` | 0–46 | Packed temperature probes and optional chip readings | 44–88 | 48–92 |
-| RelayState | `0x1A` | 2–3 | Required `outputs` | 48–52 | 52 |
+| RelayState | `0x1A` | 5 | Required `fixed32 outputs` | 52 | 56 |
 | BinarySensorState | `0x2A` | 2 | Required `active` | 44 | 48 |
 | SmartPlugState | `0x32` | 2–26 | Required `on` and optional readings | 48–72 | 52–76 |
 
@@ -653,9 +653,10 @@ The last two columns give total frame sizes or their bounds. Power reporting aff
 | Command, turn port 8 ON | — | `1A 06 08 80 01 10 80 01` | Nothing |
 | Command, read plug | — | `32 00` | 2 zero bytes |
 | Command, turn plug OFF | — | `32 02 08 00` | Nothing |
-| State, relay OFF before the first Command | `00 00 00 00` | `1A 02 08 00` | Nothing |
-| State, port 2 ON, `ack_id = 41` | `00 00 00 29` | `1A 02 08 02` | Nothing |
-| State, port 8 ON, `ack_id = 42` | `00 00 00 2A` | `1A 03 08 80 01` | 3 zero bytes |
+| State, relay OFF before the first Command | `00 00 00 00` | `1A 05 0D 00 00 00 00` | 1 zero byte |
+| State, port 2 ON, `ack_id = 41` | `00 00 00 29` | `1A 05 0D 02 00 00 00` | 1 zero byte |
+| State, port 8 ON, `ack_id = 42` | `00 00 00 2A` | `1A 05 0D 80 00 00 00` | 1 zero byte |
+| Same relay State with external power and no battery readings | `FF FF 7F 00 00 00 2A` | `1A 05 0D 80 00 00 00` | 2 zero bytes |
 | State, one probe at 20 °C, on battery at 3000 mV and 80% | `0B B8 D0` | `12 06 0A 04 00 00 A0 41` | 1 zero byte |
 | State, closed contact without power reporting | — | `2A 02 08 00` | Nothing |
 | State, closed contact, on battery at 2800 mV | `0A F0 FF` | `2A 02 08 00` | 1 zero byte |
@@ -668,7 +669,7 @@ The authenticated kind chooses the outer schema, so both relay selections can us
 1. **Check the frame length.** Endpoints and repeaters accept the entire [application length range](#frame-sizes-and-padding) in four-byte increments. Membership lengths are specific to their kind. A repeater verifies the forwarding tag and forwards opaque bytes. It never needs a role decoder.
 2. **Authenticate before parsing.** Verify GCM over the full ciphertext including padding. Compute H from the authenticated enrollment, require room for H and a selection, and validate the present common fields. Decode the outer tag and length as minimal protobuf varints from offset 16 + H. Compute P from both varint widths and N. Never scan for the last nonzero byte. Zero can be a real field value.
 3. **Check the envelope.** Require exactly one length-delimited selection with the enrolled role number. Check bounds before adding lengths. Require exactly the prescribed zero padding. Validate the selected message's protobuf wire structure within N bytes. Reject truncated fields, illegal tags and lengths, invalid common fields or an unexpected role before publishing anything.
-4. **Decode supported roles.** Pass exactly P bytes to the typed decoder. Reject malformed or duplicate singular fields, missing required values, nonminimal relay varints and readings outside the advertised capabilities. Encode booleans as 0 or 1. Never fall back to partial reporting after a known message fails validation. Apply [State ordering](#state-ordering-and-command-acknowledgments) before advancing any cursor or publishing an observation.
+4. **Decode supported roles.** Pass exactly P bytes to the typed decoder. Reject malformed or duplicate singular fields, missing required values, nonminimal `RelayCommand` varints and readings outside the advertised capabilities. Encode booleans as 0 or 1. Never fall back to partial reporting after a known message fails validation. Apply [State ordering](#state-ordering-and-command-acknowledgments) before advancing any cursor or publishing an observation.
 
 For example, a future State role numbered 16 with a 130-byte submessage has tag `82 01` and length `82 01`. P is 134 bytes. With both common fields the unpadded frame needs 181 bytes, so it travels in 184 bytes with three zero bytes. There is no new message kind or version.
 
@@ -796,7 +797,9 @@ sequenceDiagram
     end
 ```
 
-Accept a reply only before the deadline after authenticating it against a saved attempt of the current check. Match the pairing and attempt. The saved digest binds the phase of the original check. For a signed NACK also compare the four echoed wire bytes with that exact attempt. Close the pending exchange once. On a verified UnknownPairing, persist pairing-lost status, stop application traffic and rotation under that pairing and require explicit user action to pair again. Consecutive misses can be displayed as loss of contact.
+Accept a reply only before the deadline after authenticating it against a saved attempt of the current check. Match the pairing and attempt. The saved digest binds the phase of the original check. For a signed NACK also compare the four echoed wire bytes with that exact attempt. Close the pending exchange once. Consecutive misses can be displayed as loss of contact.
+
+On a verified UnknownPairing for the device's own live check, immediately stop application traffic, membership checks and rotation under that pairing. A repeater must also stop accepting frames for forwarding and discard all queued forwards, including those waiting for jitter timers. Persist pairing-lost status before reporting it. Keep these functions disabled across restarts until a new user-approved enrollment succeeds. A timeout, an invalid reply or a rejection addressed to another device leaves forwarding enabled.
 
 #### Wall time in Recognized
 
@@ -868,6 +871,20 @@ Use consecutive byte values in each inclusive hex range. Network `00–07`, pair
 #### Hub registry reset and recovery
 
 While initializing or recovering from accidental database corruption the hub stays silent about absence. Treating a failed read as an empty registry would let a storage fault unpair an entire installation. A normal hub restart restores registry, keys and counters. A **registry reset** atomically retires all terminal memberships, including unsupported roles and their pending rotations. It preserves repeater memberships and their journals so a sleeping terminal can receive signed absence over its original path. Remove a repeater individually to retire it. The reset preserves the network ID, channel, forwarding key and signing identity in a separate recovery record. Only after reset completion can the hub sign absence. A total wipe, replacement hub, unavailable forwarding key or changed channel can leave the terminal with silence. A different signing identity cannot establish that the original hub forgot the device. Recover through user-approved pairing in that case. Protect the recovery record against rollback and copying to concurrently active hubs.
+
+#### Forwarding key compromise
+
+**Ordinary removal** retires one pairing at the hub. Other pairings remain valid, although removing a repeater can interrupt coverage. A repeater that verifies [its own signed rejection](#membership-checks-and-reset-behavior) stops forwarding. Removal cannot invalidate a copy of the network forwarding key. Every member receives that key, including sensors that never forward traffic. Both [root rotation](#automatic-root-rotation) and a [registry reset](#hub-registry-reset-and-recovery) preserve it.
+
+A valid [group tag](https://www.rfc-editor.org/rfc/rfc3740.html#section-5.3) shows that someone with the key authenticated the frame. It cannot identify which member did so. A radio within range of even one repeater can use a copied key to consume forwarding capacity and delay or displace legitimate traffic. The transmitter can be a compromised device already on site. The forwarding key alone cannot decrypt readings, authorize Commands, forge State or sign a rejection.
+
+**To retire an exposed forwarding key**, v1 requires re-enrollment of every device that will remain in service. There is no online group key update.
+
+1. Isolate the compromised device. Leave it out of the new network until it can be trusted again. Replace any exposed device PIN and its printed copy before re-enrollment.
+2. Retire the old installation and provision a fresh network ID and random forwarding key on the trusted hub. Start with an empty registry and stop accepting the old key.
+3. Bring each trusted repeater and terminal into direct range of the hub and complete [pairing](#on-air-pairing) again. Return repeaters to service and verify a membership check from each device at its installed location.
+
+Plan for an interruption until devices and their paths are restored. The new hub cannot answer membership checks authenticated with the old forwarding key. Start pairing locally without waiting for a signed rejection. Replacing the key restores the forwarding filter. Radio interference remains possible without credentials.
 
 ### Application delivery and sleep
 
@@ -1050,6 +1067,6 @@ A restored payload requires an independently retained current record against whi
 | Rogue enrolled device or compromised repeater | Knows the forwarding key and can produce an outer tag. Changing an end-to-end field or protected payload still fails at the endpoint. Hop count expresses a limit on honest forwarding. A dishonest forwarder can misstate it, drop or delay traffic, exhaust queue or signature budgets, or disrupt coverage. Local rate limits bound honest work, not the radio medium. |
 | Delayed genuine Command | A duplicate never reapplies a write with intact replay state. A previously unseen Command can still act after the hub's deadline until the terminal processes a newer Command. Applications needing actuator-side expiry require a separate freshness policy. |
 | Bogus membership rejection | A group member can solicit limited signed statements about absent IDs. It cannot turn one into a rejection of a different pairing or fresh check. A terminal never forgets a pairing on the strength of the forwarding MAC or silence. The active/absent distinction can disclose membership to an enrolled observer. |
-| Compromised terminal or exposed pairing key | A terminal root permits impersonation within that pairing but gives no authority to sign UnknownPairing. Revoke a compromised enrollment and pair again with fresh credentials. A pairing key copied from an enclosure or a captured Serial session permits impersonation in future pairing windows. Replace the exposed key and any printed copy. Existing traffic roots remain independent. Rotate the group key to revoke forwarding access. |
+| Compromised terminal or exposed pairing key | A terminal root permits impersonation within that pairing but gives no authority to sign UnknownPairing. Revoke a compromised enrollment and pair again with fresh credentials. A pairing key copied from an enclosure or a captured Serial session permits impersonation in future pairing windows. Replace the exposed key and any printed copy. Existing traffic roots remain independent. If the shared forwarding key was exposed, follow [network recovery](#forwarding-key-compromise). |
 | Disclosed generation root | Someone who knows the root and records any offer for its successor can derive that successor. Missing every copy of the fresh secret breaks this chain for a passive observer with only the old root. Rotation cannot evict an active impersonator or protect old secrets still present in backups or flash. Revoke a suspected compromise and enroll again. |
 | Compromised hub identity or stale registry | The signing key can authorize a false UnknownPairing. A rolled-back membership database can misreport absence even with valid signatures. Keep one authoritative hub, isolate the signing identity, and suspend status replies until recovery finishes. Loss of the identity requires trusted re-pairing. |
