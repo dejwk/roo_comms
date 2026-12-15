@@ -1,2 +1,5 @@
 [fields."roo.comms.DeviceDescriptor.payload"]
 max_bytes = 128
+
+[fields."roo.comms.EnvironmentalSensorState.probe_temperatures_celsius"]
+max_count = 6

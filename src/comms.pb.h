@@ -15,6 +15,9 @@ enum class RealmId : int32_t {
 /// Owned protobuf value; borrowed callback bindings survive Clear().
 class DeviceDescriptor {
  public:
+  /// Default for a parse starting with this message.
+  static constexpr ::roo_pb::UnknownFieldPolicy kDefaultUnknownFieldPolicy =
+      ::roo_pb::UnknownFieldPolicy::kPreserve;
   /// Conservative encoded-size bound; SIZE_MAX means not statically bounded.
   static constexpr size_t kMaxEncodedSize = 142;
 
@@ -31,11 +34,11 @@ class DeviceDescriptor {
   void clear_realm_id() { realm_id_ = 0; }
 
   /// Returns the current field value or its schema default.
-  const ::roo_pb::BoundedString<128>& payload() const { return payload_; }
+  const ::roo_pb::InlineString<128>& payload() const { return payload_; }
 
   /// Assigns bytes without changing the field on capacity failure.
   bool try_set_payload(const char* value, size_t size) {
-    ::roo_pb::BoundedString<128> temporary;
+    ::roo_pb::InlineString<128> temporary;
     if (!temporary.assign(value, size)) return false;
     payload_ = std::move(temporary);
     return true;
@@ -67,12 +70,12 @@ class DeviceDescriptor {
   }
 
   /// Marks the field present and returns mutable owned storage.
-  ::roo_pb::BoundedString<128>* mutable_payload() { return &payload_; }
+  ::roo_pb::InlineString<128>* mutable_payload() { return &payload_; }
 
   /// Restores the schema default and clears presence or repeated contents.
   void clear_payload() { payload_.clear(); }
 
-  /// Restores schema defaults; callback bindings and external state survive.
+  /// Restores defaults and discards retained bytes. Borrowed bindings survive.
   void Clear() {
     clear_realm_id();
     clear_payload();
@@ -83,14 +86,15 @@ class DeviceDescriptor {
 
   /// Merges one bounded message; failure leaves a valid partial value.
   ::roo_pb::Status mergeFrom(::roo_pb::Input& input) {
+    input.resolvePolicy(kDefaultUnknownFieldPolicy);
     while (input.status() == ::roo_pb::Status::kOk && input.remaining() != 0) {
       uint32_t tag = 0;
       if (input.tag(tag) != ::roo_pb::Status::kOk) return input.status();
       switch (tag >> 3) {
         case 1: {
-          if (::roo_pb::GetWireType(tag) !=
-              ::roo_pb::GetWireType(::roo_pb::Kind::kInt64)) {
-            input.skip(tag);
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kInt64))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
             break;
           }
           int64_t item{};
@@ -100,9 +104,9 @@ class DeviceDescriptor {
           break;
         }
         case 2: {
-          if (::roo_pb::GetWireType(tag) !=
-              ::roo_pb::GetWireType(::roo_pb::Kind::kBytes)) {
-            input.skip(tag);
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kBytes))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
             break;
           }
           ::roo_pb::ReadValue<::roo_pb::Kind::kBytes>(input, payload_);
@@ -110,7 +114,7 @@ class DeviceDescriptor {
           break;
         }
         default:
-          input.skip(tag);
+          ::roo_pb::internal::UnknownHandler().read(input, tag);
           break;
       }
     }
@@ -130,14 +134,15 @@ class DeviceDescriptor {
 
   /// Merges an exact borrowed byte buffer; failure leaves partial state.
   ::roo_pb::Status mergeFrom(const void* data, size_t size,
-                             ::roo_pb::Limits limits = {}) {
-    ::roo_pb::Input input(data, size, limits);
+                             ::roo_pb::ParseOptions options = {}) {
+    ::roo_pb::Input input(data, size, options);
     return mergeFrom(input);
   }
 
   /// Parses and replaces contents; false indicates a protocol/resource error.
-  bool ParseFromArray(const void* data, size_t size) {
-    return ::roo_pb::Parse(data, size, *this) == ::roo_pb::Status::kOk;
+  bool ParseFromArray(const void* data, size_t size,
+                      ::roo_pb::ParseOptions options = {}) {
+    return ::roo_pb::Parse(data, size, *this, options) == ::roo_pb::Status::kOk;
   }
 
   /// Writes at the buffer start and sets written to the encoded length; failure
@@ -182,12 +187,15 @@ class DeviceDescriptor {
 
  private:
   int64_t realm_id_{0};
-  ::roo_pb::BoundedString<128> payload_{};
+  ::roo_pb::InlineString<128> payload_{};
 };
 
 /// Owned protobuf value; borrowed callback bindings survive Clear().
 class HomeAutomationDeviceDescriptor_EnvironmentalSensor {
  public:
+  /// Default for a parse starting with this message.
+  static constexpr ::roo_pb::UnknownFieldPolicy kDefaultUnknownFieldPolicy =
+      ::roo_pb::UnknownFieldPolicy::kPreserve;
   /// Conservative encoded-size bound; SIZE_MAX means not statically bounded.
   static constexpr size_t kMaxEncodedSize = 4;
 
@@ -212,7 +220,7 @@ class HomeAutomationDeviceDescriptor_EnvironmentalSensor {
   /// Restores the schema default and clears presence or repeated contents.
   void clear_has_bmp280() { has_bmp280_ = false; }
 
-  /// Restores schema defaults; callback bindings and external state survive.
+  /// Restores defaults and discards retained bytes. Borrowed bindings survive.
   void Clear() {
     clear_has_aht20();
     clear_has_bmp280();
@@ -223,14 +231,15 @@ class HomeAutomationDeviceDescriptor_EnvironmentalSensor {
 
   /// Merges one bounded message; failure leaves a valid partial value.
   ::roo_pb::Status mergeFrom(::roo_pb::Input& input) {
+    input.resolvePolicy(kDefaultUnknownFieldPolicy);
     while (input.status() == ::roo_pb::Status::kOk && input.remaining() != 0) {
       uint32_t tag = 0;
       if (input.tag(tag) != ::roo_pb::Status::kOk) return input.status();
       switch (tag >> 3) {
         case 1: {
-          if (::roo_pb::GetWireType(tag) !=
-              ::roo_pb::GetWireType(::roo_pb::Kind::kBool)) {
-            input.skip(tag);
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kBool))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
             break;
           }
           bool item{};
@@ -240,9 +249,9 @@ class HomeAutomationDeviceDescriptor_EnvironmentalSensor {
           break;
         }
         case 2: {
-          if (::roo_pb::GetWireType(tag) !=
-              ::roo_pb::GetWireType(::roo_pb::Kind::kBool)) {
-            input.skip(tag);
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kBool))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
             break;
           }
           bool item{};
@@ -252,7 +261,7 @@ class HomeAutomationDeviceDescriptor_EnvironmentalSensor {
           break;
         }
         default:
-          input.skip(tag);
+          ::roo_pb::internal::UnknownHandler().read(input, tag);
           break;
       }
     }
@@ -272,14 +281,15 @@ class HomeAutomationDeviceDescriptor_EnvironmentalSensor {
 
   /// Merges an exact borrowed byte buffer; failure leaves partial state.
   ::roo_pb::Status mergeFrom(const void* data, size_t size,
-                             ::roo_pb::Limits limits = {}) {
-    ::roo_pb::Input input(data, size, limits);
+                             ::roo_pb::ParseOptions options = {}) {
+    ::roo_pb::Input input(data, size, options);
     return mergeFrom(input);
   }
 
   /// Parses and replaces contents; false indicates a protocol/resource error.
-  bool ParseFromArray(const void* data, size_t size) {
-    return ::roo_pb::Parse(data, size, *this) == ::roo_pb::Status::kOk;
+  bool ParseFromArray(const void* data, size_t size,
+                      ::roo_pb::ParseOptions options = {}) {
+    return ::roo_pb::Parse(data, size, *this, options) == ::roo_pb::Status::kOk;
   }
 
   /// Writes at the buffer start and sets written to the encoded length; failure
@@ -330,6 +340,9 @@ class HomeAutomationDeviceDescriptor_EnvironmentalSensor {
 /// Owned protobuf value; borrowed callback bindings survive Clear().
 class HomeAutomationDeviceDescriptor_Relay {
  public:
+  /// Default for a parse starting with this message.
+  static constexpr ::roo_pb::UnknownFieldPolicy kDefaultUnknownFieldPolicy =
+      ::roo_pb::UnknownFieldPolicy::kPreserve;
   /// Conservative encoded-size bound; SIZE_MAX means not statically bounded.
   static constexpr size_t kMaxEncodedSize = 11;
 
@@ -345,7 +358,7 @@ class HomeAutomationDeviceDescriptor_Relay {
   /// Restores the schema default and clears presence or repeated contents.
   void clear_port_count() { port_count_ = 0; }
 
-  /// Restores schema defaults; callback bindings and external state survive.
+  /// Restores defaults and discards retained bytes. Borrowed bindings survive.
   void Clear() { clear_port_count(); }
 
   /// Checks required fields and fixed-size constraints recursively.
@@ -353,14 +366,15 @@ class HomeAutomationDeviceDescriptor_Relay {
 
   /// Merges one bounded message; failure leaves a valid partial value.
   ::roo_pb::Status mergeFrom(::roo_pb::Input& input) {
+    input.resolvePolicy(kDefaultUnknownFieldPolicy);
     while (input.status() == ::roo_pb::Status::kOk && input.remaining() != 0) {
       uint32_t tag = 0;
       if (input.tag(tag) != ::roo_pb::Status::kOk) return input.status();
       switch (tag >> 3) {
         case 1: {
-          if (::roo_pb::GetWireType(tag) !=
-              ::roo_pb::GetWireType(::roo_pb::Kind::kInt32)) {
-            input.skip(tag);
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kInt32))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
             break;
           }
           int32_t item{};
@@ -370,7 +384,7 @@ class HomeAutomationDeviceDescriptor_Relay {
           break;
         }
         default:
-          input.skip(tag);
+          ::roo_pb::internal::UnknownHandler().read(input, tag);
           break;
       }
     }
@@ -387,14 +401,15 @@ class HomeAutomationDeviceDescriptor_Relay {
 
   /// Merges an exact borrowed byte buffer; failure leaves partial state.
   ::roo_pb::Status mergeFrom(const void* data, size_t size,
-                             ::roo_pb::Limits limits = {}) {
-    ::roo_pb::Input input(data, size, limits);
+                             ::roo_pb::ParseOptions options = {}) {
+    ::roo_pb::Input input(data, size, options);
     return mergeFrom(input);
   }
 
   /// Parses and replaces contents; false indicates a protocol/resource error.
-  bool ParseFromArray(const void* data, size_t size) {
-    return ::roo_pb::Parse(data, size, *this) == ::roo_pb::Status::kOk;
+  bool ParseFromArray(const void* data, size_t size,
+                      ::roo_pb::ParseOptions options = {}) {
+    return ::roo_pb::Parse(data, size, *this, options) == ::roo_pb::Status::kOk;
   }
 
   /// Writes at the buffer start and sets written to the encoded length; failure
@@ -439,8 +454,20 @@ class HomeAutomationDeviceDescriptor_Relay {
 /// Owned protobuf value; borrowed callback bindings survive Clear().
 class HomeAutomationDeviceDescriptor {
  public:
+  /// Default for a parse starting with this message.
+  static constexpr ::roo_pb::UnknownFieldPolicy kDefaultUnknownFieldPolicy =
+      ::roo_pb::UnknownFieldPolicy::kPreserve;
   /// Conservative encoded-size bound; SIZE_MAX means not statically bounded.
-  static constexpr size_t kMaxEncodedSize = 19;
+  static constexpr size_t kMaxEncodedSize = ::roo_pb::internal::AddBound(
+      ::roo_pb::internal::AddBound(
+          0,
+          ::roo_pb::internal::NestedBound(
+              ::roo::comms::HomeAutomationDeviceDescriptor_EnvironmentalSensor::
+                  kMaxEncodedSize,
+              1, 1)),
+      ::roo_pb::internal::NestedBound(
+          ::roo::comms::HomeAutomationDeviceDescriptor_Relay::kMaxEncodedSize,
+          1, 1));
 
   using EnvironmentalSensor =
       ::roo::comms::HomeAutomationDeviceDescriptor_EnvironmentalSensor;
@@ -595,7 +622,7 @@ class HomeAutomationDeviceDescriptor {
     if (has_relay()) clear_kind();
   }
 
-  /// Restores schema defaults; callback bindings and external state survive.
+  /// Restores defaults and discards retained bytes. Borrowed bindings survive.
   void Clear() { clear_kind(); }
 
   /// Checks required fields and fixed-size constraints recursively.
@@ -608,14 +635,15 @@ class HomeAutomationDeviceDescriptor {
 
   /// Merges one bounded message; failure leaves a valid partial value.
   ::roo_pb::Status mergeFrom(::roo_pb::Input& input) {
+    input.resolvePolicy(kDefaultUnknownFieldPolicy);
     while (input.status() == ::roo_pb::Status::kOk && input.remaining() != 0) {
       uint32_t tag = 0;
       if (input.tag(tag) != ::roo_pb::Status::kOk) return input.status();
       switch (tag >> 3) {
         case 1: {
-          if (::roo_pb::GetWireType(tag) !=
-              ::roo_pb::GetWireType(::roo_pb::Kind::kMessage)) {
-            input.skip(tag);
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kMessage))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
             break;
           }
           ::roo_pb::ReadValue<::roo_pb::Kind::kMessage>(
@@ -623,9 +651,9 @@ class HomeAutomationDeviceDescriptor {
           break;
         }
         case 2: {
-          if (::roo_pb::GetWireType(tag) !=
-              ::roo_pb::GetWireType(::roo_pb::Kind::kMessage)) {
-            input.skip(tag);
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kMessage))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
             break;
           }
           ::roo_pb::ReadValue<::roo_pb::Kind::kMessage>(input,
@@ -633,7 +661,7 @@ class HomeAutomationDeviceDescriptor {
           break;
         }
         default:
-          input.skip(tag);
+          ::roo_pb::internal::UnknownHandler().read(input, tag);
           break;
       }
     }
@@ -654,14 +682,15 @@ class HomeAutomationDeviceDescriptor {
 
   /// Merges an exact borrowed byte buffer; failure leaves partial state.
   ::roo_pb::Status mergeFrom(const void* data, size_t size,
-                             ::roo_pb::Limits limits = {}) {
-    ::roo_pb::Input input(data, size, limits);
+                             ::roo_pb::ParseOptions options = {}) {
+    ::roo_pb::Input input(data, size, options);
     return mergeFrom(input);
   }
 
   /// Parses and replaces contents; false indicates a protocol/resource error.
-  bool ParseFromArray(const void* data, size_t size) {
-    return ::roo_pb::Parse(data, size, *this) == ::roo_pb::Status::kOk;
+  bool ParseFromArray(const void* data, size_t size,
+                      ::roo_pb::ParseOptions options = {}) {
+    return ::roo_pb::Parse(data, size, *this, options) == ::roo_pb::Status::kOk;
   }
 
   /// Writes at the buffer start and sets written to the encoded length; failure
@@ -717,8 +746,13 @@ class HomeAutomationDeviceDescriptor {
 /// Owned protobuf value; borrowed callback bindings survive Clear().
 class ControlMessage_HubDiscoveryRequest {
  public:
+  /// Default for a parse starting with this message.
+  static constexpr ::roo_pb::UnknownFieldPolicy kDefaultUnknownFieldPolicy =
+      ::roo_pb::UnknownFieldPolicy::kPreserve;
   /// Conservative encoded-size bound; SIZE_MAX means not statically bounded.
-  static constexpr size_t kMaxEncodedSize = 145;
+  static constexpr size_t kMaxEncodedSize = ::roo_pb::internal::AddBound(
+      0, ::roo_pb::internal::NestedBound(
+             ::roo::comms::DeviceDescriptor::kMaxEncodedSize, 1, 1));
 
   /// Creates a message initialized to schema defaults.
   ControlMessage_HubDiscoveryRequest() : has_device_descriptor_(0) {}
@@ -743,7 +777,7 @@ class ControlMessage_HubDiscoveryRequest {
     has_device_descriptor_ = false;
   }
 
-  /// Restores schema defaults; callback bindings and external state survive.
+  /// Restores defaults and discards retained bytes. Borrowed bindings survive.
   void Clear() { clear_device_descriptor(); }
 
   /// Checks required fields and fixed-size constraints recursively.
@@ -755,14 +789,15 @@ class ControlMessage_HubDiscoveryRequest {
 
   /// Merges one bounded message; failure leaves a valid partial value.
   ::roo_pb::Status mergeFrom(::roo_pb::Input& input) {
+    input.resolvePolicy(kDefaultUnknownFieldPolicy);
     while (input.status() == ::roo_pb::Status::kOk && input.remaining() != 0) {
       uint32_t tag = 0;
       if (input.tag(tag) != ::roo_pb::Status::kOk) return input.status();
       switch (tag >> 3) {
         case 1: {
-          if (::roo_pb::GetWireType(tag) !=
-              ::roo_pb::GetWireType(::roo_pb::Kind::kMessage)) {
-            input.skip(tag);
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kMessage))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
             break;
           }
           ::roo_pb::ReadValue<::roo_pb::Kind::kMessage>(
@@ -770,7 +805,7 @@ class ControlMessage_HubDiscoveryRequest {
           break;
         }
         default:
-          input.skip(tag);
+          ::roo_pb::internal::UnknownHandler().read(input, tag);
           break;
       }
     }
@@ -788,14 +823,15 @@ class ControlMessage_HubDiscoveryRequest {
 
   /// Merges an exact borrowed byte buffer; failure leaves partial state.
   ::roo_pb::Status mergeFrom(const void* data, size_t size,
-                             ::roo_pb::Limits limits = {}) {
-    ::roo_pb::Input input(data, size, limits);
+                             ::roo_pb::ParseOptions options = {}) {
+    ::roo_pb::Input input(data, size, options);
     return mergeFrom(input);
   }
 
   /// Parses and replaces contents; false indicates a protocol/resource error.
-  bool ParseFromArray(const void* data, size_t size) {
-    return ::roo_pb::Parse(data, size, *this) == ::roo_pb::Status::kOk;
+  bool ParseFromArray(const void* data, size_t size,
+                      ::roo_pb::ParseOptions options = {}) {
+    return ::roo_pb::Parse(data, size, *this, options) == ::roo_pb::Status::kOk;
   }
 
   /// Writes at the buffer start and sets written to the encoded length; failure
@@ -842,6 +878,9 @@ class ControlMessage_HubDiscoveryRequest {
 /// Owned protobuf value; borrowed callback bindings survive Clear().
 class ControlMessage_HubDiscoveryResponse {
  public:
+  /// Default for a parse starting with this message.
+  static constexpr ::roo_pb::UnknownFieldPolicy kDefaultUnknownFieldPolicy =
+      ::roo_pb::UnknownFieldPolicy::kPreserve;
   /// Conservative encoded-size bound; SIZE_MAX means not statically bounded.
   static constexpr size_t kMaxEncodedSize = 6;
 
@@ -857,7 +896,7 @@ class ControlMessage_HubDiscoveryResponse {
   /// Restores the schema default and clears presence or repeated contents.
   void clear_hub_channel() { hub_channel_ = 0; }
 
-  /// Restores schema defaults; callback bindings and external state survive.
+  /// Restores defaults and discards retained bytes. Borrowed bindings survive.
   void Clear() { clear_hub_channel(); }
 
   /// Checks required fields and fixed-size constraints recursively.
@@ -865,14 +904,15 @@ class ControlMessage_HubDiscoveryResponse {
 
   /// Merges one bounded message; failure leaves a valid partial value.
   ::roo_pb::Status mergeFrom(::roo_pb::Input& input) {
+    input.resolvePolicy(kDefaultUnknownFieldPolicy);
     while (input.status() == ::roo_pb::Status::kOk && input.remaining() != 0) {
       uint32_t tag = 0;
       if (input.tag(tag) != ::roo_pb::Status::kOk) return input.status();
       switch (tag >> 3) {
         case 1: {
-          if (::roo_pb::GetWireType(tag) !=
-              ::roo_pb::GetWireType(::roo_pb::Kind::kUint32)) {
-            input.skip(tag);
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kUint32))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
             break;
           }
           uint32_t item{};
@@ -882,7 +922,7 @@ class ControlMessage_HubDiscoveryResponse {
           break;
         }
         default:
-          input.skip(tag);
+          ::roo_pb::internal::UnknownHandler().read(input, tag);
           break;
       }
     }
@@ -899,14 +939,15 @@ class ControlMessage_HubDiscoveryResponse {
 
   /// Merges an exact borrowed byte buffer; failure leaves partial state.
   ::roo_pb::Status mergeFrom(const void* data, size_t size,
-                             ::roo_pb::Limits limits = {}) {
-    ::roo_pb::Input input(data, size, limits);
+                             ::roo_pb::ParseOptions options = {}) {
+    ::roo_pb::Input input(data, size, options);
     return mergeFrom(input);
   }
 
   /// Parses and replaces contents; false indicates a protocol/resource error.
-  bool ParseFromArray(const void* data, size_t size) {
-    return ::roo_pb::Parse(data, size, *this) == ::roo_pb::Status::kOk;
+  bool ParseFromArray(const void* data, size_t size,
+                      ::roo_pb::ParseOptions options = {}) {
+    return ::roo_pb::Parse(data, size, *this, options) == ::roo_pb::Status::kOk;
   }
 
   /// Writes at the buffer start and sets written to the encoded length; failure
@@ -951,8 +992,13 @@ class ControlMessage_HubDiscoveryResponse {
 /// Owned protobuf value; borrowed callback bindings survive Clear().
 class ControlMessage_HubPairingRequest {
  public:
+  /// Default for a parse starting with this message.
+  static constexpr ::roo_pb::UnknownFieldPolicy kDefaultUnknownFieldPolicy =
+      ::roo_pb::UnknownFieldPolicy::kPreserve;
   /// Conservative encoded-size bound; SIZE_MAX means not statically bounded.
-  static constexpr size_t kMaxEncodedSize = 145;
+  static constexpr size_t kMaxEncodedSize = ::roo_pb::internal::AddBound(
+      0, ::roo_pb::internal::NestedBound(
+             ::roo::comms::DeviceDescriptor::kMaxEncodedSize, 1, 1));
 
   /// Creates a message initialized to schema defaults.
   ControlMessage_HubPairingRequest() : has_device_descriptor_(0) {}
@@ -977,7 +1023,7 @@ class ControlMessage_HubPairingRequest {
     has_device_descriptor_ = false;
   }
 
-  /// Restores schema defaults; callback bindings and external state survive.
+  /// Restores defaults and discards retained bytes. Borrowed bindings survive.
   void Clear() { clear_device_descriptor(); }
 
   /// Checks required fields and fixed-size constraints recursively.
@@ -989,14 +1035,15 @@ class ControlMessage_HubPairingRequest {
 
   /// Merges one bounded message; failure leaves a valid partial value.
   ::roo_pb::Status mergeFrom(::roo_pb::Input& input) {
+    input.resolvePolicy(kDefaultUnknownFieldPolicy);
     while (input.status() == ::roo_pb::Status::kOk && input.remaining() != 0) {
       uint32_t tag = 0;
       if (input.tag(tag) != ::roo_pb::Status::kOk) return input.status();
       switch (tag >> 3) {
         case 1: {
-          if (::roo_pb::GetWireType(tag) !=
-              ::roo_pb::GetWireType(::roo_pb::Kind::kMessage)) {
-            input.skip(tag);
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kMessage))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
             break;
           }
           ::roo_pb::ReadValue<::roo_pb::Kind::kMessage>(
@@ -1004,7 +1051,7 @@ class ControlMessage_HubPairingRequest {
           break;
         }
         default:
-          input.skip(tag);
+          ::roo_pb::internal::UnknownHandler().read(input, tag);
           break;
       }
     }
@@ -1022,14 +1069,15 @@ class ControlMessage_HubPairingRequest {
 
   /// Merges an exact borrowed byte buffer; failure leaves partial state.
   ::roo_pb::Status mergeFrom(const void* data, size_t size,
-                             ::roo_pb::Limits limits = {}) {
-    ::roo_pb::Input input(data, size, limits);
+                             ::roo_pb::ParseOptions options = {}) {
+    ::roo_pb::Input input(data, size, options);
     return mergeFrom(input);
   }
 
   /// Parses and replaces contents; false indicates a protocol/resource error.
-  bool ParseFromArray(const void* data, size_t size) {
-    return ::roo_pb::Parse(data, size, *this) == ::roo_pb::Status::kOk;
+  bool ParseFromArray(const void* data, size_t size,
+                      ::roo_pb::ParseOptions options = {}) {
+    return ::roo_pb::Parse(data, size, *this, options) == ::roo_pb::Status::kOk;
   }
 
   /// Writes at the buffer start and sets written to the encoded length; failure
@@ -1082,6 +1130,9 @@ enum class ControlMessage_HubPairingResponse_Status : int32_t {
 /// Owned protobuf value; borrowed callback bindings survive Clear().
 class ControlMessage_HubPairingResponse {
  public:
+  /// Default for a parse starting with this message.
+  static constexpr ::roo_pb::UnknownFieldPolicy kDefaultUnknownFieldPolicy =
+      ::roo_pb::UnknownFieldPolicy::kPreserve;
   /// Conservative encoded-size bound; SIZE_MAX means not statically bounded.
   static constexpr size_t kMaxEncodedSize = 11;
 
@@ -1106,7 +1157,7 @@ class ControlMessage_HubPairingResponse {
     status_ = ::roo::comms::ControlMessage_HubPairingResponse_Status::kOk;
   }
 
-  /// Restores schema defaults; callback bindings and external state survive.
+  /// Restores defaults and discards retained bytes. Borrowed bindings survive.
   void Clear() { clear_status(); }
 
   /// Checks required fields and fixed-size constraints recursively.
@@ -1114,14 +1165,15 @@ class ControlMessage_HubPairingResponse {
 
   /// Merges one bounded message; failure leaves a valid partial value.
   ::roo_pb::Status mergeFrom(::roo_pb::Input& input) {
+    input.resolvePolicy(kDefaultUnknownFieldPolicy);
     while (input.status() == ::roo_pb::Status::kOk && input.remaining() != 0) {
       uint32_t tag = 0;
       if (input.tag(tag) != ::roo_pb::Status::kOk) return input.status();
       switch (tag >> 3) {
         case 1: {
-          if (::roo_pb::GetWireType(tag) !=
-              ::roo_pb::GetWireType(::roo_pb::Kind::kEnum)) {
-            input.skip(tag);
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kEnum))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
             break;
           }
           ::roo::comms::ControlMessage_HubPairingResponse_Status item{};
@@ -1131,7 +1183,7 @@ class ControlMessage_HubPairingResponse {
           break;
         }
         default:
-          input.skip(tag);
+          ::roo_pb::internal::UnknownHandler().read(input, tag);
           break;
       }
     }
@@ -1148,14 +1200,15 @@ class ControlMessage_HubPairingResponse {
 
   /// Merges an exact borrowed byte buffer; failure leaves partial state.
   ::roo_pb::Status mergeFrom(const void* data, size_t size,
-                             ::roo_pb::Limits limits = {}) {
-    ::roo_pb::Input input(data, size, limits);
+                             ::roo_pb::ParseOptions options = {}) {
+    ::roo_pb::Input input(data, size, options);
     return mergeFrom(input);
   }
 
   /// Parses and replaces contents; false indicates a protocol/resource error.
-  bool ParseFromArray(const void* data, size_t size) {
-    return ::roo_pb::Parse(data, size, *this) == ::roo_pb::Status::kOk;
+  bool ParseFromArray(const void* data, size_t size,
+                      ::roo_pb::ParseOptions options = {}) {
+    return ::roo_pb::Parse(data, size, *this, options) == ::roo_pb::Status::kOk;
   }
 
   /// Writes at the buffer start and sets written to the encoded length; failure
@@ -1213,8 +1266,28 @@ class ControlMessage_HubPairingResponse {
 /// Owned protobuf value; borrowed callback bindings survive Clear().
 class ControlMessage {
  public:
+  /// Default for a parse starting with this message.
+  static constexpr ::roo_pb::UnknownFieldPolicy kDefaultUnknownFieldPolicy =
+      ::roo_pb::UnknownFieldPolicy::kPreserve;
   /// Conservative encoded-size bound; SIZE_MAX means not statically bounded.
-  static constexpr size_t kMaxEncodedSize = 317;
+  static constexpr size_t kMaxEncodedSize = ::roo_pb::internal::AddBound(
+      ::roo_pb::internal::AddBound(
+          ::roo_pb::internal::AddBound(
+              ::roo_pb::internal::AddBound(
+                  0, ::roo_pb::internal::NestedBound(
+                         ::roo::comms::ControlMessage_HubDiscoveryRequest::
+                             kMaxEncodedSize,
+                         1, 1)),
+              ::roo_pb::internal::NestedBound(
+                  ::roo::comms::ControlMessage_HubDiscoveryResponse::
+                      kMaxEncodedSize,
+                  1, 1)),
+          ::roo_pb::internal::NestedBound(
+              ::roo::comms::ControlMessage_HubPairingRequest::kMaxEncodedSize,
+              1, 1)),
+      ::roo_pb::internal::NestedBound(
+          ::roo::comms::ControlMessage_HubPairingResponse::kMaxEncodedSize, 1,
+          1));
 
   using HubDiscoveryRequest = ::roo::comms::ControlMessage_HubDiscoveryRequest;
   using HubDiscoveryResponse =
@@ -1456,7 +1529,7 @@ class ControlMessage {
     if (has_hub_pairing_response()) clear_contents();
   }
 
-  /// Restores schema defaults; callback bindings and external state survive.
+  /// Restores defaults and discards retained bytes. Borrowed bindings survive.
   void Clear() { clear_contents(); }
 
   /// Checks required fields and fixed-size constraints recursively.
@@ -1475,14 +1548,15 @@ class ControlMessage {
 
   /// Merges one bounded message; failure leaves a valid partial value.
   ::roo_pb::Status mergeFrom(::roo_pb::Input& input) {
+    input.resolvePolicy(kDefaultUnknownFieldPolicy);
     while (input.status() == ::roo_pb::Status::kOk && input.remaining() != 0) {
       uint32_t tag = 0;
       if (input.tag(tag) != ::roo_pb::Status::kOk) return input.status();
       switch (tag >> 3) {
         case 1: {
-          if (::roo_pb::GetWireType(tag) !=
-              ::roo_pb::GetWireType(::roo_pb::Kind::kMessage)) {
-            input.skip(tag);
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kMessage))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
             break;
           }
           ::roo_pb::ReadValue<::roo_pb::Kind::kMessage>(
@@ -1490,9 +1564,9 @@ class ControlMessage {
           break;
         }
         case 2: {
-          if (::roo_pb::GetWireType(tag) !=
-              ::roo_pb::GetWireType(::roo_pb::Kind::kMessage)) {
-            input.skip(tag);
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kMessage))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
             break;
           }
           ::roo_pb::ReadValue<::roo_pb::Kind::kMessage>(
@@ -1500,9 +1574,9 @@ class ControlMessage {
           break;
         }
         case 3: {
-          if (::roo_pb::GetWireType(tag) !=
-              ::roo_pb::GetWireType(::roo_pb::Kind::kMessage)) {
-            input.skip(tag);
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kMessage))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
             break;
           }
           ::roo_pb::ReadValue<::roo_pb::Kind::kMessage>(
@@ -1510,9 +1584,9 @@ class ControlMessage {
           break;
         }
         case 4: {
-          if (::roo_pb::GetWireType(tag) !=
-              ::roo_pb::GetWireType(::roo_pb::Kind::kMessage)) {
-            input.skip(tag);
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kMessage))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
             break;
           }
           ::roo_pb::ReadValue<::roo_pb::Kind::kMessage>(
@@ -1520,7 +1594,7 @@ class ControlMessage {
           break;
         }
         default:
-          input.skip(tag);
+          ::roo_pb::internal::UnknownHandler().read(input, tag);
           break;
       }
     }
@@ -1550,14 +1624,15 @@ class ControlMessage {
 
   /// Merges an exact borrowed byte buffer; failure leaves partial state.
   ::roo_pb::Status mergeFrom(const void* data, size_t size,
-                             ::roo_pb::Limits limits = {}) {
-    ::roo_pb::Input input(data, size, limits);
+                             ::roo_pb::ParseOptions options = {}) {
+    ::roo_pb::Input input(data, size, options);
     return mergeFrom(input);
   }
 
   /// Parses and replaces contents; false indicates a protocol/resource error.
-  bool ParseFromArray(const void* data, size_t size) {
-    return ::roo_pb::Parse(data, size, *this) == ::roo_pb::Status::kOk;
+  bool ParseFromArray(const void* data, size_t size,
+                      ::roo_pb::ParseOptions options = {}) {
+    return ::roo_pb::Parse(data, size, *this, options) == ::roo_pb::Status::kOk;
   }
 
   /// Writes at the buffer start and sets written to the encoded length; failure
@@ -1624,8 +1699,11 @@ class ControlMessage {
 /// Owned protobuf value; borrowed callback bindings survive Clear().
 class PairingDescriptor_EnvironmentalSensor {
  public:
+  /// Default for a parse starting with this message.
+  static constexpr ::roo_pb::UnknownFieldPolicy kDefaultUnknownFieldPolicy =
+      ::roo_pb::UnknownFieldPolicy::kPreserve;
   /// Conservative encoded-size bound; SIZE_MAX means not statically bounded.
-  static constexpr size_t kMaxEncodedSize = 4;
+  static constexpr size_t kMaxEncodedSize = 10;
 
   /// Creates a message initialized to schema defaults.
   PairingDescriptor_EnvironmentalSensor() {}
@@ -1648,10 +1726,24 @@ class PairingDescriptor_EnvironmentalSensor {
   /// Restores the schema default and clears presence or repeated contents.
   void clear_has_bmp280() { has_bmp280_ = false; }
 
-  /// Restores schema defaults; callback bindings and external state survive.
+  /// Returns the current field value or its schema default.
+  const uint32_t& temperature_probe_count() const {
+    return temperature_probe_count_;
+  }
+
+  /// Assigns the field and updates explicit presence when applicable.
+  void set_temperature_probe_count(uint32_t value) {
+    temperature_probe_count_ = value;
+  }
+
+  /// Restores the schema default and clears presence or repeated contents.
+  void clear_temperature_probe_count() { temperature_probe_count_ = 0; }
+
+  /// Restores defaults and discards retained bytes. Borrowed bindings survive.
   void Clear() {
     clear_has_aht20();
     clear_has_bmp280();
+    clear_temperature_probe_count();
   }
 
   /// Checks required fields and fixed-size constraints recursively.
@@ -1659,14 +1751,15 @@ class PairingDescriptor_EnvironmentalSensor {
 
   /// Merges one bounded message; failure leaves a valid partial value.
   ::roo_pb::Status mergeFrom(::roo_pb::Input& input) {
+    input.resolvePolicy(kDefaultUnknownFieldPolicy);
     while (input.status() == ::roo_pb::Status::kOk && input.remaining() != 0) {
       uint32_t tag = 0;
       if (input.tag(tag) != ::roo_pb::Status::kOk) return input.status();
       switch (tag >> 3) {
         case 1: {
-          if (::roo_pb::GetWireType(tag) !=
-              ::roo_pb::GetWireType(::roo_pb::Kind::kBool)) {
-            input.skip(tag);
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kBool))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
             break;
           }
           bool item{};
@@ -1676,9 +1769,9 @@ class PairingDescriptor_EnvironmentalSensor {
           break;
         }
         case 2: {
-          if (::roo_pb::GetWireType(tag) !=
-              ::roo_pb::GetWireType(::roo_pb::Kind::kBool)) {
-            input.skip(tag);
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kBool))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
             break;
           }
           bool item{};
@@ -1687,8 +1780,20 @@ class PairingDescriptor_EnvironmentalSensor {
           set_has_bmp280(item);
           break;
         }
+        case 3: {
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kUint32))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
+            break;
+          }
+          uint32_t item{};
+          ::roo_pb::ReadValue<::roo_pb::Kind::kUint32>(input, item);
+          if (input.status() != ::roo_pb::Status::kOk) return input.status();
+          set_temperature_probe_count(item);
+          break;
+        }
         default:
-          input.skip(tag);
+          ::roo_pb::internal::UnknownHandler().read(input, tag);
           break;
       }
     }
@@ -1697,6 +1802,10 @@ class PairingDescriptor_EnvironmentalSensor {
 
   /// Encodes resident contents; callers validate required fields separately.
   ::roo_pb::Status serialize(::roo_pb::Output& output) const {
+    if (output.status() != ::roo_pb::Status::kOk) return output.status();
+    if (temperature_probe_count_ != 0)
+      ::roo_pb::WriteField<::roo_pb::Kind::kUint32>(output, 3,
+                                                    temperature_probe_count_);
     if (output.status() != ::roo_pb::Status::kOk) return output.status();
     if (has_bmp280_ != false)
       ::roo_pb::WriteField<::roo_pb::Kind::kBool>(output, 2, has_bmp280_);
@@ -1708,14 +1817,15 @@ class PairingDescriptor_EnvironmentalSensor {
 
   /// Merges an exact borrowed byte buffer; failure leaves partial state.
   ::roo_pb::Status mergeFrom(const void* data, size_t size,
-                             ::roo_pb::Limits limits = {}) {
-    ::roo_pb::Input input(data, size, limits);
+                             ::roo_pb::ParseOptions options = {}) {
+    ::roo_pb::Input input(data, size, options);
     return mergeFrom(input);
   }
 
   /// Parses and replaces contents; false indicates a protocol/resource error.
-  bool ParseFromArray(const void* data, size_t size) {
-    return ::roo_pb::Parse(data, size, *this) == ::roo_pb::Status::kOk;
+  bool ParseFromArray(const void* data, size_t size,
+                      ::roo_pb::ParseOptions options = {}) {
+    return ::roo_pb::Parse(data, size, *this, options) == ::roo_pb::Status::kOk;
   }
 
   /// Writes at the buffer start and sets written to the encoded length; failure
@@ -1755,17 +1865,26 @@ class PairingDescriptor_EnvironmentalSensor {
         writer.scalar(has_bmp280_);
       }
     }
+    if (temperature_probe_count_ != 0) {
+      if (writer.element(first, "temperature_probe_count")) {
+        writer.scalar(temperature_probe_count_);
+      }
+    }
     writer.endMessage();
   }
 
  private:
   bool has_aht20_{false};
   bool has_bmp280_{false};
+  uint32_t temperature_probe_count_{0};
 };
 
 /// Owned protobuf value; borrowed callback bindings survive Clear().
 class PairingDescriptor_Relay {
  public:
+  /// Default for a parse starting with this message.
+  static constexpr ::roo_pb::UnknownFieldPolicy kDefaultUnknownFieldPolicy =
+      ::roo_pb::UnknownFieldPolicy::kPreserve;
   /// Conservative encoded-size bound; SIZE_MAX means not statically bounded.
   static constexpr size_t kMaxEncodedSize = 6;
 
@@ -1781,7 +1900,7 @@ class PairingDescriptor_Relay {
   /// Restores the schema default and clears presence or repeated contents.
   void clear_port_count() { port_count_ = 0; }
 
-  /// Restores schema defaults; callback bindings and external state survive.
+  /// Restores defaults and discards retained bytes. Borrowed bindings survive.
   void Clear() { clear_port_count(); }
 
   /// Checks required fields and fixed-size constraints recursively.
@@ -1789,14 +1908,15 @@ class PairingDescriptor_Relay {
 
   /// Merges one bounded message; failure leaves a valid partial value.
   ::roo_pb::Status mergeFrom(::roo_pb::Input& input) {
+    input.resolvePolicy(kDefaultUnknownFieldPolicy);
     while (input.status() == ::roo_pb::Status::kOk && input.remaining() != 0) {
       uint32_t tag = 0;
       if (input.tag(tag) != ::roo_pb::Status::kOk) return input.status();
       switch (tag >> 3) {
         case 1: {
-          if (::roo_pb::GetWireType(tag) !=
-              ::roo_pb::GetWireType(::roo_pb::Kind::kUint32)) {
-            input.skip(tag);
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kUint32))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
             break;
           }
           uint32_t item{};
@@ -1806,7 +1926,7 @@ class PairingDescriptor_Relay {
           break;
         }
         default:
-          input.skip(tag);
+          ::roo_pb::internal::UnknownHandler().read(input, tag);
           break;
       }
     }
@@ -1823,14 +1943,15 @@ class PairingDescriptor_Relay {
 
   /// Merges an exact borrowed byte buffer; failure leaves partial state.
   ::roo_pb::Status mergeFrom(const void* data, size_t size,
-                             ::roo_pb::Limits limits = {}) {
-    ::roo_pb::Input input(data, size, limits);
+                             ::roo_pb::ParseOptions options = {}) {
+    ::roo_pb::Input input(data, size, options);
     return mergeFrom(input);
   }
 
   /// Parses and replaces contents; false indicates a protocol/resource error.
-  bool ParseFromArray(const void* data, size_t size) {
-    return ::roo_pb::Parse(data, size, *this) == ::roo_pb::Status::kOk;
+  bool ParseFromArray(const void* data, size_t size,
+                      ::roo_pb::ParseOptions options = {}) {
+    return ::roo_pb::Parse(data, size, *this, options) == ::roo_pb::Status::kOk;
   }
 
   /// Writes at the buffer start and sets written to the encoded length; failure
@@ -1875,13 +1996,16 @@ class PairingDescriptor_Relay {
 /// Owned protobuf value; borrowed callback bindings survive Clear().
 class PairingDescriptor_Repeater {
  public:
+  /// Default for a parse starting with this message.
+  static constexpr ::roo_pb::UnknownFieldPolicy kDefaultUnknownFieldPolicy =
+      ::roo_pb::UnknownFieldPolicy::kPreserve;
   /// Conservative encoded-size bound; SIZE_MAX means not statically bounded.
   static constexpr size_t kMaxEncodedSize = 0;
 
   /// Creates a message initialized to schema defaults.
   PairingDescriptor_Repeater() {}
 
-  /// Restores schema defaults; callback bindings and external state survive.
+  /// Restores defaults and discards retained bytes. Borrowed bindings survive.
   void Clear() {}
 
   /// Checks required fields and fixed-size constraints recursively.
@@ -1889,12 +2013,13 @@ class PairingDescriptor_Repeater {
 
   /// Merges one bounded message; failure leaves a valid partial value.
   ::roo_pb::Status mergeFrom(::roo_pb::Input& input) {
+    input.resolvePolicy(kDefaultUnknownFieldPolicy);
     while (input.status() == ::roo_pb::Status::kOk && input.remaining() != 0) {
       uint32_t tag = 0;
       if (input.tag(tag) != ::roo_pb::Status::kOk) return input.status();
       switch (tag >> 3) {
         default:
-          input.skip(tag);
+          ::roo_pb::internal::UnknownHandler().read(input, tag);
           break;
       }
     }
@@ -1908,14 +2033,15 @@ class PairingDescriptor_Repeater {
 
   /// Merges an exact borrowed byte buffer; failure leaves partial state.
   ::roo_pb::Status mergeFrom(const void* data, size_t size,
-                             ::roo_pb::Limits limits = {}) {
-    ::roo_pb::Input input(data, size, limits);
+                             ::roo_pb::ParseOptions options = {}) {
+    ::roo_pb::Input input(data, size, options);
     return mergeFrom(input);
   }
 
   /// Parses and replaces contents; false indicates a protocol/resource error.
-  bool ParseFromArray(const void* data, size_t size) {
-    return ::roo_pb::Parse(data, size, *this) == ::roo_pb::Status::kOk;
+  bool ParseFromArray(const void* data, size_t size,
+                      ::roo_pb::ParseOptions options = {}) {
+    return ::roo_pb::Parse(data, size, *this, options) == ::roo_pb::Status::kOk;
   }
 
   /// Writes at the buffer start and sets written to the encoded length; failure
@@ -1951,16 +2077,442 @@ class PairingDescriptor_Repeater {
  private:
 };
 
+/// Schema enum; proto3 permits unknown numeric values.
+enum class PairingDescriptor_BinarySensor_Type : int32_t {
+  kGeneric = 0,
+  kContact = 1,
+  kMotion = 2,
+  kOccupancy = 3,
+  kWaterLeak = 4,
+  kLiquidLevel = 5,
+  kVibration = 6,
+};
+
+/// Owned protobuf value; borrowed callback bindings survive Clear().
+class PairingDescriptor_BinarySensor {
+ public:
+  /// Default for a parse starting with this message.
+  static constexpr ::roo_pb::UnknownFieldPolicy kDefaultUnknownFieldPolicy =
+      ::roo_pb::UnknownFieldPolicy::kPreserve;
+  /// Conservative encoded-size bound; SIZE_MAX means not statically bounded.
+  static constexpr size_t kMaxEncodedSize = 17;
+
+  using Type = ::roo::comms::PairingDescriptor_BinarySensor_Type;
+
+  /// Creates a message initialized to schema defaults.
+  PairingDescriptor_BinarySensor() {}
+
+  /// Returns the current field value or its schema default.
+  const ::roo::comms::PairingDescriptor_BinarySensor_Type& type() const {
+    return type_;
+  }
+
+  /// Assigns the field and updates explicit presence when applicable.
+  void set_type(::roo::comms::PairingDescriptor_BinarySensor_Type value) {
+    type_ = value;
+  }
+
+  /// Restores the schema default and clears presence or repeated contents.
+  void clear_type() {
+    type_ = ::roo::comms::PairingDescriptor_BinarySensor_Type::kGeneric;
+  }
+
+  /// Returns the current field value or its schema default.
+  const uint32_t& hold_ms() const { return hold_ms_; }
+
+  /// Assigns the field and updates explicit presence when applicable.
+  void set_hold_ms(uint32_t value) { hold_ms_ = value; }
+
+  /// Restores the schema default and clears presence or repeated contents.
+  void clear_hold_ms() { hold_ms_ = 0; }
+
+  /// Restores defaults and discards retained bytes. Borrowed bindings survive.
+  void Clear() {
+    clear_type();
+    clear_hold_ms();
+  }
+
+  /// Checks required fields and fixed-size constraints recursively.
+  bool IsInitialized() const { return true; }
+
+  /// Merges one bounded message; failure leaves a valid partial value.
+  ::roo_pb::Status mergeFrom(::roo_pb::Input& input) {
+    input.resolvePolicy(kDefaultUnknownFieldPolicy);
+    while (input.status() == ::roo_pb::Status::kOk && input.remaining() != 0) {
+      uint32_t tag = 0;
+      if (input.tag(tag) != ::roo_pb::Status::kOk) return input.status();
+      switch (tag >> 3) {
+        case 1: {
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kEnum))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
+            break;
+          }
+          ::roo::comms::PairingDescriptor_BinarySensor_Type item{};
+          ::roo_pb::ReadValue<::roo_pb::Kind::kEnum>(input, item);
+          if (input.status() != ::roo_pb::Status::kOk) return input.status();
+          set_type(item);
+          break;
+        }
+        case 2: {
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kUint32))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
+            break;
+          }
+          uint32_t item{};
+          ::roo_pb::ReadValue<::roo_pb::Kind::kUint32>(input, item);
+          if (input.status() != ::roo_pb::Status::kOk) return input.status();
+          set_hold_ms(item);
+          break;
+        }
+        default:
+          ::roo_pb::internal::UnknownHandler().read(input, tag);
+          break;
+      }
+    }
+    return input.status();
+  }
+
+  /// Encodes resident contents; callers validate required fields separately.
+  ::roo_pb::Status serialize(::roo_pb::Output& output) const {
+    if (output.status() != ::roo_pb::Status::kOk) return output.status();
+    if (hold_ms_ != 0)
+      ::roo_pb::WriteField<::roo_pb::Kind::kUint32>(output, 2, hold_ms_);
+    if (output.status() != ::roo_pb::Status::kOk) return output.status();
+    if (type_ != ::roo::comms::PairingDescriptor_BinarySensor_Type::kGeneric)
+      ::roo_pb::WriteField<::roo_pb::Kind::kEnum>(output, 1, type_);
+    return output.status();
+  }
+
+  /// Merges an exact borrowed byte buffer; failure leaves partial state.
+  ::roo_pb::Status mergeFrom(const void* data, size_t size,
+                             ::roo_pb::ParseOptions options = {}) {
+    ::roo_pb::Input input(data, size, options);
+    return mergeFrom(input);
+  }
+
+  /// Parses and replaces contents; false indicates a protocol/resource error.
+  bool ParseFromArray(const void* data, size_t size,
+                      ::roo_pb::ParseOptions options = {}) {
+    return ::roo_pb::Parse(data, size, *this, options) == ::roo_pb::Status::kOk;
+  }
+
+  /// Writes at the buffer start and sets written to the encoded length; failure
+  /// sets written to zero and can leave modified bytes.
+  bool SerializeToArray(void* data, size_t capacity, size_t& written) const {
+    return ::roo_pb::Serialize(*this, data, capacity, written) ==
+           ::roo_pb::Status::kOk;
+  }
+
+  /// Computes encoded size; SIZE_MAX indicates callback or encoding failure.
+  size_t ByteSizeLong() const {
+    ::roo_pb::Output output;
+    return serialize(output) == ::roo_pb::Status::kOk ? output.size()
+                                                      : SIZE_MAX;
+  }
+
+  /// Returns bounded single-line diagnostics; allocates one output string and
+  /// never invokes callbacks.
+  std::string DebugString(::roo_pb::DebugOptions options = {}) const {
+    ::roo_pb::DebugWriter writer(options);
+    debugTo(writer);
+    return writer.finish();
+  }
+
+  /// Appends resident fields to a shared diagnostic formatter; callbacks remain
+  /// opaque.
+  void debugTo(::roo_pb::DebugWriter& writer) const {
+    if (!writer.beginMessage("BinarySensor")) return;
+    [[maybe_unused]] bool first = true;
+    if (type_ != ::roo::comms::PairingDescriptor_BinarySensor_Type::kGeneric) {
+      if (writer.element(first, "type")) {
+        switch (type_) {
+          case ::roo::comms::PairingDescriptor_BinarySensor_Type::kGeneric:
+            writer.text("kGeneric");
+            break;
+          case ::roo::comms::PairingDescriptor_BinarySensor_Type::kContact:
+            writer.text("kContact");
+            break;
+          case ::roo::comms::PairingDescriptor_BinarySensor_Type::kMotion:
+            writer.text("kMotion");
+            break;
+          case ::roo::comms::PairingDescriptor_BinarySensor_Type::kOccupancy:
+            writer.text("kOccupancy");
+            break;
+          case ::roo::comms::PairingDescriptor_BinarySensor_Type::kWaterLeak:
+            writer.text("kWaterLeak");
+            break;
+          case ::roo::comms::PairingDescriptor_BinarySensor_Type::kLiquidLevel:
+            writer.text("kLiquidLevel");
+            break;
+          case ::roo::comms::PairingDescriptor_BinarySensor_Type::kVibration:
+            writer.text("kVibration");
+            break;
+          default:
+            writer.scalar(static_cast<int32_t>(type_));
+            break;
+        }
+      }
+    }
+    if (hold_ms_ != 0) {
+      if (writer.element(first, "hold_ms")) {
+        writer.scalar(hold_ms_);
+      }
+    }
+    writer.endMessage();
+  }
+
+ private:
+  ::roo::comms::PairingDescriptor_BinarySensor_Type type_{
+      ::roo::comms::PairingDescriptor_BinarySensor_Type::kGeneric};
+  uint32_t hold_ms_{0};
+};
+
+/// Owned protobuf value; borrowed callback bindings survive Clear().
+class PairingDescriptor_SmartPlug {
+ public:
+  /// Default for a parse starting with this message.
+  static constexpr ::roo_pb::UnknownFieldPolicy kDefaultUnknownFieldPolicy =
+      ::roo_pb::UnknownFieldPolicy::kPreserve;
+  /// Conservative encoded-size bound; SIZE_MAX means not statically bounded.
+  static constexpr size_t kMaxEncodedSize = 8;
+
+  /// Creates a message initialized to schema defaults.
+  PairingDescriptor_SmartPlug() {}
+
+  /// Returns the current field value or its schema default.
+  const bool& measures_voltage() const { return measures_voltage_; }
+
+  /// Assigns the field and updates explicit presence when applicable.
+  void set_measures_voltage(bool value) { measures_voltage_ = value; }
+
+  /// Restores the schema default and clears presence or repeated contents.
+  void clear_measures_voltage() { measures_voltage_ = false; }
+
+  /// Returns the current field value or its schema default.
+  const bool& measures_current() const { return measures_current_; }
+
+  /// Assigns the field and updates explicit presence when applicable.
+  void set_measures_current(bool value) { measures_current_ = value; }
+
+  /// Restores the schema default and clears presence or repeated contents.
+  void clear_measures_current() { measures_current_ = false; }
+
+  /// Returns the current field value or its schema default.
+  const bool& measures_power() const { return measures_power_; }
+
+  /// Assigns the field and updates explicit presence when applicable.
+  void set_measures_power(bool value) { measures_power_ = value; }
+
+  /// Restores the schema default and clears presence or repeated contents.
+  void clear_measures_power() { measures_power_ = false; }
+
+  /// Returns the current field value or its schema default.
+  const bool& measures_energy() const { return measures_energy_; }
+
+  /// Assigns the field and updates explicit presence when applicable.
+  void set_measures_energy(bool value) { measures_energy_ = value; }
+
+  /// Restores the schema default and clears presence or repeated contents.
+  void clear_measures_energy() { measures_energy_ = false; }
+
+  /// Restores defaults and discards retained bytes. Borrowed bindings survive.
+  void Clear() {
+    clear_measures_voltage();
+    clear_measures_current();
+    clear_measures_power();
+    clear_measures_energy();
+  }
+
+  /// Checks required fields and fixed-size constraints recursively.
+  bool IsInitialized() const { return true; }
+
+  /// Merges one bounded message; failure leaves a valid partial value.
+  ::roo_pb::Status mergeFrom(::roo_pb::Input& input) {
+    input.resolvePolicy(kDefaultUnknownFieldPolicy);
+    while (input.status() == ::roo_pb::Status::kOk && input.remaining() != 0) {
+      uint32_t tag = 0;
+      if (input.tag(tag) != ::roo_pb::Status::kOk) return input.status();
+      switch (tag >> 3) {
+        case 1: {
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kBool))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
+            break;
+          }
+          bool item{};
+          ::roo_pb::ReadValue<::roo_pb::Kind::kBool>(input, item);
+          if (input.status() != ::roo_pb::Status::kOk) return input.status();
+          set_measures_voltage(item);
+          break;
+        }
+        case 2: {
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kBool))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
+            break;
+          }
+          bool item{};
+          ::roo_pb::ReadValue<::roo_pb::Kind::kBool>(input, item);
+          if (input.status() != ::roo_pb::Status::kOk) return input.status();
+          set_measures_current(item);
+          break;
+        }
+        case 3: {
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kBool))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
+            break;
+          }
+          bool item{};
+          ::roo_pb::ReadValue<::roo_pb::Kind::kBool>(input, item);
+          if (input.status() != ::roo_pb::Status::kOk) return input.status();
+          set_measures_power(item);
+          break;
+        }
+        case 4: {
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kBool))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
+            break;
+          }
+          bool item{};
+          ::roo_pb::ReadValue<::roo_pb::Kind::kBool>(input, item);
+          if (input.status() != ::roo_pb::Status::kOk) return input.status();
+          set_measures_energy(item);
+          break;
+        }
+        default:
+          ::roo_pb::internal::UnknownHandler().read(input, tag);
+          break;
+      }
+    }
+    return input.status();
+  }
+
+  /// Encodes resident contents; callers validate required fields separately.
+  ::roo_pb::Status serialize(::roo_pb::Output& output) const {
+    if (output.status() != ::roo_pb::Status::kOk) return output.status();
+    if (measures_energy_ != false)
+      ::roo_pb::WriteField<::roo_pb::Kind::kBool>(output, 4, measures_energy_);
+    if (output.status() != ::roo_pb::Status::kOk) return output.status();
+    if (measures_power_ != false)
+      ::roo_pb::WriteField<::roo_pb::Kind::kBool>(output, 3, measures_power_);
+    if (output.status() != ::roo_pb::Status::kOk) return output.status();
+    if (measures_current_ != false)
+      ::roo_pb::WriteField<::roo_pb::Kind::kBool>(output, 2, measures_current_);
+    if (output.status() != ::roo_pb::Status::kOk) return output.status();
+    if (measures_voltage_ != false)
+      ::roo_pb::WriteField<::roo_pb::Kind::kBool>(output, 1, measures_voltage_);
+    return output.status();
+  }
+
+  /// Merges an exact borrowed byte buffer; failure leaves partial state.
+  ::roo_pb::Status mergeFrom(const void* data, size_t size,
+                             ::roo_pb::ParseOptions options = {}) {
+    ::roo_pb::Input input(data, size, options);
+    return mergeFrom(input);
+  }
+
+  /// Parses and replaces contents; false indicates a protocol/resource error.
+  bool ParseFromArray(const void* data, size_t size,
+                      ::roo_pb::ParseOptions options = {}) {
+    return ::roo_pb::Parse(data, size, *this, options) == ::roo_pb::Status::kOk;
+  }
+
+  /// Writes at the buffer start and sets written to the encoded length; failure
+  /// sets written to zero and can leave modified bytes.
+  bool SerializeToArray(void* data, size_t capacity, size_t& written) const {
+    return ::roo_pb::Serialize(*this, data, capacity, written) ==
+           ::roo_pb::Status::kOk;
+  }
+
+  /// Computes encoded size; SIZE_MAX indicates callback or encoding failure.
+  size_t ByteSizeLong() const {
+    ::roo_pb::Output output;
+    return serialize(output) == ::roo_pb::Status::kOk ? output.size()
+                                                      : SIZE_MAX;
+  }
+
+  /// Returns bounded single-line diagnostics; allocates one output string and
+  /// never invokes callbacks.
+  std::string DebugString(::roo_pb::DebugOptions options = {}) const {
+    ::roo_pb::DebugWriter writer(options);
+    debugTo(writer);
+    return writer.finish();
+  }
+
+  /// Appends resident fields to a shared diagnostic formatter; callbacks remain
+  /// opaque.
+  void debugTo(::roo_pb::DebugWriter& writer) const {
+    if (!writer.beginMessage("SmartPlug")) return;
+    [[maybe_unused]] bool first = true;
+    if (measures_voltage_ != false) {
+      if (writer.element(first, "measures_voltage")) {
+        writer.scalar(measures_voltage_);
+      }
+    }
+    if (measures_current_ != false) {
+      if (writer.element(first, "measures_current")) {
+        writer.scalar(measures_current_);
+      }
+    }
+    if (measures_power_ != false) {
+      if (writer.element(first, "measures_power")) {
+        writer.scalar(measures_power_);
+      }
+    }
+    if (measures_energy_ != false) {
+      if (writer.element(first, "measures_energy")) {
+        writer.scalar(measures_energy_);
+      }
+    }
+    writer.endMessage();
+  }
+
+ private:
+  bool measures_voltage_{false};
+  bool measures_current_{false};
+  bool measures_power_{false};
+  bool measures_energy_{false};
+};
+
 /// Owned protobuf value; borrowed callback bindings survive Clear().
 class PairingDescriptor {
  public:
+  /// Default for a parse starting with this message.
+  static constexpr ::roo_pb::UnknownFieldPolicy kDefaultUnknownFieldPolicy =
+      ::roo_pb::UnknownFieldPolicy::kPreserve;
   /// Conservative encoded-size bound; SIZE_MAX means not statically bounded.
-  static constexpr size_t kMaxEncodedSize = 16;
+  static constexpr size_t kMaxEncodedSize = ::roo_pb::internal::AddBound(
+      ::roo_pb::internal::AddBound(
+          ::roo_pb::internal::AddBound(
+              ::roo_pb::internal::AddBound(
+                  ::roo_pb::internal::AddBound(
+                      0,
+                      ::roo_pb::internal::NestedBound(
+                          ::roo::comms::PairingDescriptor_EnvironmentalSensor::
+                              kMaxEncodedSize,
+                          1, 1)),
+                  ::roo_pb::internal::NestedBound(
+                      ::roo::comms::PairingDescriptor_Relay::kMaxEncodedSize, 1,
+                      1)),
+              ::roo_pb::internal::NestedBound(
+                  ::roo::comms::PairingDescriptor_Repeater::kMaxEncodedSize, 1,
+                  1)),
+          ::roo_pb::internal::NestedBound(
+              ::roo::comms::PairingDescriptor_BinarySensor::kMaxEncodedSize, 1,
+              1)),
+      ::roo_pb::internal::NestedBound(
+          ::roo::comms::PairingDescriptor_SmartPlug::kMaxEncodedSize, 1, 1));
 
   using EnvironmentalSensor =
       ::roo::comms::PairingDescriptor_EnvironmentalSensor;
   using Relay = ::roo::comms::PairingDescriptor_Relay;
   using Repeater = ::roo::comms::PairingDescriptor_Repeater;
+  using BinarySensor = ::roo::comms::PairingDescriptor_BinarySensor;
+  using SmartPlug = ::roo::comms::PairingDescriptor_SmartPlug;
 
   /// Creates a message initialized to schema defaults.
   PairingDescriptor() {}
@@ -1978,17 +2530,25 @@ class PairingDescriptor {
     if (this == &other) return *this;
     clear_role();
     switch (other.role_case_) {
-      case 1:
+      case 2:
         ::new (static_cast<void*>(&sensor_))::roo::comms::
             PairingDescriptor_EnvironmentalSensor(other.sensor_);
         break;
-      case 2:
+      case 3:
         ::new (static_cast<void*>(
             &relay_))::roo::comms::PairingDescriptor_Relay(other.relay_);
         break;
-      case 3:
+      case 4:
         ::new (static_cast<void*>(&repeater_))::roo::comms::
             PairingDescriptor_Repeater(other.repeater_);
+        break;
+      case 5:
+        ::new (static_cast<void*>(&binary_sensor_))::roo::comms::
+            PairingDescriptor_BinarySensor(other.binary_sensor_);
+        break;
+      case 6:
+        ::new (static_cast<void*>(&smart_plug_))::roo::comms::
+            PairingDescriptor_SmartPlug(other.smart_plug_);
         break;
       default:
         break;
@@ -2007,17 +2567,25 @@ class PairingDescriptor {
     if (this == &other) return *this;
     clear_role();
     switch (other.role_case_) {
-      case 1:
+      case 2:
         ::new (static_cast<void*>(&sensor_))::roo::comms::
             PairingDescriptor_EnvironmentalSensor(std::move(other.sensor_));
         break;
-      case 2:
+      case 3:
         ::new (static_cast<void*>(&relay_))::roo::comms::
             PairingDescriptor_Relay(std::move(other.relay_));
         break;
-      case 3:
+      case 4:
         ::new (static_cast<void*>(&repeater_))::roo::comms::
             PairingDescriptor_Repeater(std::move(other.repeater_));
+        break;
+      case 5:
+        ::new (static_cast<void*>(&binary_sensor_))::roo::comms::
+            PairingDescriptor_BinarySensor(std::move(other.binary_sensor_));
+        break;
+      case 6:
+        ::new (static_cast<void*>(&smart_plug_))::roo::comms::
+            PairingDescriptor_SmartPlug(std::move(other.smart_plug_));
         break;
       default:
         break;
@@ -2029,9 +2597,11 @@ class PairingDescriptor {
   /// Identifies the active alternative in role.
   enum class RoleCase : uint32_t {
     kNotSet = 0,
-    kSensor = 1,
-    kRelay = 2,
-    kRepeater = 3,
+    kSensor = 2,
+    kRelay = 3,
+    kRepeater = 4,
+    kBinarySensor = 5,
+    kSmartPlug = 6,
   };
 
   /// Returns the active oneof alternative.
@@ -2040,19 +2610,29 @@ class PairingDescriptor {
   /// Destroys the active value and clears selection; callback bindings survive.
   void clear_role() {
     switch (role_case_) {
-      case 1: {
+      case 2: {
         using Value = ::roo::comms::PairingDescriptor_EnvironmentalSensor;
         sensor_.~Value();
         break;
       }
-      case 2: {
+      case 3: {
         using Value = ::roo::comms::PairingDescriptor_Relay;
         relay_.~Value();
         break;
       }
-      case 3: {
+      case 4: {
         using Value = ::roo::comms::PairingDescriptor_Repeater;
         repeater_.~Value();
+        break;
+      }
+      case 5: {
+        using Value = ::roo::comms::PairingDescriptor_BinarySensor;
+        binary_sensor_.~Value();
+        break;
+      }
+      case 6: {
+        using Value = ::roo::comms::PairingDescriptor_SmartPlug;
+        smart_plug_.~Value();
         break;
       }
       default:
@@ -2070,15 +2650,15 @@ class PairingDescriptor {
   }
 
   /// Reports explicit field presence.
-  bool has_sensor() const { return role_case_ == 1; }
+  bool has_sensor() const { return role_case_ == 2; }
 
   /// Marks the field present and returns mutable owned storage.
   ::roo::comms::PairingDescriptor_EnvironmentalSensor* mutable_sensor() {
-    if (role_case_ != 1) {
+    if (role_case_ != 2) {
       clear_role();
       ::new (static_cast<void*>(
           &sensor_))::roo::comms::PairingDescriptor_EnvironmentalSensor{};
-      role_case_ = 1;
+      role_case_ = 2;
     }
     return &sensor_;
   }
@@ -2096,15 +2676,15 @@ class PairingDescriptor {
   }
 
   /// Reports explicit field presence.
-  bool has_relay() const { return role_case_ == 2; }
+  bool has_relay() const { return role_case_ == 3; }
 
   /// Marks the field present and returns mutable owned storage.
   ::roo::comms::PairingDescriptor_Relay* mutable_relay() {
-    if (role_case_ != 2) {
+    if (role_case_ != 3) {
       clear_role();
       ::new (
           static_cast<void*>(&relay_))::roo::comms::PairingDescriptor_Relay{};
-      role_case_ = 2;
+      role_case_ = 3;
     }
     return &relay_;
   }
@@ -2122,15 +2702,15 @@ class PairingDescriptor {
   }
 
   /// Reports explicit field presence.
-  bool has_repeater() const { return role_case_ == 3; }
+  bool has_repeater() const { return role_case_ == 4; }
 
   /// Marks the field present and returns mutable owned storage.
   ::roo::comms::PairingDescriptor_Repeater* mutable_repeater() {
-    if (role_case_ != 3) {
+    if (role_case_ != 4) {
       clear_role();
       ::new (static_cast<void*>(
           &repeater_))::roo::comms::PairingDescriptor_Repeater{};
-      role_case_ = 3;
+      role_case_ = 4;
     }
     return &repeater_;
   }
@@ -2140,7 +2720,59 @@ class PairingDescriptor {
     if (has_repeater()) clear_role();
   }
 
-  /// Restores schema defaults; callback bindings and external state survive.
+  /// Returns the current field value or its schema default.
+  const ::roo::comms::PairingDescriptor_BinarySensor& binary_sensor() const {
+    if (has_binary_sensor()) return binary_sensor_;
+    static const ::roo::comms::PairingDescriptor_BinarySensor default_value{};
+    return default_value;
+  }
+
+  /// Reports explicit field presence.
+  bool has_binary_sensor() const { return role_case_ == 5; }
+
+  /// Marks the field present and returns mutable owned storage.
+  ::roo::comms::PairingDescriptor_BinarySensor* mutable_binary_sensor() {
+    if (role_case_ != 5) {
+      clear_role();
+      ::new (static_cast<void*>(
+          &binary_sensor_))::roo::comms::PairingDescriptor_BinarySensor{};
+      role_case_ = 5;
+    }
+    return &binary_sensor_;
+  }
+
+  /// Restores the schema default and clears presence or repeated contents.
+  void clear_binary_sensor() {
+    if (has_binary_sensor()) clear_role();
+  }
+
+  /// Returns the current field value or its schema default.
+  const ::roo::comms::PairingDescriptor_SmartPlug& smart_plug() const {
+    if (has_smart_plug()) return smart_plug_;
+    static const ::roo::comms::PairingDescriptor_SmartPlug default_value{};
+    return default_value;
+  }
+
+  /// Reports explicit field presence.
+  bool has_smart_plug() const { return role_case_ == 6; }
+
+  /// Marks the field present and returns mutable owned storage.
+  ::roo::comms::PairingDescriptor_SmartPlug* mutable_smart_plug() {
+    if (role_case_ != 6) {
+      clear_role();
+      ::new (static_cast<void*>(
+          &smart_plug_))::roo::comms::PairingDescriptor_SmartPlug{};
+      role_case_ = 6;
+    }
+    return &smart_plug_;
+  }
+
+  /// Restores the schema default and clears presence or repeated contents.
+  void clear_smart_plug() {
+    if (has_smart_plug()) clear_role();
+  }
+
+  /// Restores defaults and discards retained bytes. Borrowed bindings survive.
   void Clear() { clear_role(); }
 
   /// Checks required fields and fixed-size constraints recursively.
@@ -2148,47 +2780,70 @@ class PairingDescriptor {
     if (has_sensor() && !sensor_.IsInitialized()) return false;
     if (has_relay() && !relay_.IsInitialized()) return false;
     if (has_repeater() && !repeater_.IsInitialized()) return false;
+    if (has_binary_sensor() && !binary_sensor_.IsInitialized()) return false;
+    if (has_smart_plug() && !smart_plug_.IsInitialized()) return false;
     return true;
   }
 
   /// Merges one bounded message; failure leaves a valid partial value.
   ::roo_pb::Status mergeFrom(::roo_pb::Input& input) {
+    input.resolvePolicy(kDefaultUnknownFieldPolicy);
     while (input.status() == ::roo_pb::Status::kOk && input.remaining() != 0) {
       uint32_t tag = 0;
       if (input.tag(tag) != ::roo_pb::Status::kOk) return input.status();
       switch (tag >> 3) {
-        case 1: {
-          if (::roo_pb::GetWireType(tag) !=
-              ::roo_pb::GetWireType(::roo_pb::Kind::kMessage)) {
-            input.skip(tag);
+        case 2: {
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kMessage))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
             break;
           }
           ::roo_pb::ReadValue<::roo_pb::Kind::kMessage>(input,
                                                         *mutable_sensor());
           break;
         }
-        case 2: {
-          if (::roo_pb::GetWireType(tag) !=
-              ::roo_pb::GetWireType(::roo_pb::Kind::kMessage)) {
-            input.skip(tag);
+        case 3: {
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kMessage))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
             break;
           }
           ::roo_pb::ReadValue<::roo_pb::Kind::kMessage>(input,
                                                         *mutable_relay());
           break;
         }
-        case 3: {
-          if (::roo_pb::GetWireType(tag) !=
-              ::roo_pb::GetWireType(::roo_pb::Kind::kMessage)) {
-            input.skip(tag);
+        case 4: {
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kMessage))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
             break;
           }
           ::roo_pb::ReadValue<::roo_pb::Kind::kMessage>(input,
                                                         *mutable_repeater());
           break;
         }
+        case 5: {
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kMessage))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
+            break;
+          }
+          ::roo_pb::ReadValue<::roo_pb::Kind::kMessage>(
+              input, *mutable_binary_sensor());
+          break;
+        }
+        case 6: {
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kMessage))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
+            break;
+          }
+          ::roo_pb::ReadValue<::roo_pb::Kind::kMessage>(input,
+                                                        *mutable_smart_plug());
+          break;
+        }
         default:
-          input.skip(tag);
+          ::roo_pb::internal::UnknownHandler().read(input, tag);
           break;
       }
     }
@@ -2198,27 +2853,34 @@ class PairingDescriptor {
   /// Encodes resident contents; callers validate required fields separately.
   ::roo_pb::Status serialize(::roo_pb::Output& output) const {
     if (output.status() != ::roo_pb::Status::kOk) return output.status();
+    if (has_smart_plug())
+      ::roo_pb::WriteField<::roo_pb::Kind::kMessage>(output, 6, smart_plug_);
+    if (output.status() != ::roo_pb::Status::kOk) return output.status();
+    if (has_binary_sensor())
+      ::roo_pb::WriteField<::roo_pb::Kind::kMessage>(output, 5, binary_sensor_);
+    if (output.status() != ::roo_pb::Status::kOk) return output.status();
     if (has_repeater())
-      ::roo_pb::WriteField<::roo_pb::Kind::kMessage>(output, 3, repeater_);
+      ::roo_pb::WriteField<::roo_pb::Kind::kMessage>(output, 4, repeater_);
     if (output.status() != ::roo_pb::Status::kOk) return output.status();
     if (has_relay())
-      ::roo_pb::WriteField<::roo_pb::Kind::kMessage>(output, 2, relay_);
+      ::roo_pb::WriteField<::roo_pb::Kind::kMessage>(output, 3, relay_);
     if (output.status() != ::roo_pb::Status::kOk) return output.status();
     if (has_sensor())
-      ::roo_pb::WriteField<::roo_pb::Kind::kMessage>(output, 1, sensor_);
+      ::roo_pb::WriteField<::roo_pb::Kind::kMessage>(output, 2, sensor_);
     return output.status();
   }
 
   /// Merges an exact borrowed byte buffer; failure leaves partial state.
   ::roo_pb::Status mergeFrom(const void* data, size_t size,
-                             ::roo_pb::Limits limits = {}) {
-    ::roo_pb::Input input(data, size, limits);
+                             ::roo_pb::ParseOptions options = {}) {
+    ::roo_pb::Input input(data, size, options);
     return mergeFrom(input);
   }
 
   /// Parses and replaces contents; false indicates a protocol/resource error.
-  bool ParseFromArray(const void* data, size_t size) {
-    return ::roo_pb::Parse(data, size, *this) == ::roo_pb::Status::kOk;
+  bool ParseFromArray(const void* data, size_t size,
+                      ::roo_pb::ParseOptions options = {}) {
+    return ::roo_pb::Parse(data, size, *this, options) == ::roo_pb::Status::kOk;
   }
 
   /// Writes at the buffer start and sets written to the encoded length; failure
@@ -2263,6 +2925,16 @@ class PairingDescriptor {
         repeater_.debugTo(writer);
       }
     }
+    if (has_binary_sensor()) {
+      if (writer.element(first, "binary_sensor")) {
+        binary_sensor_.debugTo(writer);
+      }
+    }
+    if (has_smart_plug()) {
+      if (writer.element(first, "smart_plug")) {
+        smart_plug_.debugTo(writer);
+      }
+    }
     writer.endMessage();
   }
 
@@ -2273,12 +2945,1891 @@ class PairingDescriptor {
     ::roo::comms::PairingDescriptor_EnvironmentalSensor sensor_;
     ::roo::comms::PairingDescriptor_Relay relay_;
     ::roo::comms::PairingDescriptor_Repeater repeater_;
+    ::roo::comms::PairingDescriptor_BinarySensor binary_sensor_;
+    ::roo::comms::PairingDescriptor_SmartPlug smart_plug_;
+  };
+};
+
+/// Owned protobuf value; borrowed callback bindings survive Clear().
+class RelayCommand {
+ public:
+  /// Default for a parse starting with this message.
+  static constexpr ::roo_pb::UnknownFieldPolicy kDefaultUnknownFieldPolicy =
+      ::roo_pb::UnknownFieldPolicy::kPreserve;
+  /// Conservative encoded-size bound; SIZE_MAX means not statically bounded.
+  static constexpr size_t kMaxEncodedSize = 12;
+
+  /// Creates a message initialized to schema defaults.
+  RelayCommand() : has_mask_(0), has_outputs_(0) {}
+
+  /// Returns the current field value or its schema default.
+  const uint32_t& mask() const { return mask_; }
+
+  /// Reports explicit field presence.
+  bool has_mask() const { return has_mask_; }
+
+  /// Assigns the field and updates explicit presence when applicable.
+  void set_mask(uint32_t value) {
+    has_mask_ = true;
+    mask_ = value;
+  }
+
+  /// Restores the schema default and clears presence or repeated contents.
+  void clear_mask() {
+    mask_ = 0;
+    has_mask_ = false;
+  }
+
+  /// Returns the current field value or its schema default.
+  const uint32_t& outputs() const { return outputs_; }
+
+  /// Reports explicit field presence.
+  bool has_outputs() const { return has_outputs_; }
+
+  /// Assigns the field and updates explicit presence when applicable.
+  void set_outputs(uint32_t value) {
+    has_outputs_ = true;
+    outputs_ = value;
+  }
+
+  /// Restores the schema default and clears presence or repeated contents.
+  void clear_outputs() {
+    outputs_ = 0;
+    has_outputs_ = false;
+  }
+
+  /// Restores defaults and discards retained bytes. Borrowed bindings survive.
+  void Clear() {
+    clear_mask();
+    clear_outputs();
+  }
+
+  /// Checks required fields and fixed-size constraints recursively.
+  bool IsInitialized() const { return true; }
+
+  /// Merges one bounded message; failure leaves a valid partial value.
+  ::roo_pb::Status mergeFrom(::roo_pb::Input& input) {
+    input.resolvePolicy(kDefaultUnknownFieldPolicy);
+    while (input.status() == ::roo_pb::Status::kOk && input.remaining() != 0) {
+      uint32_t tag = 0;
+      if (input.tag(tag) != ::roo_pb::Status::kOk) return input.status();
+      switch (tag >> 3) {
+        case 1: {
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kUint32))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
+            break;
+          }
+          uint32_t item{};
+          ::roo_pb::ReadValue<::roo_pb::Kind::kUint32>(input, item);
+          if (input.status() != ::roo_pb::Status::kOk) return input.status();
+          set_mask(item);
+          break;
+        }
+        case 2: {
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kUint32))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
+            break;
+          }
+          uint32_t item{};
+          ::roo_pb::ReadValue<::roo_pb::Kind::kUint32>(input, item);
+          if (input.status() != ::roo_pb::Status::kOk) return input.status();
+          set_outputs(item);
+          break;
+        }
+        default:
+          ::roo_pb::internal::UnknownHandler().read(input, tag);
+          break;
+      }
+    }
+    return input.status();
+  }
+
+  /// Encodes resident contents; callers validate required fields separately.
+  ::roo_pb::Status serialize(::roo_pb::Output& output) const {
+    if (output.status() != ::roo_pb::Status::kOk) return output.status();
+    if (has_outputs())
+      ::roo_pb::WriteField<::roo_pb::Kind::kUint32>(output, 2, outputs_);
+    if (output.status() != ::roo_pb::Status::kOk) return output.status();
+    if (has_mask())
+      ::roo_pb::WriteField<::roo_pb::Kind::kUint32>(output, 1, mask_);
+    return output.status();
+  }
+
+  /// Merges an exact borrowed byte buffer; failure leaves partial state.
+  ::roo_pb::Status mergeFrom(const void* data, size_t size,
+                             ::roo_pb::ParseOptions options = {}) {
+    ::roo_pb::Input input(data, size, options);
+    return mergeFrom(input);
+  }
+
+  /// Parses and replaces contents; false indicates a protocol/resource error.
+  bool ParseFromArray(const void* data, size_t size,
+                      ::roo_pb::ParseOptions options = {}) {
+    return ::roo_pb::Parse(data, size, *this, options) == ::roo_pb::Status::kOk;
+  }
+
+  /// Writes at the buffer start and sets written to the encoded length; failure
+  /// sets written to zero and can leave modified bytes.
+  bool SerializeToArray(void* data, size_t capacity, size_t& written) const {
+    return ::roo_pb::Serialize(*this, data, capacity, written) ==
+           ::roo_pb::Status::kOk;
+  }
+
+  /// Computes encoded size; SIZE_MAX indicates callback or encoding failure.
+  size_t ByteSizeLong() const {
+    ::roo_pb::Output output;
+    return serialize(output) == ::roo_pb::Status::kOk ? output.size()
+                                                      : SIZE_MAX;
+  }
+
+  /// Returns bounded single-line diagnostics; allocates one output string and
+  /// never invokes callbacks.
+  std::string DebugString(::roo_pb::DebugOptions options = {}) const {
+    ::roo_pb::DebugWriter writer(options);
+    debugTo(writer);
+    return writer.finish();
+  }
+
+  /// Appends resident fields to a shared diagnostic formatter; callbacks remain
+  /// opaque.
+  void debugTo(::roo_pb::DebugWriter& writer) const {
+    if (!writer.beginMessage("RelayCommand")) return;
+    [[maybe_unused]] bool first = true;
+    if (has_mask()) {
+      if (writer.element(first, "mask")) {
+        writer.scalar(mask_);
+      }
+    }
+    if (has_outputs()) {
+      if (writer.element(first, "outputs")) {
+        writer.scalar(outputs_);
+      }
+    }
+    writer.endMessage();
+  }
+
+ private:
+  uint32_t mask_{0};
+  uint32_t outputs_{0};
+  // Grouped presence bits; oneof presence uses its case discriminator.
+  uint8_t has_mask_ : 1;
+  uint8_t has_outputs_ : 1;
+};
+
+/// Owned protobuf value; borrowed callback bindings survive Clear().
+class SmartPlugCommand {
+ public:
+  /// Default for a parse starting with this message.
+  static constexpr ::roo_pb::UnknownFieldPolicy kDefaultUnknownFieldPolicy =
+      ::roo_pb::UnknownFieldPolicy::kPreserve;
+  /// Conservative encoded-size bound; SIZE_MAX means not statically bounded.
+  static constexpr size_t kMaxEncodedSize = 2;
+
+  /// Creates a message initialized to schema defaults.
+  SmartPlugCommand() : has_on_(0) {}
+
+  /// Returns the current field value or its schema default.
+  const bool& on() const { return on_; }
+
+  /// Reports explicit field presence.
+  bool has_on() const { return has_on_; }
+
+  /// Assigns the field and updates explicit presence when applicable.
+  void set_on(bool value) {
+    has_on_ = true;
+    on_ = value;
+  }
+
+  /// Restores the schema default and clears presence or repeated contents.
+  void clear_on() {
+    on_ = false;
+    has_on_ = false;
+  }
+
+  /// Restores defaults and discards retained bytes. Borrowed bindings survive.
+  void Clear() { clear_on(); }
+
+  /// Checks required fields and fixed-size constraints recursively.
+  bool IsInitialized() const { return true; }
+
+  /// Merges one bounded message; failure leaves a valid partial value.
+  ::roo_pb::Status mergeFrom(::roo_pb::Input& input) {
+    input.resolvePolicy(kDefaultUnknownFieldPolicy);
+    while (input.status() == ::roo_pb::Status::kOk && input.remaining() != 0) {
+      uint32_t tag = 0;
+      if (input.tag(tag) != ::roo_pb::Status::kOk) return input.status();
+      switch (tag >> 3) {
+        case 1: {
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kBool))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
+            break;
+          }
+          bool item{};
+          ::roo_pb::ReadValue<::roo_pb::Kind::kBool>(input, item);
+          if (input.status() != ::roo_pb::Status::kOk) return input.status();
+          set_on(item);
+          break;
+        }
+        default:
+          ::roo_pb::internal::UnknownHandler().read(input, tag);
+          break;
+      }
+    }
+    return input.status();
+  }
+
+  /// Encodes resident contents; callers validate required fields separately.
+  ::roo_pb::Status serialize(::roo_pb::Output& output) const {
+    if (output.status() != ::roo_pb::Status::kOk) return output.status();
+    if (has_on()) ::roo_pb::WriteField<::roo_pb::Kind::kBool>(output, 1, on_);
+    return output.status();
+  }
+
+  /// Merges an exact borrowed byte buffer; failure leaves partial state.
+  ::roo_pb::Status mergeFrom(const void* data, size_t size,
+                             ::roo_pb::ParseOptions options = {}) {
+    ::roo_pb::Input input(data, size, options);
+    return mergeFrom(input);
+  }
+
+  /// Parses and replaces contents; false indicates a protocol/resource error.
+  bool ParseFromArray(const void* data, size_t size,
+                      ::roo_pb::ParseOptions options = {}) {
+    return ::roo_pb::Parse(data, size, *this, options) == ::roo_pb::Status::kOk;
+  }
+
+  /// Writes at the buffer start and sets written to the encoded length; failure
+  /// sets written to zero and can leave modified bytes.
+  bool SerializeToArray(void* data, size_t capacity, size_t& written) const {
+    return ::roo_pb::Serialize(*this, data, capacity, written) ==
+           ::roo_pb::Status::kOk;
+  }
+
+  /// Computes encoded size; SIZE_MAX indicates callback or encoding failure.
+  size_t ByteSizeLong() const {
+    ::roo_pb::Output output;
+    return serialize(output) == ::roo_pb::Status::kOk ? output.size()
+                                                      : SIZE_MAX;
+  }
+
+  /// Returns bounded single-line diagnostics; allocates one output string and
+  /// never invokes callbacks.
+  std::string DebugString(::roo_pb::DebugOptions options = {}) const {
+    ::roo_pb::DebugWriter writer(options);
+    debugTo(writer);
+    return writer.finish();
+  }
+
+  /// Appends resident fields to a shared diagnostic formatter; callbacks remain
+  /// opaque.
+  void debugTo(::roo_pb::DebugWriter& writer) const {
+    if (!writer.beginMessage("SmartPlugCommand")) return;
+    [[maybe_unused]] bool first = true;
+    if (has_on()) {
+      if (writer.element(first, "on")) {
+        writer.scalar(on_);
+      }
+    }
+    writer.endMessage();
+  }
+
+ private:
+  bool on_{false};
+  // Grouped presence bits; oneof presence uses its case discriminator.
+  uint8_t has_on_ : 1;
+};
+
+/// Owned protobuf value; borrowed callback bindings survive Clear().
+class Command {
+ public:
+  /// Default for a parse starting with this message.
+  static constexpr ::roo_pb::UnknownFieldPolicy kDefaultUnknownFieldPolicy =
+      ::roo_pb::UnknownFieldPolicy::kPreserve;
+  /// Conservative encoded-size bound; SIZE_MAX means not statically bounded.
+  static constexpr size_t kMaxEncodedSize = ::roo_pb::internal::AddBound(
+      ::roo_pb::internal::AddBound(
+          0, ::roo_pb::internal::NestedBound(
+                 ::roo::comms::RelayCommand::kMaxEncodedSize, 1, 1)),
+      ::roo_pb::internal::NestedBound(
+          ::roo::comms::SmartPlugCommand::kMaxEncodedSize, 1, 1));
+
+  /// Creates a message initialized to schema defaults.
+  Command() {}
+
+  /// Destroys active oneof values and their owned resources.
+  ~Command() { clear_contents(); }
+
+  /// Copies owned values and borrowed callback bindings from @p other.
+  Command(const Command& other) : Command() { *this = other; }
+
+  /// Copies values and bindings; self-assignment leaves the message unchanged.
+  Command& operator=(const Command& other) {
+    if (this == &other) return *this;
+    clear_contents();
+    switch (other.contents_case_) {
+      case 3:
+        ::new (static_cast<void*>(&relay_))::roo::comms::RelayCommand(
+            other.relay_);
+        break;
+      case 6:
+        ::new (static_cast<void*>(&smart_plug_))::roo::comms::SmartPlugCommand(
+            other.smart_plug_);
+        break;
+      default:
+        break;
+    }
+    contents_case_ = other.contents_case_;
+    return *this;
+  }
+
+  /// Moves owned values and borrowed callback bindings from @p other.
+  Command(Command&& other) noexcept : Command() { *this = std::move(other); }
+
+  /// Moves values and bindings; self-assignment leaves the message unchanged.
+  Command& operator=(Command&& other) noexcept {
+    if (this == &other) return *this;
+    clear_contents();
+    switch (other.contents_case_) {
+      case 3:
+        ::new (static_cast<void*>(&relay_))::roo::comms::RelayCommand(
+            std::move(other.relay_));
+        break;
+      case 6:
+        ::new (static_cast<void*>(&smart_plug_))::roo::comms::SmartPlugCommand(
+            std::move(other.smart_plug_));
+        break;
+      default:
+        break;
+    }
+    contents_case_ = other.contents_case_;
+    return *this;
+  }
+
+  /// Identifies the active alternative in contents.
+  enum class ContentsCase : uint32_t {
+    kNotSet = 0,
+    kRelay = 3,
+    kSmartPlug = 6,
+  };
+
+  /// Returns the active oneof alternative.
+  ContentsCase contents_case() const {
+    return static_cast<ContentsCase>(contents_case_);
+  }
+
+  /// Destroys the active value and clears selection; callback bindings survive.
+  void clear_contents() {
+    switch (contents_case_) {
+      case 3: {
+        using Value = ::roo::comms::RelayCommand;
+        relay_.~Value();
+        break;
+      }
+      case 6: {
+        using Value = ::roo::comms::SmartPlugCommand;
+        smart_plug_.~Value();
+        break;
+      }
+      default:
+        break;
+    }
+    contents_case_ = 0;
+  }
+
+  /// Returns the current field value or its schema default.
+  const ::roo::comms::RelayCommand& relay() const {
+    if (has_relay()) return relay_;
+    static const ::roo::comms::RelayCommand default_value{};
+    return default_value;
+  }
+
+  /// Reports explicit field presence.
+  bool has_relay() const { return contents_case_ == 3; }
+
+  /// Marks the field present and returns mutable owned storage.
+  ::roo::comms::RelayCommand* mutable_relay() {
+    if (contents_case_ != 3) {
+      clear_contents();
+      ::new (static_cast<void*>(&relay_))::roo::comms::RelayCommand{};
+      contents_case_ = 3;
+    }
+    return &relay_;
+  }
+
+  /// Restores the schema default and clears presence or repeated contents.
+  void clear_relay() {
+    if (has_relay()) clear_contents();
+  }
+
+  /// Returns the current field value or its schema default.
+  const ::roo::comms::SmartPlugCommand& smart_plug() const {
+    if (has_smart_plug()) return smart_plug_;
+    static const ::roo::comms::SmartPlugCommand default_value{};
+    return default_value;
+  }
+
+  /// Reports explicit field presence.
+  bool has_smart_plug() const { return contents_case_ == 6; }
+
+  /// Marks the field present and returns mutable owned storage.
+  ::roo::comms::SmartPlugCommand* mutable_smart_plug() {
+    if (contents_case_ != 6) {
+      clear_contents();
+      ::new (static_cast<void*>(&smart_plug_))::roo::comms::SmartPlugCommand{};
+      contents_case_ = 6;
+    }
+    return &smart_plug_;
+  }
+
+  /// Restores the schema default and clears presence or repeated contents.
+  void clear_smart_plug() {
+    if (has_smart_plug()) clear_contents();
+  }
+
+  /// Restores defaults and discards retained bytes. Borrowed bindings survive.
+  void Clear() { clear_contents(); }
+
+  /// Checks required fields and fixed-size constraints recursively.
+  bool IsInitialized() const {
+    if (has_relay() && !relay_.IsInitialized()) return false;
+    if (has_smart_plug() && !smart_plug_.IsInitialized()) return false;
+    return true;
+  }
+
+  /// Merges one bounded message; failure leaves a valid partial value.
+  ::roo_pb::Status mergeFrom(::roo_pb::Input& input) {
+    input.resolvePolicy(kDefaultUnknownFieldPolicy);
+    while (input.status() == ::roo_pb::Status::kOk && input.remaining() != 0) {
+      uint32_t tag = 0;
+      if (input.tag(tag) != ::roo_pb::Status::kOk) return input.status();
+      switch (tag >> 3) {
+        case 3: {
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kMessage))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
+            break;
+          }
+          ::roo_pb::ReadValue<::roo_pb::Kind::kMessage>(input,
+                                                        *mutable_relay());
+          break;
+        }
+        case 6: {
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kMessage))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
+            break;
+          }
+          ::roo_pb::ReadValue<::roo_pb::Kind::kMessage>(input,
+                                                        *mutable_smart_plug());
+          break;
+        }
+        default:
+          ::roo_pb::internal::UnknownHandler().read(input, tag);
+          break;
+      }
+    }
+    return input.status();
+  }
+
+  /// Encodes resident contents; callers validate required fields separately.
+  ::roo_pb::Status serialize(::roo_pb::Output& output) const {
+    if (output.status() != ::roo_pb::Status::kOk) return output.status();
+    if (has_smart_plug())
+      ::roo_pb::WriteField<::roo_pb::Kind::kMessage>(output, 6, smart_plug_);
+    if (output.status() != ::roo_pb::Status::kOk) return output.status();
+    if (has_relay())
+      ::roo_pb::WriteField<::roo_pb::Kind::kMessage>(output, 3, relay_);
+    return output.status();
+  }
+
+  /// Merges an exact borrowed byte buffer; failure leaves partial state.
+  ::roo_pb::Status mergeFrom(const void* data, size_t size,
+                             ::roo_pb::ParseOptions options = {}) {
+    ::roo_pb::Input input(data, size, options);
+    return mergeFrom(input);
+  }
+
+  /// Parses and replaces contents; false indicates a protocol/resource error.
+  bool ParseFromArray(const void* data, size_t size,
+                      ::roo_pb::ParseOptions options = {}) {
+    return ::roo_pb::Parse(data, size, *this, options) == ::roo_pb::Status::kOk;
+  }
+
+  /// Writes at the buffer start and sets written to the encoded length; failure
+  /// sets written to zero and can leave modified bytes.
+  bool SerializeToArray(void* data, size_t capacity, size_t& written) const {
+    return ::roo_pb::Serialize(*this, data, capacity, written) ==
+           ::roo_pb::Status::kOk;
+  }
+
+  /// Computes encoded size; SIZE_MAX indicates callback or encoding failure.
+  size_t ByteSizeLong() const {
+    ::roo_pb::Output output;
+    return serialize(output) == ::roo_pb::Status::kOk ? output.size()
+                                                      : SIZE_MAX;
+  }
+
+  /// Returns bounded single-line diagnostics; allocates one output string and
+  /// never invokes callbacks.
+  std::string DebugString(::roo_pb::DebugOptions options = {}) const {
+    ::roo_pb::DebugWriter writer(options);
+    debugTo(writer);
+    return writer.finish();
+  }
+
+  /// Appends resident fields to a shared diagnostic formatter; callbacks remain
+  /// opaque.
+  void debugTo(::roo_pb::DebugWriter& writer) const {
+    if (!writer.beginMessage("Command")) return;
+    [[maybe_unused]] bool first = true;
+    if (has_relay()) {
+      if (writer.element(first, "relay")) {
+        relay_.debugTo(writer);
+      }
+    }
+    if (has_smart_plug()) {
+      if (writer.element(first, "smart_plug")) {
+        smart_plug_.debugTo(writer);
+      }
+    }
+    writer.endMessage();
+  }
+
+ private:
+  uint32_t contents_case_ = 0;
+  // Only the selected alternative has a live object in this storage.
+  union {
+    ::roo::comms::RelayCommand relay_;
+    ::roo::comms::SmartPlugCommand smart_plug_;
+  };
+};
+
+/// Owned protobuf value; borrowed callback bindings survive Clear().
+class EnvironmentalSensorState {
+ public:
+  /// Default for a parse starting with this message.
+  static constexpr ::roo_pb::UnknownFieldPolicy kDefaultUnknownFieldPolicy =
+      ::roo_pb::UnknownFieldPolicy::kPreserve;
+  /// Conservative encoded-size bound; SIZE_MAX means not statically bounded.
+  static constexpr size_t kMaxEncodedSize = 50;
+
+  /// Creates a message initialized to schema defaults.
+  EnvironmentalSensorState()
+      : has_aht20_temperature_celsius_(0),
+        has_aht20_humidity_percent_(0),
+        has_bmp280_temperature_celsius_(0),
+        has_bmp280_pressure_pa_(0) {}
+
+  /// Returns the number of live elements.
+  size_t probe_temperatures_celsius_size() const {
+    return probe_temperatures_celsius_.size();
+  }
+
+  /// Returns a checked indexed element.
+  const float& probe_temperatures_celsius(size_t index) const {
+    return probe_temperatures_celsius_[index];
+  }
+
+  /// Returns the resident repeated container.
+  const ::roo_pb::InlineArray<float, 6>& probe_temperatures_celsius() const {
+    return probe_temperatures_celsius_;
+  }
+
+  /// Returns mutable repeated storage; callers must respect bounds.
+  ::roo_pb::InlineArray<float, 6>* mutable_probe_temperatures_celsius() {
+    return &probe_temperatures_celsius_;
+  }
+
+  /// Returns a mutable checked indexed element.
+  float* mutable_probe_temperatures_celsius(size_t index) {
+    return &probe_temperatures_celsius_[index];
+  }
+
+  /// Appends a default element or returns nullptr on capacity failure.
+  float* try_add_probe_temperatures_celsius() {
+    return probe_temperatures_celsius_.add();
+  }
+
+  /// Appends a default element; capacity is a release-checked precondition.
+  float* add_probe_temperatures_celsius() {
+    float* result = try_add_probe_temperatures_celsius();
+    ::roo_pb::Require(result != nullptr);
+    return result;
+  }
+
+  /// Appends a value, reporting capacity failure.
+  bool try_add_probe_temperatures_celsius(const float& value) {
+    return probe_temperatures_celsius_.push_back(value);
+  }
+
+  /// Appends a value; capacity is a release-checked precondition.
+  void add_probe_temperatures_celsius(const float& value) {
+    ::roo_pb::Require(try_add_probe_temperatures_celsius(value));
+  }
+
+  /// Replaces an indexed element; the index must be valid.
+  void set_probe_temperatures_celsius(size_t index, const float& value) {
+    probe_temperatures_celsius_[index] = value;
+  }
+
+  /// Restores the schema default and clears presence or repeated contents.
+  void clear_probe_temperatures_celsius() {
+    probe_temperatures_celsius_.clear();
+  }
+
+  /// Returns the current field value or its schema default.
+  const float& aht20_temperature_celsius() const {
+    return aht20_temperature_celsius_;
+  }
+
+  /// Reports explicit field presence.
+  bool has_aht20_temperature_celsius() const {
+    return has_aht20_temperature_celsius_;
+  }
+
+  /// Assigns the field and updates explicit presence when applicable.
+  void set_aht20_temperature_celsius(float value) {
+    has_aht20_temperature_celsius_ = true;
+    aht20_temperature_celsius_ = value;
+  }
+
+  /// Restores the schema default and clears presence or repeated contents.
+  void clear_aht20_temperature_celsius() {
+    aht20_temperature_celsius_ = static_cast<float>(0);
+    has_aht20_temperature_celsius_ = false;
+  }
+
+  /// Returns the current field value or its schema default.
+  const float& aht20_humidity_percent() const {
+    return aht20_humidity_percent_;
+  }
+
+  /// Reports explicit field presence.
+  bool has_aht20_humidity_percent() const {
+    return has_aht20_humidity_percent_;
+  }
+
+  /// Assigns the field and updates explicit presence when applicable.
+  void set_aht20_humidity_percent(float value) {
+    has_aht20_humidity_percent_ = true;
+    aht20_humidity_percent_ = value;
+  }
+
+  /// Restores the schema default and clears presence or repeated contents.
+  void clear_aht20_humidity_percent() {
+    aht20_humidity_percent_ = static_cast<float>(0);
+    has_aht20_humidity_percent_ = false;
+  }
+
+  /// Returns the current field value or its schema default.
+  const float& bmp280_temperature_celsius() const {
+    return bmp280_temperature_celsius_;
+  }
+
+  /// Reports explicit field presence.
+  bool has_bmp280_temperature_celsius() const {
+    return has_bmp280_temperature_celsius_;
+  }
+
+  /// Assigns the field and updates explicit presence when applicable.
+  void set_bmp280_temperature_celsius(float value) {
+    has_bmp280_temperature_celsius_ = true;
+    bmp280_temperature_celsius_ = value;
+  }
+
+  /// Restores the schema default and clears presence or repeated contents.
+  void clear_bmp280_temperature_celsius() {
+    bmp280_temperature_celsius_ = static_cast<float>(0);
+    has_bmp280_temperature_celsius_ = false;
+  }
+
+  /// Returns the current field value or its schema default.
+  const float& bmp280_pressure_pa() const { return bmp280_pressure_pa_; }
+
+  /// Reports explicit field presence.
+  bool has_bmp280_pressure_pa() const { return has_bmp280_pressure_pa_; }
+
+  /// Assigns the field and updates explicit presence when applicable.
+  void set_bmp280_pressure_pa(float value) {
+    has_bmp280_pressure_pa_ = true;
+    bmp280_pressure_pa_ = value;
+  }
+
+  /// Restores the schema default and clears presence or repeated contents.
+  void clear_bmp280_pressure_pa() {
+    bmp280_pressure_pa_ = static_cast<float>(0);
+    has_bmp280_pressure_pa_ = false;
+  }
+
+  /// Restores defaults and discards retained bytes. Borrowed bindings survive.
+  void Clear() {
+    clear_probe_temperatures_celsius();
+    clear_aht20_temperature_celsius();
+    clear_aht20_humidity_percent();
+    clear_bmp280_temperature_celsius();
+    clear_bmp280_pressure_pa();
+  }
+
+  /// Checks required fields and fixed-size constraints recursively.
+  bool IsInitialized() const { return true; }
+
+  /// Merges one bounded message; failure leaves a valid partial value.
+  ::roo_pb::Status mergeFrom(::roo_pb::Input& input) {
+    input.resolvePolicy(kDefaultUnknownFieldPolicy);
+    while (input.status() == ::roo_pb::Status::kOk && input.remaining() != 0) {
+      uint32_t tag = 0;
+      if (input.tag(tag) != ::roo_pb::Status::kOk) return input.status();
+      switch (tag >> 3) {
+        case 1: {
+          if (!(::roo_pb::GetWireType(tag) ==
+                    ::roo_pb::GetWireType(::roo_pb::Kind::kFloat) ||
+                ::roo_pb::GetWireType(tag) ==
+                    ::roo_pb::WireType::kLengthDelimited)) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
+            break;
+          }
+          if (::roo_pb::GetWireType(tag) ==
+              ::roo_pb::WireType::kLengthDelimited) {
+            size_t length = 0;
+            if (input.length(length) != ::roo_pb::Status::kOk)
+              return input.status();
+            ::roo_pb::Input packed = input.child(length);
+            while (packed.status() == ::roo_pb::Status::kOk &&
+                   packed.remaining() != 0) {
+              float item{};
+              ::roo_pb::ReadValue<::roo_pb::Kind::kFloat>(packed, item);
+              if (packed.status() != ::roo_pb::Status::kOk)
+                return packed.status();
+              float* added = probe_temperatures_celsius_.add();
+              if (added == nullptr)
+                return packed.fail(::roo_pb::Status::kCapacity);
+              *added = std::move(item);
+            }
+          } else {
+            float item{};
+            ::roo_pb::ReadValue<::roo_pb::Kind::kFloat>(input, item);
+            if (input.status() != ::roo_pb::Status::kOk) return input.status();
+            float* added = probe_temperatures_celsius_.add();
+            if (added == nullptr)
+              return input.fail(::roo_pb::Status::kCapacity);
+            *added = std::move(item);
+          }
+          break;
+        }
+        case 2: {
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kFloat))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
+            break;
+          }
+          float item{};
+          ::roo_pb::ReadValue<::roo_pb::Kind::kFloat>(input, item);
+          if (input.status() != ::roo_pb::Status::kOk) return input.status();
+          set_aht20_temperature_celsius(item);
+          break;
+        }
+        case 3: {
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kFloat))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
+            break;
+          }
+          float item{};
+          ::roo_pb::ReadValue<::roo_pb::Kind::kFloat>(input, item);
+          if (input.status() != ::roo_pb::Status::kOk) return input.status();
+          set_aht20_humidity_percent(item);
+          break;
+        }
+        case 4: {
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kFloat))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
+            break;
+          }
+          float item{};
+          ::roo_pb::ReadValue<::roo_pb::Kind::kFloat>(input, item);
+          if (input.status() != ::roo_pb::Status::kOk) return input.status();
+          set_bmp280_temperature_celsius(item);
+          break;
+        }
+        case 5: {
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kFloat))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
+            break;
+          }
+          float item{};
+          ::roo_pb::ReadValue<::roo_pb::Kind::kFloat>(input, item);
+          if (input.status() != ::roo_pb::Status::kOk) return input.status();
+          set_bmp280_pressure_pa(item);
+          break;
+        }
+        default:
+          ::roo_pb::internal::UnknownHandler().read(input, tag);
+          break;
+      }
+    }
+    return input.status();
+  }
+
+  /// Encodes resident contents; callers validate required fields separately.
+  ::roo_pb::Status serialize(::roo_pb::Output& output) const {
+    if (output.status() != ::roo_pb::Status::kOk) return output.status();
+    if (has_bmp280_pressure_pa())
+      ::roo_pb::WriteField<::roo_pb::Kind::kFloat>(output, 5,
+                                                   bmp280_pressure_pa_);
+    if (output.status() != ::roo_pb::Status::kOk) return output.status();
+    if (has_bmp280_temperature_celsius())
+      ::roo_pb::WriteField<::roo_pb::Kind::kFloat>(output, 4,
+                                                   bmp280_temperature_celsius_);
+    if (output.status() != ::roo_pb::Status::kOk) return output.status();
+    if (has_aht20_humidity_percent())
+      ::roo_pb::WriteField<::roo_pb::Kind::kFloat>(output, 3,
+                                                   aht20_humidity_percent_);
+    if (output.status() != ::roo_pb::Status::kOk) return output.status();
+    if (has_aht20_temperature_celsius())
+      ::roo_pb::WriteField<::roo_pb::Kind::kFloat>(output, 2,
+                                                   aht20_temperature_celsius_);
+    if (output.status() != ::roo_pb::Status::kOk) return output.status();
+    ::roo_pb::WriteRepeated<::roo_pb::Kind::kFloat>(
+        output, 1, probe_temperatures_celsius_, true);
+    return output.status();
+  }
+
+  /// Merges an exact borrowed byte buffer; failure leaves partial state.
+  ::roo_pb::Status mergeFrom(const void* data, size_t size,
+                             ::roo_pb::ParseOptions options = {}) {
+    ::roo_pb::Input input(data, size, options);
+    return mergeFrom(input);
+  }
+
+  /// Parses and replaces contents; false indicates a protocol/resource error.
+  bool ParseFromArray(const void* data, size_t size,
+                      ::roo_pb::ParseOptions options = {}) {
+    return ::roo_pb::Parse(data, size, *this, options) == ::roo_pb::Status::kOk;
+  }
+
+  /// Writes at the buffer start and sets written to the encoded length; failure
+  /// sets written to zero and can leave modified bytes.
+  bool SerializeToArray(void* data, size_t capacity, size_t& written) const {
+    return ::roo_pb::Serialize(*this, data, capacity, written) ==
+           ::roo_pb::Status::kOk;
+  }
+
+  /// Computes encoded size; SIZE_MAX indicates callback or encoding failure.
+  size_t ByteSizeLong() const {
+    ::roo_pb::Output output;
+    return serialize(output) == ::roo_pb::Status::kOk ? output.size()
+                                                      : SIZE_MAX;
+  }
+
+  /// Returns bounded single-line diagnostics; allocates one output string and
+  /// never invokes callbacks.
+  std::string DebugString(::roo_pb::DebugOptions options = {}) const {
+    ::roo_pb::DebugWriter writer(options);
+    debugTo(writer);
+    return writer.finish();
+  }
+
+  /// Appends resident fields to a shared diagnostic formatter; callbacks remain
+  /// opaque.
+  void debugTo(::roo_pb::DebugWriter& writer) const {
+    if (!writer.beginMessage("EnvironmentalSensorState")) return;
+    [[maybe_unused]] bool first = true;
+    if (!probe_temperatures_celsius_.empty()) {
+      if (writer.element(first, "probe_temperatures_celsius")) {
+        writer.text("[");
+        bool first_item = true;
+        for (const auto& item : probe_temperatures_celsius_) {
+          if (!writer.element(first_item)) break;
+          writer.scalar(item);
+        }
+        writer.text("]");
+      }
+    }
+    if (has_aht20_temperature_celsius()) {
+      if (writer.element(first, "aht20_temperature_celsius")) {
+        writer.scalar(aht20_temperature_celsius_);
+      }
+    }
+    if (has_aht20_humidity_percent()) {
+      if (writer.element(first, "aht20_humidity_percent")) {
+        writer.scalar(aht20_humidity_percent_);
+      }
+    }
+    if (has_bmp280_temperature_celsius()) {
+      if (writer.element(first, "bmp280_temperature_celsius")) {
+        writer.scalar(bmp280_temperature_celsius_);
+      }
+    }
+    if (has_bmp280_pressure_pa()) {
+      if (writer.element(first, "bmp280_pressure_pa")) {
+        writer.scalar(bmp280_pressure_pa_);
+      }
+    }
+    writer.endMessage();
+  }
+
+ private:
+  ::roo_pb::InlineArray<float, 6> probe_temperatures_celsius_{};
+  float aht20_temperature_celsius_{static_cast<float>(0)};
+  float aht20_humidity_percent_{static_cast<float>(0)};
+  float bmp280_temperature_celsius_{static_cast<float>(0)};
+  float bmp280_pressure_pa_{static_cast<float>(0)};
+  // Grouped presence bits; oneof presence uses its case discriminator.
+  uint8_t has_aht20_temperature_celsius_ : 1;
+  uint8_t has_aht20_humidity_percent_ : 1;
+  uint8_t has_bmp280_temperature_celsius_ : 1;
+  uint8_t has_bmp280_pressure_pa_ : 1;
+};
+
+/// Owned protobuf value; borrowed callback bindings survive Clear().
+class RelayState {
+ public:
+  /// Default for a parse starting with this message.
+  static constexpr ::roo_pb::UnknownFieldPolicy kDefaultUnknownFieldPolicy =
+      ::roo_pb::UnknownFieldPolicy::kPreserve;
+  /// Conservative encoded-size bound; SIZE_MAX means not statically bounded.
+  static constexpr size_t kMaxEncodedSize = 5;
+
+  /// Creates a message initialized to schema defaults.
+  RelayState() : has_outputs_(0) {}
+
+  /// Returns the current field value or its schema default.
+  const uint32_t& outputs() const { return outputs_; }
+
+  /// Reports explicit field presence.
+  bool has_outputs() const { return has_outputs_; }
+
+  /// Assigns the field and updates explicit presence when applicable.
+  void set_outputs(uint32_t value) {
+    has_outputs_ = true;
+    outputs_ = value;
+  }
+
+  /// Restores the schema default and clears presence or repeated contents.
+  void clear_outputs() {
+    outputs_ = 0;
+    has_outputs_ = false;
+  }
+
+  /// Restores defaults and discards retained bytes. Borrowed bindings survive.
+  void Clear() { clear_outputs(); }
+
+  /// Checks required fields and fixed-size constraints recursively.
+  bool IsInitialized() const { return true; }
+
+  /// Merges one bounded message; failure leaves a valid partial value.
+  ::roo_pb::Status mergeFrom(::roo_pb::Input& input) {
+    input.resolvePolicy(kDefaultUnknownFieldPolicy);
+    while (input.status() == ::roo_pb::Status::kOk && input.remaining() != 0) {
+      uint32_t tag = 0;
+      if (input.tag(tag) != ::roo_pb::Status::kOk) return input.status();
+      switch (tag >> 3) {
+        case 1: {
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kFixed32))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
+            break;
+          }
+          uint32_t item{};
+          ::roo_pb::ReadValue<::roo_pb::Kind::kFixed32>(input, item);
+          if (input.status() != ::roo_pb::Status::kOk) return input.status();
+          set_outputs(item);
+          break;
+        }
+        default:
+          ::roo_pb::internal::UnknownHandler().read(input, tag);
+          break;
+      }
+    }
+    return input.status();
+  }
+
+  /// Encodes resident contents; callers validate required fields separately.
+  ::roo_pb::Status serialize(::roo_pb::Output& output) const {
+    if (output.status() != ::roo_pb::Status::kOk) return output.status();
+    if (has_outputs())
+      ::roo_pb::WriteField<::roo_pb::Kind::kFixed32>(output, 1, outputs_);
+    return output.status();
+  }
+
+  /// Merges an exact borrowed byte buffer; failure leaves partial state.
+  ::roo_pb::Status mergeFrom(const void* data, size_t size,
+                             ::roo_pb::ParseOptions options = {}) {
+    ::roo_pb::Input input(data, size, options);
+    return mergeFrom(input);
+  }
+
+  /// Parses and replaces contents; false indicates a protocol/resource error.
+  bool ParseFromArray(const void* data, size_t size,
+                      ::roo_pb::ParseOptions options = {}) {
+    return ::roo_pb::Parse(data, size, *this, options) == ::roo_pb::Status::kOk;
+  }
+
+  /// Writes at the buffer start and sets written to the encoded length; failure
+  /// sets written to zero and can leave modified bytes.
+  bool SerializeToArray(void* data, size_t capacity, size_t& written) const {
+    return ::roo_pb::Serialize(*this, data, capacity, written) ==
+           ::roo_pb::Status::kOk;
+  }
+
+  /// Computes encoded size; SIZE_MAX indicates callback or encoding failure.
+  size_t ByteSizeLong() const {
+    ::roo_pb::Output output;
+    return serialize(output) == ::roo_pb::Status::kOk ? output.size()
+                                                      : SIZE_MAX;
+  }
+
+  /// Returns bounded single-line diagnostics; allocates one output string and
+  /// never invokes callbacks.
+  std::string DebugString(::roo_pb::DebugOptions options = {}) const {
+    ::roo_pb::DebugWriter writer(options);
+    debugTo(writer);
+    return writer.finish();
+  }
+
+  /// Appends resident fields to a shared diagnostic formatter; callbacks remain
+  /// opaque.
+  void debugTo(::roo_pb::DebugWriter& writer) const {
+    if (!writer.beginMessage("RelayState")) return;
+    [[maybe_unused]] bool first = true;
+    if (has_outputs()) {
+      if (writer.element(first, "outputs")) {
+        writer.scalar(outputs_);
+      }
+    }
+    writer.endMessage();
+  }
+
+ private:
+  uint32_t outputs_{0};
+  // Grouped presence bits; oneof presence uses its case discriminator.
+  uint8_t has_outputs_ : 1;
+};
+
+/// Owned protobuf value; borrowed callback bindings survive Clear().
+class BinarySensorState {
+ public:
+  /// Default for a parse starting with this message.
+  static constexpr ::roo_pb::UnknownFieldPolicy kDefaultUnknownFieldPolicy =
+      ::roo_pb::UnknownFieldPolicy::kPreserve;
+  /// Conservative encoded-size bound; SIZE_MAX means not statically bounded.
+  static constexpr size_t kMaxEncodedSize = 2;
+
+  /// Creates a message initialized to schema defaults.
+  BinarySensorState() : has_active_(0) {}
+
+  /// Returns the current field value or its schema default.
+  const bool& active() const { return active_; }
+
+  /// Reports explicit field presence.
+  bool has_active() const { return has_active_; }
+
+  /// Assigns the field and updates explicit presence when applicable.
+  void set_active(bool value) {
+    has_active_ = true;
+    active_ = value;
+  }
+
+  /// Restores the schema default and clears presence or repeated contents.
+  void clear_active() {
+    active_ = false;
+    has_active_ = false;
+  }
+
+  /// Restores defaults and discards retained bytes. Borrowed bindings survive.
+  void Clear() { clear_active(); }
+
+  /// Checks required fields and fixed-size constraints recursively.
+  bool IsInitialized() const { return true; }
+
+  /// Merges one bounded message; failure leaves a valid partial value.
+  ::roo_pb::Status mergeFrom(::roo_pb::Input& input) {
+    input.resolvePolicy(kDefaultUnknownFieldPolicy);
+    while (input.status() == ::roo_pb::Status::kOk && input.remaining() != 0) {
+      uint32_t tag = 0;
+      if (input.tag(tag) != ::roo_pb::Status::kOk) return input.status();
+      switch (tag >> 3) {
+        case 1: {
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kBool))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
+            break;
+          }
+          bool item{};
+          ::roo_pb::ReadValue<::roo_pb::Kind::kBool>(input, item);
+          if (input.status() != ::roo_pb::Status::kOk) return input.status();
+          set_active(item);
+          break;
+        }
+        default:
+          ::roo_pb::internal::UnknownHandler().read(input, tag);
+          break;
+      }
+    }
+    return input.status();
+  }
+
+  /// Encodes resident contents; callers validate required fields separately.
+  ::roo_pb::Status serialize(::roo_pb::Output& output) const {
+    if (output.status() != ::roo_pb::Status::kOk) return output.status();
+    if (has_active())
+      ::roo_pb::WriteField<::roo_pb::Kind::kBool>(output, 1, active_);
+    return output.status();
+  }
+
+  /// Merges an exact borrowed byte buffer; failure leaves partial state.
+  ::roo_pb::Status mergeFrom(const void* data, size_t size,
+                             ::roo_pb::ParseOptions options = {}) {
+    ::roo_pb::Input input(data, size, options);
+    return mergeFrom(input);
+  }
+
+  /// Parses and replaces contents; false indicates a protocol/resource error.
+  bool ParseFromArray(const void* data, size_t size,
+                      ::roo_pb::ParseOptions options = {}) {
+    return ::roo_pb::Parse(data, size, *this, options) == ::roo_pb::Status::kOk;
+  }
+
+  /// Writes at the buffer start and sets written to the encoded length; failure
+  /// sets written to zero and can leave modified bytes.
+  bool SerializeToArray(void* data, size_t capacity, size_t& written) const {
+    return ::roo_pb::Serialize(*this, data, capacity, written) ==
+           ::roo_pb::Status::kOk;
+  }
+
+  /// Computes encoded size; SIZE_MAX indicates callback or encoding failure.
+  size_t ByteSizeLong() const {
+    ::roo_pb::Output output;
+    return serialize(output) == ::roo_pb::Status::kOk ? output.size()
+                                                      : SIZE_MAX;
+  }
+
+  /// Returns bounded single-line diagnostics; allocates one output string and
+  /// never invokes callbacks.
+  std::string DebugString(::roo_pb::DebugOptions options = {}) const {
+    ::roo_pb::DebugWriter writer(options);
+    debugTo(writer);
+    return writer.finish();
+  }
+
+  /// Appends resident fields to a shared diagnostic formatter; callbacks remain
+  /// opaque.
+  void debugTo(::roo_pb::DebugWriter& writer) const {
+    if (!writer.beginMessage("BinarySensorState")) return;
+    [[maybe_unused]] bool first = true;
+    if (has_active()) {
+      if (writer.element(first, "active")) {
+        writer.scalar(active_);
+      }
+    }
+    writer.endMessage();
+  }
+
+ private:
+  bool active_{false};
+  // Grouped presence bits; oneof presence uses its case discriminator.
+  uint8_t has_active_ : 1;
+};
+
+/// Owned protobuf value; borrowed callback bindings survive Clear().
+class SmartPlugState {
+ public:
+  /// Default for a parse starting with this message.
+  static constexpr ::roo_pb::UnknownFieldPolicy kDefaultUnknownFieldPolicy =
+      ::roo_pb::UnknownFieldPolicy::kPreserve;
+  /// Conservative encoded-size bound; SIZE_MAX means not statically bounded.
+  static constexpr size_t kMaxEncodedSize = 26;
+
+  /// Creates a message initialized to schema defaults.
+  SmartPlugState()
+      : has_on_(0),
+        has_voltage_volts_(0),
+        has_current_amps_(0),
+        has_power_watts_(0),
+        has_energy_wh_(0) {}
+
+  /// Returns the current field value or its schema default.
+  const bool& on() const { return on_; }
+
+  /// Reports explicit field presence.
+  bool has_on() const { return has_on_; }
+
+  /// Assigns the field and updates explicit presence when applicable.
+  void set_on(bool value) {
+    has_on_ = true;
+    on_ = value;
+  }
+
+  /// Restores the schema default and clears presence or repeated contents.
+  void clear_on() {
+    on_ = false;
+    has_on_ = false;
+  }
+
+  /// Returns the current field value or its schema default.
+  const float& voltage_volts() const { return voltage_volts_; }
+
+  /// Reports explicit field presence.
+  bool has_voltage_volts() const { return has_voltage_volts_; }
+
+  /// Assigns the field and updates explicit presence when applicable.
+  void set_voltage_volts(float value) {
+    has_voltage_volts_ = true;
+    voltage_volts_ = value;
+  }
+
+  /// Restores the schema default and clears presence or repeated contents.
+  void clear_voltage_volts() {
+    voltage_volts_ = static_cast<float>(0);
+    has_voltage_volts_ = false;
+  }
+
+  /// Returns the current field value or its schema default.
+  const float& current_amps() const { return current_amps_; }
+
+  /// Reports explicit field presence.
+  bool has_current_amps() const { return has_current_amps_; }
+
+  /// Assigns the field and updates explicit presence when applicable.
+  void set_current_amps(float value) {
+    has_current_amps_ = true;
+    current_amps_ = value;
+  }
+
+  /// Restores the schema default and clears presence or repeated contents.
+  void clear_current_amps() {
+    current_amps_ = static_cast<float>(0);
+    has_current_amps_ = false;
+  }
+
+  /// Returns the current field value or its schema default.
+  const float& power_watts() const { return power_watts_; }
+
+  /// Reports explicit field presence.
+  bool has_power_watts() const { return has_power_watts_; }
+
+  /// Assigns the field and updates explicit presence when applicable.
+  void set_power_watts(float value) {
+    has_power_watts_ = true;
+    power_watts_ = value;
+  }
+
+  /// Restores the schema default and clears presence or repeated contents.
+  void clear_power_watts() {
+    power_watts_ = static_cast<float>(0);
+    has_power_watts_ = false;
+  }
+
+  /// Returns the current field value or its schema default.
+  const uint64_t& energy_wh() const { return energy_wh_; }
+
+  /// Reports explicit field presence.
+  bool has_energy_wh() const { return has_energy_wh_; }
+
+  /// Assigns the field and updates explicit presence when applicable.
+  void set_energy_wh(uint64_t value) {
+    has_energy_wh_ = true;
+    energy_wh_ = value;
+  }
+
+  /// Restores the schema default and clears presence or repeated contents.
+  void clear_energy_wh() {
+    energy_wh_ = 0;
+    has_energy_wh_ = false;
+  }
+
+  /// Restores defaults and discards retained bytes. Borrowed bindings survive.
+  void Clear() {
+    clear_on();
+    clear_voltage_volts();
+    clear_current_amps();
+    clear_power_watts();
+    clear_energy_wh();
+  }
+
+  /// Checks required fields and fixed-size constraints recursively.
+  bool IsInitialized() const { return true; }
+
+  /// Merges one bounded message; failure leaves a valid partial value.
+  ::roo_pb::Status mergeFrom(::roo_pb::Input& input) {
+    input.resolvePolicy(kDefaultUnknownFieldPolicy);
+    while (input.status() == ::roo_pb::Status::kOk && input.remaining() != 0) {
+      uint32_t tag = 0;
+      if (input.tag(tag) != ::roo_pb::Status::kOk) return input.status();
+      switch (tag >> 3) {
+        case 1: {
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kBool))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
+            break;
+          }
+          bool item{};
+          ::roo_pb::ReadValue<::roo_pb::Kind::kBool>(input, item);
+          if (input.status() != ::roo_pb::Status::kOk) return input.status();
+          set_on(item);
+          break;
+        }
+        case 2: {
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kFloat))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
+            break;
+          }
+          float item{};
+          ::roo_pb::ReadValue<::roo_pb::Kind::kFloat>(input, item);
+          if (input.status() != ::roo_pb::Status::kOk) return input.status();
+          set_voltage_volts(item);
+          break;
+        }
+        case 3: {
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kFloat))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
+            break;
+          }
+          float item{};
+          ::roo_pb::ReadValue<::roo_pb::Kind::kFloat>(input, item);
+          if (input.status() != ::roo_pb::Status::kOk) return input.status();
+          set_current_amps(item);
+          break;
+        }
+        case 4: {
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kFloat))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
+            break;
+          }
+          float item{};
+          ::roo_pb::ReadValue<::roo_pb::Kind::kFloat>(input, item);
+          if (input.status() != ::roo_pb::Status::kOk) return input.status();
+          set_power_watts(item);
+          break;
+        }
+        case 5: {
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kFixed64))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
+            break;
+          }
+          uint64_t item{};
+          ::roo_pb::ReadValue<::roo_pb::Kind::kFixed64>(input, item);
+          if (input.status() != ::roo_pb::Status::kOk) return input.status();
+          set_energy_wh(item);
+          break;
+        }
+        default:
+          ::roo_pb::internal::UnknownHandler().read(input, tag);
+          break;
+      }
+    }
+    return input.status();
+  }
+
+  /// Encodes resident contents; callers validate required fields separately.
+  ::roo_pb::Status serialize(::roo_pb::Output& output) const {
+    if (output.status() != ::roo_pb::Status::kOk) return output.status();
+    if (has_energy_wh())
+      ::roo_pb::WriteField<::roo_pb::Kind::kFixed64>(output, 5, energy_wh_);
+    if (output.status() != ::roo_pb::Status::kOk) return output.status();
+    if (has_power_watts())
+      ::roo_pb::WriteField<::roo_pb::Kind::kFloat>(output, 4, power_watts_);
+    if (output.status() != ::roo_pb::Status::kOk) return output.status();
+    if (has_current_amps())
+      ::roo_pb::WriteField<::roo_pb::Kind::kFloat>(output, 3, current_amps_);
+    if (output.status() != ::roo_pb::Status::kOk) return output.status();
+    if (has_voltage_volts())
+      ::roo_pb::WriteField<::roo_pb::Kind::kFloat>(output, 2, voltage_volts_);
+    if (output.status() != ::roo_pb::Status::kOk) return output.status();
+    if (has_on()) ::roo_pb::WriteField<::roo_pb::Kind::kBool>(output, 1, on_);
+    return output.status();
+  }
+
+  /// Merges an exact borrowed byte buffer; failure leaves partial state.
+  ::roo_pb::Status mergeFrom(const void* data, size_t size,
+                             ::roo_pb::ParseOptions options = {}) {
+    ::roo_pb::Input input(data, size, options);
+    return mergeFrom(input);
+  }
+
+  /// Parses and replaces contents; false indicates a protocol/resource error.
+  bool ParseFromArray(const void* data, size_t size,
+                      ::roo_pb::ParseOptions options = {}) {
+    return ::roo_pb::Parse(data, size, *this, options) == ::roo_pb::Status::kOk;
+  }
+
+  /// Writes at the buffer start and sets written to the encoded length; failure
+  /// sets written to zero and can leave modified bytes.
+  bool SerializeToArray(void* data, size_t capacity, size_t& written) const {
+    return ::roo_pb::Serialize(*this, data, capacity, written) ==
+           ::roo_pb::Status::kOk;
+  }
+
+  /// Computes encoded size; SIZE_MAX indicates callback or encoding failure.
+  size_t ByteSizeLong() const {
+    ::roo_pb::Output output;
+    return serialize(output) == ::roo_pb::Status::kOk ? output.size()
+                                                      : SIZE_MAX;
+  }
+
+  /// Returns bounded single-line diagnostics; allocates one output string and
+  /// never invokes callbacks.
+  std::string DebugString(::roo_pb::DebugOptions options = {}) const {
+    ::roo_pb::DebugWriter writer(options);
+    debugTo(writer);
+    return writer.finish();
+  }
+
+  /// Appends resident fields to a shared diagnostic formatter; callbacks remain
+  /// opaque.
+  void debugTo(::roo_pb::DebugWriter& writer) const {
+    if (!writer.beginMessage("SmartPlugState")) return;
+    [[maybe_unused]] bool first = true;
+    if (has_on()) {
+      if (writer.element(first, "on")) {
+        writer.scalar(on_);
+      }
+    }
+    if (has_voltage_volts()) {
+      if (writer.element(first, "voltage_volts")) {
+        writer.scalar(voltage_volts_);
+      }
+    }
+    if (has_current_amps()) {
+      if (writer.element(first, "current_amps")) {
+        writer.scalar(current_amps_);
+      }
+    }
+    if (has_power_watts()) {
+      if (writer.element(first, "power_watts")) {
+        writer.scalar(power_watts_);
+      }
+    }
+    if (has_energy_wh()) {
+      if (writer.element(first, "energy_wh")) {
+        writer.scalar(energy_wh_);
+      }
+    }
+    writer.endMessage();
+  }
+
+ private:
+  bool on_{false};
+  float voltage_volts_{static_cast<float>(0)};
+  float current_amps_{static_cast<float>(0)};
+  float power_watts_{static_cast<float>(0)};
+  uint64_t energy_wh_{0};
+  // Grouped presence bits; oneof presence uses its case discriminator.
+  uint8_t has_on_ : 1;
+  uint8_t has_voltage_volts_ : 1;
+  uint8_t has_current_amps_ : 1;
+  uint8_t has_power_watts_ : 1;
+  uint8_t has_energy_wh_ : 1;
+};
+
+/// Owned protobuf value; borrowed callback bindings survive Clear().
+class State {
+ public:
+  /// Default for a parse starting with this message.
+  static constexpr ::roo_pb::UnknownFieldPolicy kDefaultUnknownFieldPolicy =
+      ::roo_pb::UnknownFieldPolicy::kPreserve;
+  /// Conservative encoded-size bound; SIZE_MAX means not statically bounded.
+  static constexpr size_t kMaxEncodedSize = ::roo_pb::internal::AddBound(
+      ::roo_pb::internal::AddBound(
+          ::roo_pb::internal::AddBound(
+              ::roo_pb::internal::AddBound(
+                  0,
+                  ::roo_pb::internal::NestedBound(
+                      ::roo::comms::EnvironmentalSensorState::kMaxEncodedSize,
+                      1, 1)),
+              ::roo_pb::internal::NestedBound(
+                  ::roo::comms::RelayState::kMaxEncodedSize, 1, 1)),
+          ::roo_pb::internal::NestedBound(
+              ::roo::comms::BinarySensorState::kMaxEncodedSize, 1, 1)),
+      ::roo_pb::internal::NestedBound(
+          ::roo::comms::SmartPlugState::kMaxEncodedSize, 1, 1));
+
+  /// Creates a message initialized to schema defaults.
+  State() {}
+
+  /// Destroys active oneof values and their owned resources.
+  ~State() { clear_contents(); }
+
+  /// Copies owned values and borrowed callback bindings from @p other.
+  State(const State& other) : State() { *this = other; }
+
+  /// Copies values and bindings; self-assignment leaves the message unchanged.
+  State& operator=(const State& other) {
+    if (this == &other) return *this;
+    clear_contents();
+    switch (other.contents_case_) {
+      case 2:
+        ::new (static_cast<void*>(
+            &sensor_))::roo::comms::EnvironmentalSensorState(other.sensor_);
+        break;
+      case 3:
+        ::new (static_cast<void*>(&relay_))::roo::comms::RelayState(
+            other.relay_);
+        break;
+      case 5:
+        ::new (static_cast<void*>(&binary_sensor_))::roo::comms::
+            BinarySensorState(other.binary_sensor_);
+        break;
+      case 6:
+        ::new (static_cast<void*>(&smart_plug_))::roo::comms::SmartPlugState(
+            other.smart_plug_);
+        break;
+      default:
+        break;
+    }
+    contents_case_ = other.contents_case_;
+    return *this;
+  }
+
+  /// Moves owned values and borrowed callback bindings from @p other.
+  State(State&& other) noexcept : State() { *this = std::move(other); }
+
+  /// Moves values and bindings; self-assignment leaves the message unchanged.
+  State& operator=(State&& other) noexcept {
+    if (this == &other) return *this;
+    clear_contents();
+    switch (other.contents_case_) {
+      case 2:
+        ::new (static_cast<void*>(&sensor_))::roo::comms::
+            EnvironmentalSensorState(std::move(other.sensor_));
+        break;
+      case 3:
+        ::new (static_cast<void*>(&relay_))::roo::comms::RelayState(
+            std::move(other.relay_));
+        break;
+      case 5:
+        ::new (static_cast<void*>(&binary_sensor_))::roo::comms::
+            BinarySensorState(std::move(other.binary_sensor_));
+        break;
+      case 6:
+        ::new (static_cast<void*>(&smart_plug_))::roo::comms::SmartPlugState(
+            std::move(other.smart_plug_));
+        break;
+      default:
+        break;
+    }
+    contents_case_ = other.contents_case_;
+    return *this;
+  }
+
+  /// Identifies the active alternative in contents.
+  enum class ContentsCase : uint32_t {
+    kNotSet = 0,
+    kSensor = 2,
+    kRelay = 3,
+    kBinarySensor = 5,
+    kSmartPlug = 6,
+  };
+
+  /// Returns the active oneof alternative.
+  ContentsCase contents_case() const {
+    return static_cast<ContentsCase>(contents_case_);
+  }
+
+  /// Destroys the active value and clears selection; callback bindings survive.
+  void clear_contents() {
+    switch (contents_case_) {
+      case 2: {
+        using Value = ::roo::comms::EnvironmentalSensorState;
+        sensor_.~Value();
+        break;
+      }
+      case 3: {
+        using Value = ::roo::comms::RelayState;
+        relay_.~Value();
+        break;
+      }
+      case 5: {
+        using Value = ::roo::comms::BinarySensorState;
+        binary_sensor_.~Value();
+        break;
+      }
+      case 6: {
+        using Value = ::roo::comms::SmartPlugState;
+        smart_plug_.~Value();
+        break;
+      }
+      default:
+        break;
+    }
+    contents_case_ = 0;
+  }
+
+  /// Returns the current field value or its schema default.
+  const ::roo::comms::EnvironmentalSensorState& sensor() const {
+    if (has_sensor()) return sensor_;
+    static const ::roo::comms::EnvironmentalSensorState default_value{};
+    return default_value;
+  }
+
+  /// Reports explicit field presence.
+  bool has_sensor() const { return contents_case_ == 2; }
+
+  /// Marks the field present and returns mutable owned storage.
+  ::roo::comms::EnvironmentalSensorState* mutable_sensor() {
+    if (contents_case_ != 2) {
+      clear_contents();
+      ::new (
+          static_cast<void*>(&sensor_))::roo::comms::EnvironmentalSensorState{};
+      contents_case_ = 2;
+    }
+    return &sensor_;
+  }
+
+  /// Restores the schema default and clears presence or repeated contents.
+  void clear_sensor() {
+    if (has_sensor()) clear_contents();
+  }
+
+  /// Returns the current field value or its schema default.
+  const ::roo::comms::RelayState& relay() const {
+    if (has_relay()) return relay_;
+    static const ::roo::comms::RelayState default_value{};
+    return default_value;
+  }
+
+  /// Reports explicit field presence.
+  bool has_relay() const { return contents_case_ == 3; }
+
+  /// Marks the field present and returns mutable owned storage.
+  ::roo::comms::RelayState* mutable_relay() {
+    if (contents_case_ != 3) {
+      clear_contents();
+      ::new (static_cast<void*>(&relay_))::roo::comms::RelayState{};
+      contents_case_ = 3;
+    }
+    return &relay_;
+  }
+
+  /// Restores the schema default and clears presence or repeated contents.
+  void clear_relay() {
+    if (has_relay()) clear_contents();
+  }
+
+  /// Returns the current field value or its schema default.
+  const ::roo::comms::BinarySensorState& binary_sensor() const {
+    if (has_binary_sensor()) return binary_sensor_;
+    static const ::roo::comms::BinarySensorState default_value{};
+    return default_value;
+  }
+
+  /// Reports explicit field presence.
+  bool has_binary_sensor() const { return contents_case_ == 5; }
+
+  /// Marks the field present and returns mutable owned storage.
+  ::roo::comms::BinarySensorState* mutable_binary_sensor() {
+    if (contents_case_ != 5) {
+      clear_contents();
+      ::new (
+          static_cast<void*>(&binary_sensor_))::roo::comms::BinarySensorState{};
+      contents_case_ = 5;
+    }
+    return &binary_sensor_;
+  }
+
+  /// Restores the schema default and clears presence or repeated contents.
+  void clear_binary_sensor() {
+    if (has_binary_sensor()) clear_contents();
+  }
+
+  /// Returns the current field value or its schema default.
+  const ::roo::comms::SmartPlugState& smart_plug() const {
+    if (has_smart_plug()) return smart_plug_;
+    static const ::roo::comms::SmartPlugState default_value{};
+    return default_value;
+  }
+
+  /// Reports explicit field presence.
+  bool has_smart_plug() const { return contents_case_ == 6; }
+
+  /// Marks the field present and returns mutable owned storage.
+  ::roo::comms::SmartPlugState* mutable_smart_plug() {
+    if (contents_case_ != 6) {
+      clear_contents();
+      ::new (static_cast<void*>(&smart_plug_))::roo::comms::SmartPlugState{};
+      contents_case_ = 6;
+    }
+    return &smart_plug_;
+  }
+
+  /// Restores the schema default and clears presence or repeated contents.
+  void clear_smart_plug() {
+    if (has_smart_plug()) clear_contents();
+  }
+
+  /// Restores defaults and discards retained bytes. Borrowed bindings survive.
+  void Clear() { clear_contents(); }
+
+  /// Checks required fields and fixed-size constraints recursively.
+  bool IsInitialized() const {
+    if (has_sensor() && !sensor_.IsInitialized()) return false;
+    if (has_relay() && !relay_.IsInitialized()) return false;
+    if (has_binary_sensor() && !binary_sensor_.IsInitialized()) return false;
+    if (has_smart_plug() && !smart_plug_.IsInitialized()) return false;
+    return true;
+  }
+
+  /// Merges one bounded message; failure leaves a valid partial value.
+  ::roo_pb::Status mergeFrom(::roo_pb::Input& input) {
+    input.resolvePolicy(kDefaultUnknownFieldPolicy);
+    while (input.status() == ::roo_pb::Status::kOk && input.remaining() != 0) {
+      uint32_t tag = 0;
+      if (input.tag(tag) != ::roo_pb::Status::kOk) return input.status();
+      switch (tag >> 3) {
+        case 2: {
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kMessage))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
+            break;
+          }
+          ::roo_pb::ReadValue<::roo_pb::Kind::kMessage>(input,
+                                                        *mutable_sensor());
+          break;
+        }
+        case 3: {
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kMessage))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
+            break;
+          }
+          ::roo_pb::ReadValue<::roo_pb::Kind::kMessage>(input,
+                                                        *mutable_relay());
+          break;
+        }
+        case 5: {
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kMessage))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
+            break;
+          }
+          ::roo_pb::ReadValue<::roo_pb::Kind::kMessage>(
+              input, *mutable_binary_sensor());
+          break;
+        }
+        case 6: {
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kMessage))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
+            break;
+          }
+          ::roo_pb::ReadValue<::roo_pb::Kind::kMessage>(input,
+                                                        *mutable_smart_plug());
+          break;
+        }
+        default:
+          ::roo_pb::internal::UnknownHandler().read(input, tag);
+          break;
+      }
+    }
+    return input.status();
+  }
+
+  /// Encodes resident contents; callers validate required fields separately.
+  ::roo_pb::Status serialize(::roo_pb::Output& output) const {
+    if (output.status() != ::roo_pb::Status::kOk) return output.status();
+    if (has_smart_plug())
+      ::roo_pb::WriteField<::roo_pb::Kind::kMessage>(output, 6, smart_plug_);
+    if (output.status() != ::roo_pb::Status::kOk) return output.status();
+    if (has_binary_sensor())
+      ::roo_pb::WriteField<::roo_pb::Kind::kMessage>(output, 5, binary_sensor_);
+    if (output.status() != ::roo_pb::Status::kOk) return output.status();
+    if (has_relay())
+      ::roo_pb::WriteField<::roo_pb::Kind::kMessage>(output, 3, relay_);
+    if (output.status() != ::roo_pb::Status::kOk) return output.status();
+    if (has_sensor())
+      ::roo_pb::WriteField<::roo_pb::Kind::kMessage>(output, 2, sensor_);
+    return output.status();
+  }
+
+  /// Merges an exact borrowed byte buffer; failure leaves partial state.
+  ::roo_pb::Status mergeFrom(const void* data, size_t size,
+                             ::roo_pb::ParseOptions options = {}) {
+    ::roo_pb::Input input(data, size, options);
+    return mergeFrom(input);
+  }
+
+  /// Parses and replaces contents; false indicates a protocol/resource error.
+  bool ParseFromArray(const void* data, size_t size,
+                      ::roo_pb::ParseOptions options = {}) {
+    return ::roo_pb::Parse(data, size, *this, options) == ::roo_pb::Status::kOk;
+  }
+
+  /// Writes at the buffer start and sets written to the encoded length; failure
+  /// sets written to zero and can leave modified bytes.
+  bool SerializeToArray(void* data, size_t capacity, size_t& written) const {
+    return ::roo_pb::Serialize(*this, data, capacity, written) ==
+           ::roo_pb::Status::kOk;
+  }
+
+  /// Computes encoded size; SIZE_MAX indicates callback or encoding failure.
+  size_t ByteSizeLong() const {
+    ::roo_pb::Output output;
+    return serialize(output) == ::roo_pb::Status::kOk ? output.size()
+                                                      : SIZE_MAX;
+  }
+
+  /// Returns bounded single-line diagnostics; allocates one output string and
+  /// never invokes callbacks.
+  std::string DebugString(::roo_pb::DebugOptions options = {}) const {
+    ::roo_pb::DebugWriter writer(options);
+    debugTo(writer);
+    return writer.finish();
+  }
+
+  /// Appends resident fields to a shared diagnostic formatter; callbacks remain
+  /// opaque.
+  void debugTo(::roo_pb::DebugWriter& writer) const {
+    if (!writer.beginMessage("State")) return;
+    [[maybe_unused]] bool first = true;
+    if (has_sensor()) {
+      if (writer.element(first, "sensor")) {
+        sensor_.debugTo(writer);
+      }
+    }
+    if (has_relay()) {
+      if (writer.element(first, "relay")) {
+        relay_.debugTo(writer);
+      }
+    }
+    if (has_binary_sensor()) {
+      if (writer.element(first, "binary_sensor")) {
+        binary_sensor_.debugTo(writer);
+      }
+    }
+    if (has_smart_plug()) {
+      if (writer.element(first, "smart_plug")) {
+        smart_plug_.debugTo(writer);
+      }
+    }
+    writer.endMessage();
+  }
+
+ private:
+  uint32_t contents_case_ = 0;
+  // Only the selected alternative has a live object in this storage.
+  union {
+    ::roo::comms::EnvironmentalSensorState sensor_;
+    ::roo::comms::RelayState relay_;
+    ::roo::comms::BinarySensorState binary_sensor_;
+    ::roo::comms::SmartPlugState smart_plug_;
   };
 };
 
 /// Owned protobuf value; borrowed callback bindings survive Clear().
 class DataMessage_EnvironmentalSensorReadings_AHT20 {
  public:
+  /// Default for a parse starting with this message.
+  static constexpr ::roo_pb::UnknownFieldPolicy kDefaultUnknownFieldPolicy =
+      ::roo_pb::UnknownFieldPolicy::kPreserve;
   /// Conservative encoded-size bound; SIZE_MAX means not statically bounded.
   static constexpr size_t kMaxEncodedSize = 10;
 
@@ -2322,7 +4873,7 @@ class DataMessage_EnvironmentalSensorReadings_AHT20 {
     has_humidity_percent_ = false;
   }
 
-  /// Restores schema defaults; callback bindings and external state survive.
+  /// Restores defaults and discards retained bytes. Borrowed bindings survive.
   void Clear() {
     clear_temperature_celsius();
     clear_humidity_percent();
@@ -2333,14 +4884,15 @@ class DataMessage_EnvironmentalSensorReadings_AHT20 {
 
   /// Merges one bounded message; failure leaves a valid partial value.
   ::roo_pb::Status mergeFrom(::roo_pb::Input& input) {
+    input.resolvePolicy(kDefaultUnknownFieldPolicy);
     while (input.status() == ::roo_pb::Status::kOk && input.remaining() != 0) {
       uint32_t tag = 0;
       if (input.tag(tag) != ::roo_pb::Status::kOk) return input.status();
       switch (tag >> 3) {
         case 1: {
-          if (::roo_pb::GetWireType(tag) !=
-              ::roo_pb::GetWireType(::roo_pb::Kind::kFloat)) {
-            input.skip(tag);
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kFloat))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
             break;
           }
           float item{};
@@ -2350,9 +4902,9 @@ class DataMessage_EnvironmentalSensorReadings_AHT20 {
           break;
         }
         case 2: {
-          if (::roo_pb::GetWireType(tag) !=
-              ::roo_pb::GetWireType(::roo_pb::Kind::kFloat)) {
-            input.skip(tag);
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kFloat))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
             break;
           }
           float item{};
@@ -2362,7 +4914,7 @@ class DataMessage_EnvironmentalSensorReadings_AHT20 {
           break;
         }
         default:
-          input.skip(tag);
+          ::roo_pb::internal::UnknownHandler().read(input, tag);
           break;
       }
     }
@@ -2384,14 +4936,15 @@ class DataMessage_EnvironmentalSensorReadings_AHT20 {
 
   /// Merges an exact borrowed byte buffer; failure leaves partial state.
   ::roo_pb::Status mergeFrom(const void* data, size_t size,
-                             ::roo_pb::Limits limits = {}) {
-    ::roo_pb::Input input(data, size, limits);
+                             ::roo_pb::ParseOptions options = {}) {
+    ::roo_pb::Input input(data, size, options);
     return mergeFrom(input);
   }
 
   /// Parses and replaces contents; false indicates a protocol/resource error.
-  bool ParseFromArray(const void* data, size_t size) {
-    return ::roo_pb::Parse(data, size, *this) == ::roo_pb::Status::kOk;
+  bool ParseFromArray(const void* data, size_t size,
+                      ::roo_pb::ParseOptions options = {}) {
+    return ::roo_pb::Parse(data, size, *this, options) == ::roo_pb::Status::kOk;
   }
 
   /// Writes at the buffer start and sets written to the encoded length; failure
@@ -2445,6 +4998,9 @@ class DataMessage_EnvironmentalSensorReadings_AHT20 {
 /// Owned protobuf value; borrowed callback bindings survive Clear().
 class DataMessage_EnvironmentalSensorReadings_BMP280 {
  public:
+  /// Default for a parse starting with this message.
+  static constexpr ::roo_pb::UnknownFieldPolicy kDefaultUnknownFieldPolicy =
+      ::roo_pb::UnknownFieldPolicy::kPreserve;
   /// Conservative encoded-size bound; SIZE_MAX means not statically bounded.
   static constexpr size_t kMaxEncodedSize = 10;
 
@@ -2488,7 +5044,7 @@ class DataMessage_EnvironmentalSensorReadings_BMP280 {
     has_pressure_pa_ = false;
   }
 
-  /// Restores schema defaults; callback bindings and external state survive.
+  /// Restores defaults and discards retained bytes. Borrowed bindings survive.
   void Clear() {
     clear_temperature_celsius();
     clear_pressure_pa();
@@ -2499,14 +5055,15 @@ class DataMessage_EnvironmentalSensorReadings_BMP280 {
 
   /// Merges one bounded message; failure leaves a valid partial value.
   ::roo_pb::Status mergeFrom(::roo_pb::Input& input) {
+    input.resolvePolicy(kDefaultUnknownFieldPolicy);
     while (input.status() == ::roo_pb::Status::kOk && input.remaining() != 0) {
       uint32_t tag = 0;
       if (input.tag(tag) != ::roo_pb::Status::kOk) return input.status();
       switch (tag >> 3) {
         case 1: {
-          if (::roo_pb::GetWireType(tag) !=
-              ::roo_pb::GetWireType(::roo_pb::Kind::kFloat)) {
-            input.skip(tag);
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kFloat))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
             break;
           }
           float item{};
@@ -2516,9 +5073,9 @@ class DataMessage_EnvironmentalSensorReadings_BMP280 {
           break;
         }
         case 2: {
-          if (::roo_pb::GetWireType(tag) !=
-              ::roo_pb::GetWireType(::roo_pb::Kind::kFloat)) {
-            input.skip(tag);
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kFloat))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
             break;
           }
           float item{};
@@ -2528,7 +5085,7 @@ class DataMessage_EnvironmentalSensorReadings_BMP280 {
           break;
         }
         default:
-          input.skip(tag);
+          ::roo_pb::internal::UnknownHandler().read(input, tag);
           break;
       }
     }
@@ -2549,14 +5106,15 @@ class DataMessage_EnvironmentalSensorReadings_BMP280 {
 
   /// Merges an exact borrowed byte buffer; failure leaves partial state.
   ::roo_pb::Status mergeFrom(const void* data, size_t size,
-                             ::roo_pb::Limits limits = {}) {
-    ::roo_pb::Input input(data, size, limits);
+                             ::roo_pb::ParseOptions options = {}) {
+    ::roo_pb::Input input(data, size, options);
     return mergeFrom(input);
   }
 
   /// Parses and replaces contents; false indicates a protocol/resource error.
-  bool ParseFromArray(const void* data, size_t size) {
-    return ::roo_pb::Parse(data, size, *this) == ::roo_pb::Status::kOk;
+  bool ParseFromArray(const void* data, size_t size,
+                      ::roo_pb::ParseOptions options = {}) {
+    return ::roo_pb::Parse(data, size, *this, options) == ::roo_pb::Status::kOk;
   }
 
   /// Writes at the buffer start and sets written to the encoded length; failure
@@ -2610,8 +5168,20 @@ class DataMessage_EnvironmentalSensorReadings_BMP280 {
 /// Owned protobuf value; borrowed callback bindings survive Clear().
 class DataMessage_EnvironmentalSensorReadings {
  public:
+  /// Default for a parse starting with this message.
+  static constexpr ::roo_pb::UnknownFieldPolicy kDefaultUnknownFieldPolicy =
+      ::roo_pb::UnknownFieldPolicy::kPreserve;
   /// Conservative encoded-size bound; SIZE_MAX means not statically bounded.
-  static constexpr size_t kMaxEncodedSize = 29;
+  static constexpr size_t kMaxEncodedSize = ::roo_pb::internal::AddBound(
+      ::roo_pb::internal::AddBound(
+          5, ::roo_pb::internal::NestedBound(
+                 ::roo::comms::DataMessage_EnvironmentalSensorReadings_AHT20::
+                     kMaxEncodedSize,
+                 1, 1)),
+      ::roo_pb::internal::NestedBound(
+          ::roo::comms::DataMessage_EnvironmentalSensorReadings_BMP280::
+              kMaxEncodedSize,
+          1, 1));
 
   using AHT20 = ::roo::comms::DataMessage_EnvironmentalSensorReadings_AHT20;
   using BMP280 = ::roo::comms::DataMessage_EnvironmentalSensorReadings_BMP280;
@@ -2685,7 +5255,7 @@ class DataMessage_EnvironmentalSensorReadings {
     has_bmp280_ = false;
   }
 
-  /// Restores schema defaults; callback bindings and external state survive.
+  /// Restores defaults and discards retained bytes. Borrowed bindings survive.
   void Clear() {
     clear_generic_temperature_celsius();
     clear_aht20();
@@ -2701,14 +5271,15 @@ class DataMessage_EnvironmentalSensorReadings {
 
   /// Merges one bounded message; failure leaves a valid partial value.
   ::roo_pb::Status mergeFrom(::roo_pb::Input& input) {
+    input.resolvePolicy(kDefaultUnknownFieldPolicy);
     while (input.status() == ::roo_pb::Status::kOk && input.remaining() != 0) {
       uint32_t tag = 0;
       if (input.tag(tag) != ::roo_pb::Status::kOk) return input.status();
       switch (tag >> 3) {
         case 1: {
-          if (::roo_pb::GetWireType(tag) !=
-              ::roo_pb::GetWireType(::roo_pb::Kind::kFloat)) {
-            input.skip(tag);
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kFloat))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
             break;
           }
           float item{};
@@ -2718,9 +5289,9 @@ class DataMessage_EnvironmentalSensorReadings {
           break;
         }
         case 2: {
-          if (::roo_pb::GetWireType(tag) !=
-              ::roo_pb::GetWireType(::roo_pb::Kind::kMessage)) {
-            input.skip(tag);
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kMessage))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
             break;
           }
           ::roo_pb::ReadValue<::roo_pb::Kind::kMessage>(input,
@@ -2728,9 +5299,9 @@ class DataMessage_EnvironmentalSensorReadings {
           break;
         }
         case 3: {
-          if (::roo_pb::GetWireType(tag) !=
-              ::roo_pb::GetWireType(::roo_pb::Kind::kMessage)) {
-            input.skip(tag);
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kMessage))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
             break;
           }
           ::roo_pb::ReadValue<::roo_pb::Kind::kMessage>(input,
@@ -2738,7 +5309,7 @@ class DataMessage_EnvironmentalSensorReadings {
           break;
         }
         default:
-          input.skip(tag);
+          ::roo_pb::internal::UnknownHandler().read(input, tag);
           break;
       }
     }
@@ -2762,14 +5333,15 @@ class DataMessage_EnvironmentalSensorReadings {
 
   /// Merges an exact borrowed byte buffer; failure leaves partial state.
   ::roo_pb::Status mergeFrom(const void* data, size_t size,
-                             ::roo_pb::Limits limits = {}) {
-    ::roo_pb::Input input(data, size, limits);
+                             ::roo_pb::ParseOptions options = {}) {
+    ::roo_pb::Input input(data, size, options);
     return mergeFrom(input);
   }
 
   /// Parses and replaces contents; false indicates a protocol/resource error.
-  bool ParseFromArray(const void* data, size_t size) {
-    return ::roo_pb::Parse(data, size, *this) == ::roo_pb::Status::kOk;
+  bool ParseFromArray(const void* data, size_t size,
+                      ::roo_pb::ParseOptions options = {}) {
+    return ::roo_pb::Parse(data, size, *this, options) == ::roo_pb::Status::kOk;
   }
 
   /// Writes at the buffer start and sets written to the encoded length; failure
@@ -2830,6 +5402,9 @@ class DataMessage_EnvironmentalSensorReadings {
 /// Owned protobuf value; borrowed callback bindings survive Clear().
 class DataMessage_RelayRequest {
  public:
+  /// Default for a parse starting with this message.
+  static constexpr ::roo_pb::UnknownFieldPolicy kDefaultUnknownFieldPolicy =
+      ::roo_pb::UnknownFieldPolicy::kPreserve;
   /// Conservative encoded-size bound; SIZE_MAX means not statically bounded.
   static constexpr size_t kMaxEncodedSize = 10;
 
@@ -2854,7 +5429,7 @@ class DataMessage_RelayRequest {
   /// Restores the schema default and clears presence or repeated contents.
   void clear_write() { write_ = 0; }
 
-  /// Restores schema defaults; callback bindings and external state survive.
+  /// Restores defaults and discards retained bytes. Borrowed bindings survive.
   void Clear() {
     clear_mask();
     clear_write();
@@ -2865,14 +5440,15 @@ class DataMessage_RelayRequest {
 
   /// Merges one bounded message; failure leaves a valid partial value.
   ::roo_pb::Status mergeFrom(::roo_pb::Input& input) {
+    input.resolvePolicy(kDefaultUnknownFieldPolicy);
     while (input.status() == ::roo_pb::Status::kOk && input.remaining() != 0) {
       uint32_t tag = 0;
       if (input.tag(tag) != ::roo_pb::Status::kOk) return input.status();
       switch (tag >> 3) {
         case 1: {
-          if (::roo_pb::GetWireType(tag) !=
-              ::roo_pb::GetWireType(::roo_pb::Kind::kFixed32)) {
-            input.skip(tag);
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kFixed32))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
             break;
           }
           uint32_t item{};
@@ -2882,9 +5458,9 @@ class DataMessage_RelayRequest {
           break;
         }
         case 2: {
-          if (::roo_pb::GetWireType(tag) !=
-              ::roo_pb::GetWireType(::roo_pb::Kind::kFixed32)) {
-            input.skip(tag);
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kFixed32))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
             break;
           }
           uint32_t item{};
@@ -2894,7 +5470,7 @@ class DataMessage_RelayRequest {
           break;
         }
         default:
-          input.skip(tag);
+          ::roo_pb::internal::UnknownHandler().read(input, tag);
           break;
       }
     }
@@ -2914,14 +5490,15 @@ class DataMessage_RelayRequest {
 
   /// Merges an exact borrowed byte buffer; failure leaves partial state.
   ::roo_pb::Status mergeFrom(const void* data, size_t size,
-                             ::roo_pb::Limits limits = {}) {
-    ::roo_pb::Input input(data, size, limits);
+                             ::roo_pb::ParseOptions options = {}) {
+    ::roo_pb::Input input(data, size, options);
     return mergeFrom(input);
   }
 
   /// Parses and replaces contents; false indicates a protocol/resource error.
-  bool ParseFromArray(const void* data, size_t size) {
-    return ::roo_pb::Parse(data, size, *this) == ::roo_pb::Status::kOk;
+  bool ParseFromArray(const void* data, size_t size,
+                      ::roo_pb::ParseOptions options = {}) {
+    return ::roo_pb::Parse(data, size, *this, options) == ::roo_pb::Status::kOk;
   }
 
   /// Writes at the buffer start and sets written to the encoded length; failure
@@ -2972,6 +5549,9 @@ class DataMessage_RelayRequest {
 /// Owned protobuf value; borrowed callback bindings survive Clear().
 class DataMessage_RelayResponse {
  public:
+  /// Default for a parse starting with this message.
+  static constexpr ::roo_pb::UnknownFieldPolicy kDefaultUnknownFieldPolicy =
+      ::roo_pb::UnknownFieldPolicy::kPreserve;
   /// Conservative encoded-size bound; SIZE_MAX means not statically bounded.
   static constexpr size_t kMaxEncodedSize = 5;
 
@@ -2987,7 +5567,7 @@ class DataMessage_RelayResponse {
   /// Restores the schema default and clears presence or repeated contents.
   void clear_state() { state_ = 0; }
 
-  /// Restores schema defaults; callback bindings and external state survive.
+  /// Restores defaults and discards retained bytes. Borrowed bindings survive.
   void Clear() { clear_state(); }
 
   /// Checks required fields and fixed-size constraints recursively.
@@ -2995,14 +5575,15 @@ class DataMessage_RelayResponse {
 
   /// Merges one bounded message; failure leaves a valid partial value.
   ::roo_pb::Status mergeFrom(::roo_pb::Input& input) {
+    input.resolvePolicy(kDefaultUnknownFieldPolicy);
     while (input.status() == ::roo_pb::Status::kOk && input.remaining() != 0) {
       uint32_t tag = 0;
       if (input.tag(tag) != ::roo_pb::Status::kOk) return input.status();
       switch (tag >> 3) {
         case 1: {
-          if (::roo_pb::GetWireType(tag) !=
-              ::roo_pb::GetWireType(::roo_pb::Kind::kFixed32)) {
-            input.skip(tag);
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kFixed32))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
             break;
           }
           uint32_t item{};
@@ -3012,7 +5593,7 @@ class DataMessage_RelayResponse {
           break;
         }
         default:
-          input.skip(tag);
+          ::roo_pb::internal::UnknownHandler().read(input, tag);
           break;
       }
     }
@@ -3029,14 +5610,15 @@ class DataMessage_RelayResponse {
 
   /// Merges an exact borrowed byte buffer; failure leaves partial state.
   ::roo_pb::Status mergeFrom(const void* data, size_t size,
-                             ::roo_pb::Limits limits = {}) {
-    ::roo_pb::Input input(data, size, limits);
+                             ::roo_pb::ParseOptions options = {}) {
+    ::roo_pb::Input input(data, size, options);
     return mergeFrom(input);
   }
 
   /// Parses and replaces contents; false indicates a protocol/resource error.
-  bool ParseFromArray(const void* data, size_t size) {
-    return ::roo_pb::Parse(data, size, *this) == ::roo_pb::Status::kOk;
+  bool ParseFromArray(const void* data, size_t size,
+                      ::roo_pb::ParseOptions options = {}) {
+    return ::roo_pb::Parse(data, size, *this, options) == ::roo_pb::Status::kOk;
   }
 
   /// Writes at the buffer start and sets written to the encoded length; failure
@@ -3081,8 +5663,21 @@ class DataMessage_RelayResponse {
 /// Owned protobuf value; borrowed callback bindings survive Clear().
 class DataMessage {
  public:
+  /// Default for a parse starting with this message.
+  static constexpr ::roo_pb::UnknownFieldPolicy kDefaultUnknownFieldPolicy =
+      ::roo_pb::UnknownFieldPolicy::kPreserve;
   /// Conservative encoded-size bound; SIZE_MAX means not statically bounded.
-  static constexpr size_t kMaxEncodedSize = 50;
+  static constexpr size_t kMaxEncodedSize = ::roo_pb::internal::AddBound(
+      ::roo_pb::internal::AddBound(
+          ::roo_pb::internal::AddBound(
+              0, ::roo_pb::internal::NestedBound(
+                     ::roo::comms::DataMessage_EnvironmentalSensorReadings::
+                         kMaxEncodedSize,
+                     1, 1)),
+          ::roo_pb::internal::NestedBound(
+              ::roo::comms::DataMessage_RelayRequest::kMaxEncodedSize, 1, 1)),
+      ::roo_pb::internal::NestedBound(
+          ::roo::comms::DataMessage_RelayResponse::kMaxEncodedSize, 1, 1));
 
   using EnvironmentalSensorReadings =
       ::roo::comms::DataMessage_EnvironmentalSensorReadings;
@@ -3272,7 +5867,7 @@ class DataMessage {
     if (has_relay_response()) clear_contents();
   }
 
-  /// Restores schema defaults; callback bindings and external state survive.
+  /// Restores defaults and discards retained bytes. Borrowed bindings survive.
   void Clear() { clear_contents(); }
 
   /// Checks required fields and fixed-size constraints recursively.
@@ -3287,14 +5882,15 @@ class DataMessage {
 
   /// Merges one bounded message; failure leaves a valid partial value.
   ::roo_pb::Status mergeFrom(::roo_pb::Input& input) {
+    input.resolvePolicy(kDefaultUnknownFieldPolicy);
     while (input.status() == ::roo_pb::Status::kOk && input.remaining() != 0) {
       uint32_t tag = 0;
       if (input.tag(tag) != ::roo_pb::Status::kOk) return input.status();
       switch (tag >> 3) {
         case 5: {
-          if (::roo_pb::GetWireType(tag) !=
-              ::roo_pb::GetWireType(::roo_pb::Kind::kMessage)) {
-            input.skip(tag);
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kMessage))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
             break;
           }
           ::roo_pb::ReadValue<::roo_pb::Kind::kMessage>(
@@ -3302,9 +5898,9 @@ class DataMessage {
           break;
         }
         case 6: {
-          if (::roo_pb::GetWireType(tag) !=
-              ::roo_pb::GetWireType(::roo_pb::Kind::kMessage)) {
-            input.skip(tag);
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kMessage))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
             break;
           }
           ::roo_pb::ReadValue<::roo_pb::Kind::kMessage>(
@@ -3312,9 +5908,9 @@ class DataMessage {
           break;
         }
         case 7: {
-          if (::roo_pb::GetWireType(tag) !=
-              ::roo_pb::GetWireType(::roo_pb::Kind::kMessage)) {
-            input.skip(tag);
+          if (!(::roo_pb::GetWireType(tag) ==
+                ::roo_pb::GetWireType(::roo_pb::Kind::kMessage))) {
+            ::roo_pb::internal::UnknownHandler().read(input, tag);
             break;
           }
           ::roo_pb::ReadValue<::roo_pb::Kind::kMessage>(
@@ -3322,7 +5918,7 @@ class DataMessage {
           break;
         }
         default:
-          input.skip(tag);
+          ::roo_pb::internal::UnknownHandler().read(input, tag);
           break;
       }
     }
@@ -3347,14 +5943,15 @@ class DataMessage {
 
   /// Merges an exact borrowed byte buffer; failure leaves partial state.
   ::roo_pb::Status mergeFrom(const void* data, size_t size,
-                             ::roo_pb::Limits limits = {}) {
-    ::roo_pb::Input input(data, size, limits);
+                             ::roo_pb::ParseOptions options = {}) {
+    ::roo_pb::Input input(data, size, options);
     return mergeFrom(input);
   }
 
   /// Parses and replaces contents; false indicates a protocol/resource error.
-  bool ParseFromArray(const void* data, size_t size) {
-    return ::roo_pb::Parse(data, size, *this) == ::roo_pb::Status::kOk;
+  bool ParseFromArray(const void* data, size_t size,
+                      ::roo_pb::ParseOptions options = {}) {
+    return ::roo_pb::Parse(data, size, *this, options) == ::roo_pb::Status::kOk;
   }
 
   /// Writes at the buffer start and sets written to the encoded length; failure
