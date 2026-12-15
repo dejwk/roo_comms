@@ -1,0 +1,165 @@
+#include <gtest/gtest.h>
+
+#include <map>
+
+#include "roo_comms/radio/endpoint.h"
+
+namespace roo_comms {
+namespace radio {
+namespace {
+
+struct Sink : Delivery, JournalStore {
+  Journal saved;
+  Snapshot snapshot;
+  unsigned deliveries = 0;
+  unsigned powers = 0;
+  unsigned applies = 0;
+  bool working = true;
+  std::map<uint32_t, Outcome> results;
+  std::map<uint32_t, uint32_t> differences;
+  bool save(const Journal& state) override {
+    saved = state;
+    return true;
+  }
+  bool apply(uint32_t outputs) override {
+    ++applies;
+    return working;
+  }
+  void deliver(uint32_t id, const Snapshot& s) override {
+    EXPECT_EQ(id, saved.last_state);
+    snapshot = s;
+    ++deliveries;
+  }
+  PowerState powerState() override { return {true, true, 3300, 0}; }
+  void powerStateReceived(uint32_t generation, uint32_t id,
+                          const PowerState& power) override {
+    EXPECT_EQ(saved.generation, generation);
+    EXPECT_EQ(saved.last_state, id);
+    ++powers;
+  }
+  void plugMeasurements(roo::comms::SmartPlugState& state) override {
+    state.set_power_watts(0);
+    state.set_energy_wh(UINT64_MAX);
+  }
+  void commandFinished(uint32_t id, Outcome result, uint32_t remaining,
+                       uint32_t different) override {
+    EXPECT_EQ(results.count(id), 0u);
+    results[id] = result;
+    differences[id] = different;
+  }
+};
+
+Command Relay(uint32_t mask, uint32_t outputs) {
+  Command c;
+  c.mutable_relay()->set_mask(mask);
+  c.mutable_relay()->set_outputs(outputs);
+  return c;
+}
+
+// Verifies eight disjoint writes and a read against one covering State,
+// supersession, partial mismatches and exclusion of expired operations.
+TEST(CommandGoals, Coverage) {
+  Credentials c;
+  Descriptor d;
+  d.mutable_relay()->set_port_count(8);
+  Sink a;
+  Sink b;
+  Endpoint hub(true, c, d, a.saved, a, a);
+  Endpoint relay(false, c, d, b.saved, b, b);
+  Packet p;
+  Packet response;
+  Packet unused;
+  for (unsigned i = 0; i < 8; ++i) {
+    EXPECT_EQ(hub.command(0, Relay(1 << i, 1 << i), p), i + 1);
+  }
+  ASSERT_EQ(hub.command(0, Relay(0, 0), p), 9u);
+  ASSERT_TRUE(relay.receive(1, p, response));
+  hub.receive(2, response, unused);
+  ASSERT_EQ(a.results.size(), 9u);
+  EXPECT_EQ(a.results.at(9), Outcome::Satisfied);
+  for (unsigned i = 0; i < 8; ++i) EXPECT_EQ(a.differences.at(i + 1), 1u << i);
+  ASSERT_EQ(hub.command(10, Relay(3, 3), p), 10u);
+  ASSERT_EQ(hub.command(11, Relay(2, 0), p), 11u);
+  ASSERT_EQ(hub.command(12, Relay(2, 2), p), 12u);
+  EXPECT_EQ(a.results.at(11), Outcome::Superseded);
+  ASSERT_TRUE(hub.poll(180, p));
+  ASSERT_FALSE(hub.poll(181, unused));
+  ASSERT_TRUE(relay.receive(182, p, response));
+  hub.receive(183, response, unused);
+  EXPECT_EQ(a.differences.at(10), 1u);
+  EXPECT_EQ(a.results.at(12), Outcome::Satisfied);
+  ASSERT_EQ(hub.command(200, Relay(0, 0), p, 20), 13u);
+  ASSERT_TRUE(relay.receive(201, p, response));
+  hub.receive(220, response, unused);
+  EXPECT_EQ(a.results.at(13), Outcome::Unconfirmed);
+  EXPECT_EQ(a.snapshot.ack_id, 13u);
+}
+
+// Verifies a local override and lost response during an independent check.
+// A retry cannot reapply the switch or complete an expired membership check.
+TEST(CommandGoals, LocalPlugOverride) {
+  Credentials c;
+  Profile p;
+  uint8_t bytes[] = {50, 4, 24, 1, 32, 1};
+  ASSERT_TRUE(DecodeProfile(bytes, 6, 3, p));
+  Sink a;
+  Sink b;
+  Endpoint hub(true, c, p, a.saved, a, a);
+  Endpoint plug(false, c, p, b.saved, b, b);
+  Packet checked;
+  Packet ack;
+  Packet request;
+  Packet state;
+  Packet unused;
+  ASSERT_TRUE(plug.setLocalOutputs(0, 0, Check::Now, checked));
+  ASSERT_TRUE(hub.receive(1, checked, ack));
+  EXPECT_EQ(a.snapshot.ack_id, 0u);
+  Command cmd;
+  cmd.mutable_smart_plug()->set_on(true);
+  ASSERT_EQ(hub.command(2, cmd, request), 2u);
+  ASSERT_TRUE(plug.receive(3, request, state));
+  EXPECT_EQ(b.saved.outputs, 1u);
+  ASSERT_TRUE(plug.setLocalOutputs(4, 0, Check::None, state));
+  ASSERT_TRUE(hub.poll(162, request));
+  ASSERT_TRUE(plug.receive(163, request, state));
+  EXPECT_EQ(b.saved.outputs, 0u);
+  EXPECT_EQ(plug.status(), Status::Pending);
+  hub.receive(164, state, unused);
+  hub.receive(165, state, unused);
+  EXPECT_EQ(a.results.at(2), Outcome::Mismatch);
+  EXPECT_EQ(a.powers, 2u);
+  EXPECT_EQ(a.snapshot.power.battery_percent, 0);
+  EXPECT_EQ(a.snapshot.state.smart_plug().energy_wh(), UINT64_MAX);
+  EXPECT_EQ(a.snapshot.state.smart_plug().power_watts(), 0);
+  plug.receive(166, ack, unused);
+  EXPECT_EQ(plug.recognizedAt(), 166u);
+}
+
+// Verifies an unknown role can report power and check membership without
+// a typed delivery. Replays across restart and malformed fields stay silent.
+TEST(CommandGoals, UnknownPower) {
+  Credentials c;
+  Profile p;
+  uint8_t role[] = {130, 1, 0};
+  ASSERT_TRUE(DecodeProfile(role, 3, 1, p));
+  Sink sink;
+  Endpoint hub(true, c, p, sink.saved, sink, sink);
+  Header h{Kind::State, 0, 0, true, c.member.id, 1};
+  Body body{255, 255, 255, 130, 1, 0};
+  Packet packet;
+  Packet reply;
+  ASSERT_TRUE(Seal(c.network, c.member, h, body.data(), 8, nullptr, packet));
+  ASSERT_TRUE(hub.receive(1, packet, reply));
+  Endpoint reboot(true, c, p, sink.saved, sink, sink);
+  reboot.receive(2, packet, reply);
+  body[2] = 101;
+  h.sequence = 2;
+  ASSERT_TRUE(Seal(c.network, c.member, h, body.data(), 8, nullptr, packet));
+  EXPECT_FALSE(reboot.receive(3, packet, reply));
+  EXPECT_EQ(sink.powers, 1u);
+  EXPECT_EQ(sink.deliveries, 0u);
+  EXPECT_EQ(reboot.command(4, Relay(1, 1), packet), 0u);
+}
+}  // namespace
+}  // namespace radio
+}  // namespace roo_comms

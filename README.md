@@ -20,6 +20,10 @@ Use a trusted USB data connection at 115200 baud. Disconnect power, including ba
 
 On a classic ESP32 using GPIO 0, power on with BOOT released, then tap it within two seconds of the local prompt. Holding it for two seconds starts pairing. Never route recovery output to a remote console. See [local recovery](docs/secure_radio_protocol.md#local-recovery-over-serial).
 
+The [motion example](examples/binary_sensor/binary_sensor.ino) uses GPIO 5 and a retriggerable three-second interval. The [plug example](examples/smart_plug/smart_plug.ino) models an unloaded outlet with an indicator on GPIO 2. Press `t` for a local change or `w` to simulate one additional watt-hour in the persistent meter. Both examples use a separate pairing button on GPIO 4.
+
+A hub receives every committed snapshot through `state()` and common power through `powerStateReceived()`. Track the pairing, generation and ID returned by `command()`. A covering State resolves each still-live goal through `commandFinished()`. A mismatch reports only the remaining differing bits. Issuing a corrective Command is an application decision.
+
 ## Reporting and sleep
 
 Call `EspNowLink::service` from the application loop on one task. Supply monotonic milliseconds and, when available, trusted UTC milliseconds as the third argument. UTC lets a restarted hub recover a lost final enrollment reply within its original expiry. The device and hub use monotonic deadlines during a boot. Keep a single station and registry owner per radio and NVS namespace.

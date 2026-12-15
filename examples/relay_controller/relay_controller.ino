@@ -36,9 +36,37 @@ class Events : public StationEvents {
     Serial.printf("Enrolled %s\n",
                   roo_io::MacAddress(mac.data()).asString().c_str());
   }
+  void commandFinished(const Address&, uint32_t id, Outcome result,
+                       uint32_t remaining, uint32_t different) override {
+    const char* names[] = {"satisfied", "mismatch", "superseded", "unconfirmed",
+                           "local error"};
+    Serial.printf("Command %lu %s, remaining %lu, different %lu\n",
+                  static_cast<unsigned long>(id),
+                  names[static_cast<unsigned>(result)],
+                  static_cast<unsigned long>(remaining),
+                  static_cast<unsigned long>(different));
+  }
+  void powerStateReceived(const Address& mac, uint32_t, uint32_t,
+                          const PowerState& power) override {
+    Serial.printf("%s supply %s\n",
+                  roo_io::MacAddress(mac.data()).asString().c_str(),
+                  !power.present     ? "unknown"
+                  : power.on_battery ? "battery"
+                                     : "external");
+  }
   void state(const Address& mac, uint32_t, const uint32_t*, const PowerState&,
              const State& msg) override {
-    if (msg.has_relay())
+    if (msg.has_smart_plug()) {
+      const auto& plug = msg.smart_plug();
+      Serial.printf("Outlet %s", plug.on() ? "on" : "off");
+      if (plug.has_power_watts()) Serial.printf(" %.2f W", plug.power_watts());
+      if (plug.has_energy_wh())
+        Serial.printf(" %llu Wh",
+                      static_cast<unsigned long long>(plug.energy_wh()));
+      Serial.println();
+    } else if (msg.has_binary_sensor()) {
+      Serial.println(msg.binary_sensor().active() ? "Active" : "Inactive");
+    } else if (msg.has_relay())
       Serial.printf("%s outputs = %lu\n",
                     roo_io::MacAddress(mac.data()).asString().c_str(),
                     static_cast<unsigned long>(msg.relay().outputs()));
@@ -81,14 +109,23 @@ void command(char* line, uint64_t now) {
                          : "Approval rejected.");
     return;
   }
+  const Entry* entry = registry.device(addr);
+  Profile profile;
+  if (entry == nullptr ||
+      !DecodeProfile(entry->descriptor.data(), entry->descriptor_size,
+                     entry->capabilities, profile))
+    return;
+  bool on = strcmp(verb, "on") == 0;
+  bool read = strcmp(verb, "read") == 0;
+  if (!read && !on && strcmp(verb, "off") != 0) return;
   Command msg;
-  auto* req = msg.mutable_relay();
-  req->set_mask(0);
-  req->set_outputs(0);
-  if (strcmp(verb, "on") == 0 || strcmp(verb, "off") == 0) {
-    req->set_mask(1);
-    req->set_outputs(strcmp(verb, "on") == 0 ? 1 : 0);
-  } else if (strcmp(verb, "read") != 0)
+  if (profile.descriptor.has_smart_plug()) {
+    auto* plug = msg.mutable_smart_plug();
+    if (!read) plug->set_on(on);
+  } else if (profile.descriptor.has_relay()) {
+    msg.mutable_relay()->set_mask(read ? 0 : 1);
+    msg.mutable_relay()->set_outputs(on ? 1 : 0);
+  } else
     return;
   Serial.println(hub->command(now, addr, msg) != 0 ? "Request sent."
                                                    : "Cannot send request.");

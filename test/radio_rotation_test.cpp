@@ -84,7 +84,9 @@ TEST(Rotation, EmergencyReplayFloor) {
   Packet offer;
   ASSERT_TRUE(device.probe(0, p));
   for (unsigned attempt = 0; attempt < 3; ++attempt) {
-    if (attempt != 0) ASSERT_TRUE(device.poll(attempt * 170, p));
+    if (attempt != 0) {
+      ASSERT_TRUE(device.poll(attempt * 170, p));
+    }
     Endpoint hub(true, c, d, b.saved, b, b);
     ASSERT_TRUE(hub.receive(attempt * 170, p, offer));
     EXPECT_EQ(offer.size, 80u);
