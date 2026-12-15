@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cstring>
+
+#include "codec.h"
 namespace roo_comms {
 namespace radio {
 namespace {
@@ -9,8 +11,11 @@ bool Length(Step step, const uint8_t* data, size_t n) {
   switch (step) {
     case Step::Ready:
       return n == 15;
-    case Step::Discover:
-      return n >= 2 && n <= 65 && data[0] == n - 1;
+    case Step::Discover: {
+      Profile profile;
+      return n >= 4 && n <= 66 && data[0] >= 4 && data[0] <= 10 &&
+             DecodeProfile(data + 2, n - 2, data[1], profile);
+    }
     case Step::Invite:
       return n == 96;
     case Step::Request:
@@ -51,17 +56,17 @@ bool Decode(const Packet& p, Commission& m) {
   std::copy_n(p.bytes.begin() + 28, n, m.fields.begin());
   return true;
 }
-bool ParseCode(const char* digits, size_t length, Bytes<4>& value) {
-  if (digits == nullptr || length != 10) return false;
-  uint64_t number = 0;
+bool ParseCode(const char* digits, size_t length, Pin& pin) {
+  pin = {};
+  if (digits == nullptr || length < 4 || length > 10) return false;
   for (size_t i = 0; i < length; ++i) {
     if (digits[i] < '0' || digits[i] > '9') return false;
-    number = 10 * number + (digits[i] - '0');
   }
-  if (number > UINT32_MAX) return false;
-  for (unsigned i = 0; i < 4; ++i) value[i] = number >> (24 - 8 * i);
+  pin.length = length;
+  std::copy_n(digits, length, pin.digits.begin());
   return true;
 }
+
 bool Discovery::observe(const Commission& m, const Address& source,
                         uint8_t channel, const Address& device,
                         const Bytes<16>& nonce) {

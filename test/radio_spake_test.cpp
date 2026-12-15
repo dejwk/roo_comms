@@ -14,6 +14,18 @@ Bytes<N> Unhex(const char (&input)[N * 2 + 1]) {
     out[i] = digit(input[i * 2]) * 16 + digit(input[i * 2 + 1]);
   return out;
 }
+// Verifies the six-digit specification vector after P-256 reduction.
+TEST(Spake, LeadingZeros) {
+  Pin pin;
+  ASSERT_TRUE(ParseCode("004271", 6, pin));
+  detail::Scalars scalars;
+  ASSERT_TRUE(detail::Start(pin, {2, 0, 0, 0, 0, 1}, scalars));
+  EXPECT_EQ(
+      scalars.password,
+      Unhex<32>(
+          "ee2d957bf92d48101fcd18072233495b8591975abe870cf7c6ffa084fd74190e"));
+}
+
 // Verifies both roles against the first P-256 vector in RFC 9382 Appendix B.
 TEST(Spake, PublishedVector) {
   detail::Scalars a, b;

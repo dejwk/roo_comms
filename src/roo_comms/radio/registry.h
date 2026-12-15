@@ -30,6 +30,7 @@ struct Entry {
   Address device{};
   Address hub{};
   uint8_t channel = 0;
+  uint8_t capabilities = 0;
   Bytes<64> descriptor{};
   uint8_t descriptor_size = 0;
   Credentials credentials{};

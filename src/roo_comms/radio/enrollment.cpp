@@ -36,11 +36,11 @@ void Enrollment::cancel() {
 }
 bool Enrollment::start(bool hub, uint64_t now, uint64_t end,
                        const Address& addr, uint8_t channel, const Packet& wire,
-                       const Bytes<4>& pin) {
+                       const Pin& pin) {
   cancel();
   Commission d;
   if (now >= end || end - now > 120000 || channel < 1 || channel > 14 ||
-      !Decode(wire, d) || d.step != Step::Discover)
+      !Decode(wire, d) || d.step != Step::Discover || d.fields[0] != pin.length)
     return false;
   device_ = d.device;
   hub_ = addr;
@@ -61,7 +61,7 @@ bool Enrollment::start(bool hub, uint64_t now, uint64_t end,
 }
 bool Enrollment::select(uint64_t now, uint64_t end, const Address& device,
                         const Address& hub, const Bytes<8>& network,
-                        uint8_t channel, const Packet& d, const Bytes<4>& pin) {
+                        uint8_t channel, const Packet& d, const Pin& pin) {
   if (!start(false, now, end, hub, channel, d, pin)) return false;
   if (device != device_) {
     cancel();
@@ -73,7 +73,7 @@ bool Enrollment::select(uint64_t now, uint64_t end, const Address& device,
   return true;
 }
 bool Enrollment::approve(uint64_t now, uint64_t end, const Address& hub,
-                         uint8_t channel, const Packet& d, const Bytes<4>& pin,
+                         uint8_t channel, const Packet& d, const Pin& pin,
                          const Credentials& proposed) {
   if (!start(true, now, end, hub, channel, d, pin)) return false;
   if (!detail::Random(hub_nonce_.data(), 16)) {
@@ -116,7 +116,7 @@ bool Enrollment::advance(uint64_t now, const Commission& m) {
 }
 bool Enrollment::exchangeKeys(const Packet& request) {
   constexpr char label[] = "roo_comms/v1/pair";
-  Bytes<sizeof(label) - 1 + 93 + 124 + 109> transcript;
+  Bytes<sizeof(label) - 1 + 94 + 124 + 109> transcript;
   std::copy_n(label, sizeof(label) - 1, transcript.begin());
   size_t pos = sizeof(label) - 1;
   for (const Packet* p : {static_cast<const Packet*>(&discovery_),

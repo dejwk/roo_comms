@@ -33,11 +33,11 @@ class Enrollment {
   /// Starts the selected device's unicast discovery and human approval wait.
   bool select(uint64_t now, uint64_t window_end, const Address& device,
               const Address& hub, const Bytes<8>& network, uint8_t channel,
-              const Packet& discovery, const Bytes<4>& pin);
+              const Packet& discovery, const Pin& pin);
   /// Starts an explicitly approved hub exchange. The caller has checked source
   /// MAC, descriptor, role and replacement consent.
   bool approve(uint64_t now, uint64_t window_end, const Address& hub,
-               uint8_t channel, const Packet& discovery, const Bytes<4>& pin,
+               uint8_t channel, const Packet& discovery, const Pin& pin,
                const Credentials& proposed);
   /// Emits the current outbound packet immediately and at one-second intervals
   /// while waiting.
@@ -49,7 +49,7 @@ class Enrollment {
 
  private:
   bool start(bool hub, uint64_t now, uint64_t end, const Address& addr,
-             uint8_t channel, const Packet& discover, const Bytes<4>& pin);
+             uint8_t channel, const Packet& discover, const Pin& pin);
   bool advance(uint64_t now, const Commission& message);
   bool exchangeKeys(const Packet& request);
   bool makeEnrollment(Packet& packet);

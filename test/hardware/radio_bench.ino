@@ -28,8 +28,11 @@ struct BenchLink : Link {
 } bench_link;
 struct Events : StationEvents {
   Address pending{};
+  Selection selection;
   unsigned delivered = 0;
-  void candidate(const Address& mac, const Descriptor&, bool) override {
+  void candidate(const Address& mac, const Profile&, const Selection& displayed,
+                 bool) override {
+    selection = displayed;
     pending = mac;
     Serial.println("CANDIDATE");
   }
@@ -117,8 +120,8 @@ bool command(char* cmd, uint64_t now) {
   if (!strncmp(cmd, "join ", 5))
     return station->openDevice(now, role, cmd + 5, strlen(cmd + 5));
   if (!strncmp(cmd, "approve ", 8))
-    return station->approve(now, events.pending, cmd + 8, strlen(cmd + 8),
-                            true);
+    return station->approve(now, events.pending, events.selection, cmd + 8,
+                            strlen(cmd + 8), true);
   if (!strcmp(cmd, "via") || !strcmp(cmd, "direct")) {
     via = !strcmp(cmd, "via");
     return true;

@@ -7,14 +7,19 @@ namespace {
 // Verifies every step length and rejects trailing, truncated and oversized
 // packets.
 TEST(Commissioning, Wire) {
-  const size_t sizes[] = {15, 65, 96, 81, 48, 48, 136};
+  const size_t sizes[] = {15, 66, 96, 81, 48, 48, 136};
   for (int i = 0; i < 7; ++i) {
     Commission in{};
     in.step = static_cast<Step>(i);
     in.size = sizes[i];
     in.transaction[0] = 91;
     in.device[1] = 87;
-    in.fields[0] = 64;
+    in.fields[0] = 6;
+    in.fields[2] = 0x82;
+    in.fields[3] = 1;
+    in.fields[4] = 61;
+    in.fields[5] = 10;
+    in.fields[6] = 59;
     Packet p;
     ASSERT_TRUE(Encode(in, p));
     EXPECT_EQ(p.size, 28 + sizes[i]);
@@ -22,7 +27,7 @@ TEST(Commissioning, Wire) {
     ASSERT_TRUE(Decode(p, out));
     EXPECT_EQ(out.device, in.device);
     EXPECT_EQ(out.transaction, in.transaction);
-    EXPECT_EQ(out.fields[0], 64);
+    EXPECT_EQ(out.fields[0], 6);
     ++p.size;
     EXPECT_FALSE(Decode(p, out));
     p.size -= 2;
@@ -30,25 +35,30 @@ TEST(Commissioning, Wire) {
   }
 }
 
-// Verifies the ten digits from the specification recover the original key
-// bytes.
-TEST(Commissioning, PairingKeyExample) {
-  Bytes<4> key;
-  ASSERT_TRUE(ParseCode("0019088743", 10, key));
-  EXPECT_EQ(key, (Bytes<4>{0x01, 0x23, 0x45, 0x67}));
-  EXPECT_FALSE(ParseCode("001 908 8743", 12, key));
-}
-
-// Verifies leading zeroes, both numeric boundaries, and source-bound discovery.
-TEST(Commissioning, CodeAndDiscovery) {
-  Bytes<4> pin;
-  EXPECT_TRUE(ParseCode("0000000000", 10, pin));
-  EXPECT_EQ(pin, Bytes<4>{});
-  EXPECT_TRUE(ParseCode("4294967295", 10, pin));
-  EXPECT_EQ(pin[0], 255);
-  EXPECT_FALSE(ParseCode("4294967296", 10, pin));
+// Verifies all PIN profiles and every capability byte on a minimum Discover.
+TEST(Commissioning, Profiles) {
+  Commission d{Step::Discover, {}, {}};
+  d.size = 4;
+  d.fields[2] = 34;
+  Packet p;
+  Pin pin;
+  for (unsigned width = 4; width <= 10; ++width) {
+    ASSERT_TRUE(ParseCode("0000000000", width, pin));
+    EXPECT_EQ(pin.length, width);
+    EXPECT_EQ(pin.digits[0], '0');
+    EXPECT_TRUE(ParseCode("9999999999", width, pin));
+    d.fields[0] = width;
+    for (unsigned flags = 0; flags < 256; ++flags) {
+      d.fields[1] = flags;
+      EXPECT_EQ(Encode(d, p), flags == 0);
+    }
+  }
   EXPECT_FALSE(ParseCode("0000000+21", 10, pin));
   EXPECT_FALSE(ParseCode("1", 1, pin));
+}
+
+// Verifies source-bound discovery and refusal of ambiguous hubs.
+TEST(Commissioning, CodeAndDiscovery) {
   Discovery d;
   Commission ready{};
   ready.step = Step::Ready;

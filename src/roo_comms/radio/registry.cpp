@@ -9,7 +9,7 @@ namespace roo_comms {
 namespace radio {
 namespace {
 static_assert(sizeof(Entry) ==
-                  sizeof(Address) * 2 + 1 + 64 + 1 + 112 + 1 + 32 + 164 + 8,
+                  sizeof(Address) * 2 + 2 + 64 + 1 + 112 + 1 + 32 + 164 + 8,
               "Catalog format requires byte-aligned fields");
 constexpr char kBook[] = "members1";
 constexpr char kIdentity[] = "identity1";
@@ -26,14 +26,10 @@ Bytes<14> JournalKey(const Entry& e) {
   return key;
 }
 bool ValidEntry(const Entry& e) {
-  Descriptor d;
-  if (e.descriptor_size == 0 || e.descriptor_size > 64 || e.channel < 1 ||
-      e.channel > 14 || e.bank > 1 ||
-      !d.ParseFromArray(e.descriptor.data(), e.descriptor_size))
-    return false;
-  return d.has_sensor() || d.has_repeater() ||
-         (d.has_relay() && d.relay().port_count() >= 1 &&
-          d.relay().port_count() <= 8);
+  Profile p;
+  return e.channel >= 1 && e.channel <= 14 && e.bank <= 1 &&
+         DecodeProfile(e.descriptor.data(), e.descriptor_size, e.capabilities,
+                       p);
 }
 }  // namespace
 Read PreferenceBlobs::read(const char* key, std::vector<uint8_t>& out) {
@@ -234,11 +230,11 @@ bool Registry::reset() {
   if (!ready_ || !hub_) return false;
   std::vector<Entry> retained, retired;
   for (const auto& entry : entries_) {
-    Descriptor descriptor;
-    if (!descriptor.ParseFromArray(entry.descriptor.data(),
-                                   entry.descriptor_size))
+    Profile profile;
+    if (!DecodeProfile(entry.descriptor.data(), entry.descriptor_size,
+                       entry.capabilities, profile))
       return false;
-    (descriptor.has_repeater() ? retained : retired).push_back(entry);
+    (profile.descriptor.has_repeater() ? retained : retired).push_back(entry);
   }
   if (!publish(retained)) return false;
   for (auto& e : retired) {

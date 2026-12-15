@@ -15,16 +15,21 @@ PreferenceBlobs primary("roo-v1-hub"), alternate("roo-v1-hub-b"),
 WitnessedBlobs blobs(primary, alternate, heads);
 Registry registry(blobs);
 class Events : public StationEvents {
-  void candidate(const Address& mac, const Descriptor& d,
-                 bool replacement) override {
+ public:
+  Selection displayed;
+  Address shown{};
+  void candidate(const Address& mac, const Profile& profile,
+                 const Selection& selection, bool replacement) override {
+    displayed = selection;
+    shown = mac;
     Serial.printf(
-        "%s %s at %s. Verify the MAC, then enter the pairing key with %s MAC "
+        "%s role %lu%s at %s, flags %u. Verify %u digits, then enter %s MAC "
         "PAIRING_KEY.\n",
         replacement ? "Registered" : "New",
-        d.has_relay()    ? "relay"
-        : d.has_sensor() ? "sensor"
-                         : "repeater",
+        static_cast<unsigned long>(profile.role),
+        profile.supported() ? "" : " (unsupported)",
         roo_io::MacAddress(mac.data()).asString().c_str(),
+        unsigned(selection.capabilities), unsigned(selection.pin_profile),
         replacement ? "replace" : "pair");
   }
   void enrolled(const Address& mac) override {
@@ -68,8 +73,10 @@ void command(char* line, uint64_t now) {
   if (strcmp(verb, "pair") == 0 || strcmp(verb, "replace") == 0) {
     char* digits = strtok_r(nullptr, " ", &state);
     if (digits != nullptr)
-      Serial.println(hub->approve(now, addr, digits, strlen(digits),
-                                  strcmp(verb, "replace") == 0)
+      Serial.println(events.shown == addr &&
+                             hub->approve(now, addr, events.displayed, digits,
+                                          strlen(digits),
+                                          strcmp(verb, "replace") == 0)
                          ? "Approved."
                          : "Approval rejected.");
     return;

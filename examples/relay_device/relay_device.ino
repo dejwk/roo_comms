@@ -73,10 +73,10 @@ void loop() {
     }
     if (!handled && now - down >= 2000) {
       handled = true;
-      Serial.println(
-          device->openDevice(now, descriptor, kPairingKey, strlen(kPairingKey))
-              ? "Searching for ready hub."
-              : "Set this board's ten-digit pairing key first.");
+      Serial.println(device->openDevice(now, descriptor, kPairingKey,
+                                        strlen(kPairingKey), kActuator)
+                         ? "Searching for ready hub."
+                         : "Set this board's ten-digit pairing key first.");
     }
   } else {
     held = false;

@@ -33,7 +33,10 @@ struct Events : StationEvents {
   int samples = 0;
   int pairs = 0;
   Address pending{};
-  void candidate(const Address& d, const Descriptor&, bool) override {
+  Selection selection;
+  void candidate(const Address& d, const Profile&, const Selection& displayed,
+                 bool) override {
+    selection = displayed;
     ++candidates;
     pending = d;
   }
@@ -83,7 +86,7 @@ TEST(Station, CommissionAndRecover) {
     drain(t);
     if (t == 31001) {
       ASSERT_EQ(he.candidates, 1);
-      ASSERT_TRUE(hub.approve(t, dl.mac, "0000000042", 10));
+      ASSERT_TRUE(hub.approve(t, dl.mac, he.selection, "0000000042", 10));
     }
   }
   EXPECT_TRUE(dropped);
@@ -150,7 +153,7 @@ TEST(Station, PacketLossAtEachCommissioningFlight) {
             .receive(time, 0, a.source, a.dest, a.channel, a.packet);
       }
       if (he.candidates && !approved) {
-        ASSERT_TRUE(hub.approve(time, dl.mac, "0000000042", 10));
+        ASSERT_TRUE(hub.approve(time, dl.mac, he.selection, "0000000042", 10));
         approved = true;
       }
     }
@@ -208,7 +211,8 @@ TEST(Station, LostEnrollmentAcrossHubRestart) {
                          a.channel, a.packet);
         }
         if (!approved && he.candidates == int(round + 1)) {
-          ASSERT_TRUE(hub->approve(t, dl.mac, "0000000042", 10, round > 0));
+          ASSERT_TRUE(hub->approve(t, dl.mac, he.selection, "0000000042", 10,
+                                   round > 0));
           approved = true;
         }
       }

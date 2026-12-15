@@ -21,7 +21,7 @@ struct Proofs {
 bool Random(uint8_t* out, size_t size);
 /// Derives the device-specific password scalar and generates an ephemeral
 /// scalar.
-bool Start(const Bytes<4>& pin, const Address& device, Scalars& scalars);
+bool Start(const Pin& pin, const Address& device, Scalars& scalars);
 /// Generates the RFC 9382 uncompressed public share for the given role.
 bool Share(bool hub, const Scalars& scalars, Bytes<65>& out);
 /// Computes both confirmations for the exact shares, identities and optional

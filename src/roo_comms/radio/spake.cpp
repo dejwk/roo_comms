@@ -104,9 +104,14 @@ bool Random(uint8_t* out, size_t n) {
   return RAND_bytes(out, n) == 1;
 #endif
 }
-bool Start(const Bytes<4>& pin, const Address& device, Scalars& s) {
+bool Start(const Pin& pin, const Address& device, Scalars& s) {
   constexpr char label[] = "roo_comms/v1/pin";
-  Bytes<sizeof(label) - 1 + 6> salt;
+  if (pin.length < 4 || pin.length > 10) return false;
+  for (size_t i = 0; i < pin.length; ++i) {
+    if (pin.digits[i] < '0' || pin.digits[i] > '9') return false;
+  }
+  Bytes<sizeof(label) + 6> salt;
+  salt[sizeof(label) - 1] = pin.length;
   std::copy_n(label, sizeof(label) - 1, salt.begin());
   std::copy(device.begin(), device.end(), salt.end() - 6);
   Bytes<48> derived;
@@ -114,8 +119,8 @@ bool Start(const Bytes<4>& pin, const Address& device, Scalars& s) {
   Scalar w;
   Scalar x;
   bool ok = mbedtls_pkcs5_pbkdf2_hmac_ext(
-                MBEDTLS_MD_SHA256, pin.data(), 4, salt.data(), salt.size(),
-                10000, derived.size(), derived.data()) == 0 &&
+                MBEDTLS_MD_SHA256, pin.digits.data(), pin.length, salt.data(),
+                salt.size(), 10000, derived.size(), derived.data()) == 0 &&
             mbedtls_ecp_group_load(&g.v, MBEDTLS_ECP_DP_SECP256R1) == 0 &&
             mbedtls_mpi_read_binary(&w.v, derived.data(), 48) == 0 &&
             mbedtls_mpi_mod_mpi(&w.v, &w.v, &g.v.N) == 0 &&

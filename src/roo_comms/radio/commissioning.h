@@ -2,6 +2,25 @@
 #include "roo_comms/radio/frame.h"
 namespace roo_comms {
 namespace radio {
+#ifndef ROO_COMMS_PIN_DIGITS
+#define ROO_COMMS_PIN_DIGITS 6
+#endif
+#ifndef ROO_COMMS_HUB_MIN_PIN_DIGITS
+#define ROO_COMMS_HUB_MIN_PIN_DIGITS 6
+#endif
+static_assert(ROO_COMMS_PIN_DIGITS >= 4 && ROO_COMMS_PIN_DIGITS <= 10,
+              "Device PIN must have 4 to 10 digits");
+static_assert(ROO_COMMS_HUB_MIN_PIN_DIGITS >= 4 &&
+                  ROO_COMMS_HUB_MIN_PIN_DIGITS <= 10,
+              "Hub minimum must be 4 to 10 digits");
+
+/// Exact decimal digits, with the public profile equal to the byte count.
+struct Pin {
+  Bytes<10> digits{};
+  uint8_t length = 0;
+  ~Pin() { crypto::Wipe(digits.data(), digits.size()); }
+};
+
 using Address = Bytes<6>;
 enum class Step : uint8_t {
   Ready,
@@ -26,8 +45,8 @@ bool Encode(const Commission& message, Packet& wire);
 /// Parses and bounds direct commissioning frames. Callers check source and
 /// session.
 bool Decode(const Packet& wire, Commission& message);
-/// Parses the ten-digit pairing key to its four big-endian bytes.
-bool ParseCode(const char* digits, size_t length, Bytes<4>& value);
+/// Copies 4 through 10 decimal digits verbatim, preserving leading zeros.
+bool ParseCode(const char* digits, size_t length, Pin& value);
 /// Tracks all ready hubs observed on a complete regulatory channel sweep.
 class Discovery {
  public:

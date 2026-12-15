@@ -17,6 +17,15 @@ class Link {
   /// Enqueues a direct unicast or broadcast on the currently selected channel.
   virtual bool send(const Address& target, const Packet& packet) = 0;
 };
+/// Public selection token. Retain the exact bytes for approval, including
+/// unrecognized additions. A new transaction nonce alone preserves this token.
+struct Selection {
+  uint8_t pin_profile = 0;
+  uint8_t capabilities = 0;
+  uint8_t size = 0;
+  Bytes<64> descriptor{};
+};
+
 /// Application hooks. Run on the caller's task and defer reentrant station
 /// mutations.
 class StationEvents {
@@ -24,7 +33,8 @@ class StationEvents {
   virtual ~StationEvents() = default;
   /// Presents the MAC, descriptor, and replacement status for explicit
   /// approval.
-  virtual void candidate(const Address&, const Descriptor&, bool) {}
+  virtual void candidate(const Address&, const Profile&, const Selection&,
+                         bool) {}
   /// Reports a new supported snapshot. A null acknowledgment indicates a
   /// sensor.
   virtual void state(const Address&, uint32_t sequence, const uint32_t* ack_id,
@@ -60,19 +70,20 @@ class Station {
   /// Endpoint::checkDue(). Zero selects manual checks only.
   Station(bool hub, Registry& registry, Link& link, StationEvents& events,
           uint8_t first, uint8_t count,
-          uint32_t check_interval_ms = kDefaultCheckIntervalMs);
+          uint32_t check_interval_ms = kDefaultCheckIntervalMs,
+          uint8_t minimum_pin = ROO_COMMS_HUB_MIN_PIN_DIGITS);
   ~Station();
   /// Loads enrolled endpoints and restores any local actuator target.
   bool begin();
   /// Opens the hub admission window after user interaction.
   bool openHub(uint64_t now);
   /// Begins discovery after a local button press. Supply the device's
-  /// ten-digit pairing key.
+  /// saved digits and common capability flags.
   bool openDevice(uint64_t now, const Descriptor& descriptor,
-                  const char* digits, size_t length);
+                  const char* digits, size_t length, uint8_t capabilities = 0);
   /// Approves the displayed candidate. Replacement needs explicit consent.
-  bool approve(uint64_t now, const Address& device, const char* digits,
-               size_t length, bool replace = false);
+  bool approve(uint64_t now, const Address& device, const Selection& displayed,
+               const char* digits, size_t length, bool replace = false);
   /// Cancels pending commissioning, restoring the enrolled channel.
   void cancel();
 
@@ -135,7 +146,8 @@ class Station {
   uint8_t scanned_ = 0;
   uint8_t tuned_ = 0;
   bool selected_ = false;
-  Bytes<4> pin_{};
+  Pin pin_{};
+  uint8_t minimum_pin_;
   Discovery discovery_;
   Packet discover_;
   Address own_{};

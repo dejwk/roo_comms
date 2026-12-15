@@ -5,13 +5,18 @@ namespace roo_comms {
 namespace radio {
 namespace {
 const Address kBroadcast = {255, 255, 255, 255, 255, 255};
-bool DescriptorOf(const Commission& d, Descriptor& role) {
-  if (d.step != Step::Discover || d.size < 2 ||
-      !role.ParseFromArray(d.fields.data() + 1, d.size - 1))
-    return false;
-  return role.has_sensor() || role.has_repeater() ||
-         (role.has_relay() && role.relay().port_count() >= 1 &&
-          role.relay().port_count() <= 8);
+bool DescriptorOf(const Commission& d, Profile& role) {
+  return d.step == Step::Discover && d.size >= 4 &&
+         DecodeProfile(d.fields.data() + 2, d.size - 2, d.fields[1], role);
+}
+
+Selection SelectionOf(const Commission& d) {
+  Selection out;
+  out.pin_profile = d.fields[0];
+  out.capabilities = d.fields[1];
+  out.size = d.size - 2;
+  std::copy_n(d.fields.begin() + 2, out.size, out.descriptor.begin());
+  return out;
 }
 }  // namespace
 struct Station::Peer : JournalStore, Delivery {
@@ -21,7 +26,7 @@ struct Station::Peer : JournalStore, Delivery {
   Bytes<8> pairing;
   Endpoint endpoint;
   uint64_t cache_until = 0;
-  Peer(Station& station, const Entry& entry, const Descriptor& role,
+  Peer(Station& station, const Entry& entry, const Profile& role,
        const Journal& j)
       : registry(station.registry_),
         events(station.events_),
@@ -63,8 +68,9 @@ struct Station::Attempt : EnrollmentStore {
     entry.device = d.device;
     entry.hub = hub;
     entry.channel = channel;
-    entry.descriptor_size = d.fields[0];
-    std::copy_n(d.fields.begin() + 1, entry.descriptor_size,
+    entry.capabilities = d.fields[1];
+    entry.descriptor_size = d.size - 2;
+    std::copy_n(d.fields.begin() + 2, entry.descriptor_size,
                 entry.descriptor.begin());
   }
   bool commit(const Credentials& c, const Packet& proof,
@@ -84,15 +90,17 @@ struct Station::Candidate {
   std::unique_ptr<Attempt> attempt;
 };
 Station::Station(bool hub, Registry& r, Link& link, StationEvents& events,
-                 uint8_t first, uint8_t count, uint32_t check_interval_ms)
+                 uint8_t first, uint8_t count, uint32_t check_interval_ms,
+                 uint8_t minimum_pin)
     : hub_(hub),
       registry_(r),
       link_(link),
       events_(events),
       first_(first),
       count_(count),
-      check_interval_ms_(check_interval_ms) {}
-Station::~Station() { crypto::Wipe(pin_.data(), pin_.size()); }
+      check_interval_ms_(check_interval_ms),
+      minimum_pin_(minimum_pin) {}
+Station::~Station() = default;
 bool Station::legal(uint8_t ch) const {
   return ch >= first_ && ch < first_ + count_;
 }
@@ -106,9 +114,10 @@ const Endpoint* Station::endpoint(const Address& d) const {
   return p == nullptr ? nullptr : &p->endpoint;
 }
 bool Station::attach(const Entry& entry) {
-  Descriptor role;
+  Profile role;
   Journal journal;
-  if (!role.ParseFromArray(entry.descriptor.data(), entry.descriptor_size) ||
+  if (!DecodeProfile(entry.descriptor.data(), entry.descriptor_size,
+                     entry.capabilities, role) ||
       !registry_.restore(entry.credentials.member.id, journal))
     return false;
   auto p = std::make_unique<Peer>(*this, entry, role, journal);
@@ -119,7 +128,7 @@ bool Station::attach(const Entry& entry) {
                peers_.end());
   if (!hub_) {
     repeater_.reset();
-    if (role.has_repeater() && journal.lost == 0)
+    if (role.descriptor.has_repeater() && journal.lost == 0)
       repeater_ = std::make_unique<Repeater>(entry.credentials.network);
   }
   if (!p->endpoint.restoreOutputs()) return false;
@@ -151,28 +160,31 @@ void Station::cancel() {
   selected_ = false;
   local_.reset();
   candidates_.clear();
-  crypto::Wipe(pin_.data(), pin_.size());
+  pin_ = {};
   restoreChannel();
 }
 bool Station::openHub(uint64_t now) {
-  if (!hub_ || !registry_.ready()) return false;
+  if (!hub_ || !registry_.ready() || minimum_pin_ < 4 || minimum_pin_ > 10)
+    return false;
   cancel();
   window_ = now + 120000;
   return true;
 }
 bool Station::openDevice(uint64_t now, const Descriptor& role,
-                         const char* digits, size_t length) {
+                         const char* digits, size_t length,
+                         uint8_t capabilities) {
   if (hub_ || !registry_.ready()) return false;
   cancel();
   Commission d{Step::Discover, own_, {}};
   size_t len;
-  if (roo_pb::Serialize(role, d.fields.data() + 1, 64, len) !=
+  if (roo_pb::Serialize(role, d.fields.data() + 2, 64, len) !=
           roo_pb::Status::kOk ||
       len == 0 || !detail::Random(d.transaction.data(), 16))
     return false;
-  d.fields[0] = len;
-  d.size = len + 1;
-  Descriptor validated;
+  d.fields[0] = length;
+  d.fields[1] = capabilities;
+  d.size = len + 2;
+  Profile validated;
   if (!DescriptorOf(d, validated) || !Encode(d, discover_) ||
       !ParseCode(digits, length, pin_))
     return false;
@@ -198,7 +210,7 @@ void Station::scan(uint64_t now) {
         cancel();
         return;
       }
-      crypto::Wipe(pin_.data(), pin_.size());
+      pin_ = {};
       selected_ = true;
       tuned_ = ch;
       return;
@@ -211,9 +223,10 @@ void Station::scan(uint64_t now) {
     return;
   }
   link_.send(kBroadcast, discover_);
-  scan_due_ = now + 1000;
+  scan_due_ = now + 100;
 }
-bool Station::approve(uint64_t now, const Address& mac, const char* digits,
+bool Station::approve(uint64_t now, const Address& mac,
+                      const Selection& displayed, const char* digits,
                       size_t length, bool replace) {
   if (!hub_ || now >= window_ || !registry_.ready() ||
       (registry_.device(mac) != nullptr && !replace))
@@ -224,12 +237,20 @@ bool Station::approve(uint64_t now, const Address& mac, const char* digits,
     if (c->attempt != nullptr) ++active;
     if (c->mac == mac) chosen = c.get();
   }
-  Bytes<4> pin;
+  Pin pin;
   if (chosen == nullptr || chosen->consumed || active >= 4 ||
       !ParseCode(digits, length, pin))
     return false;
   Commission d;
-  Decode(chosen->request, d);
+  if (!Decode(chosen->request, d) || d.fields[0] != length ||
+      length < minimum_pin_)
+    return false;
+  auto current = SelectionOf(d);
+  if (displayed.pin_profile != current.pin_profile ||
+      displayed.capabilities != current.capabilities ||
+      displayed.size != current.size ||
+      displayed.descriptor != current.descriptor)
+    return false;
   const auto& id = registry_.identity();
   Credentials c;
   c.network = id.network;
@@ -242,7 +263,7 @@ bool Station::approve(uint64_t now, const Address& mac, const char* digits,
   auto attempt = std::make_unique<Attempt>(*this, d, own_, id.channel, replace);
   ok = ok && attempt->session.approve(now, window_, own_, id.channel,
                                       chosen->request, pin, c);
-  crypto::Wipe(pin.data(), 4);
+
   crypto::Wipe(&c, sizeof(c));
   if (!ok) return false;
   chosen->attempt = std::move(attempt);
@@ -292,8 +313,9 @@ void Station::commission(uint64_t now, uint64_t utc, const Address& from,
     return;
   }
   if (m.device != from || channel != registry_.identity().channel) return;
+  if (m.step == Step::Discover && m.fields[0] < minimum_pin_) return;
   if (dest == kBroadcast && m.step == Step::Discover) {
-    Descriptor role;
+    Profile role;
     if (!DescriptorOf(m, role)) return;
     Commission ready{Step::Ready, from, m.transaction};
     ready.size = 15;
@@ -312,14 +334,32 @@ void Station::commission(uint64_t now, uint64_t utc, const Address& from,
       cand = c.get();
       break;
     }
+  if (cand != nullptr && m.step == Step::Discover) {
+    if (cand->request.size == p.size &&
+        std::equal(p.bytes.begin(), p.bytes.begin() + p.size,
+                   cand->request.bytes.begin()))
+      return;
+    Commission previous;
+    Decode(cand->request, previous);
+    if (previous.transaction == m.transaction) return;
+    cand->attempt.reset();
+    cand->consumed = false;
+    cand->request = p;
+    Profile role;
+    if (DescriptorOf(m, role))
+      events_.candidate(from, role, SelectionOf(m),
+                        registry_.device(from) != nullptr);
+    return;
+  }
   if (cand == nullptr) {
-    Descriptor role;
+    Profile role;
     if (candidates_.size() >= 16 || !DescriptorOf(m, role)) return;
     auto c = std::make_unique<Candidate>();
     c->mac = from;
     c->request = p;
     candidates_.push_back(std::move(c));
-    events_.candidate(from, role, registry_.device(from) != nullptr);
+    events_.candidate(from, role, SelectionOf(m),
+                      registry_.device(from) != nullptr);
     return;
   }
   if (cand->attempt == nullptr) return;
