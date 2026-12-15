@@ -33,16 +33,21 @@ void LocalPairing::begin(Blobs& storage) {
   bool wake = esp_reset_reason() == ESP_RST_DEEPSLEEP;
   if (!wake) memory_ = {};
   if (memory_.consumed || (power && pressed)) button_.consume();
-  Address mac{};
+  Address& mac = mac_;
 #ifndef ROO_TESTING
   if (esp_read_mac(mac.data(), ESP_MAC_WIFI_STA) != ESP_OK) return;
+#endif
+  if (wake && esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER) {
+    // A routine report never needs a PIN, even after damage to its cache.
+    deferred_ = &storage;
+    return;
+  }
+#ifndef ROO_TESTING
   // Use hardware entropy while the radio is off. Release the ADC before
   // starting sensors or Wi-Fi.
   bootloader_random_enable();
 #endif
-  bool ready =
-      LoadPin(storage, mac, memory_.key, pin_,
-              wake && esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER);
+  bool ready = LoadPin(storage, mac, memory_.key, pin_);
 #ifndef ROO_TESTING
   bootloader_random_disable();
 #endif
@@ -103,6 +108,10 @@ bool LocalPairing::poll(uint64_t now, Station& station,
     station.cancel();
   else if (requested_ || action == Press::Pair) {
     requested_ = false;
+    if (deferred_ != nullptr) {
+      LoadPin(*deferred_, mac_, memory_.key, pin_, true);
+      deferred_ = nullptr;
+    }
     bool opened =
         pin_.length != 0 &&
         station.openDevice(now, descriptor,

@@ -12,7 +12,7 @@ bool Valid(const PinCache& cache, const Address& device, Pin& pin) {
   Bytes<32> sum;
   if (b[0] != 1 || !std::equal(device.begin(), device.end(), b.begin() + 1) ||
       !crypto::Hash(b.data(), kPayload, sum) ||
-      !crypto::Equal(b.data() + kPayload, sum.data(), sum.size()) ||
+      !crypto::Equal(b.data() + kPayload, sum.data(), 4) ||
       !ParseCode(reinterpret_cast<const char*>(b.data() + 8), b[7], pin))
     return false;
   for (size_t i = pin.length; i < pin.digits.size(); ++i) {
@@ -44,7 +44,7 @@ bool Create(Blobs& store, const Address& device, PinCache& cache, Pin& pin,
   std::copy(candidate.digits.begin(), candidate.digits.end(), b.begin() + 8);
   Bytes<32> sum;
   if (!crypto::Hash(b.data(), kPayload, sum)) return false;
-  std::copy(sum.begin(), sum.end(), b.begin() + kPayload);
+  std::copy_n(sum.begin(), 4, b.begin() + kPayload);
   if (!store.put(kRecord, b.data(), b.size())) return false;
   pin = candidate;
   return true;

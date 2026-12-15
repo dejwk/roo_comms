@@ -7,7 +7,7 @@ namespace radio {
 /// Caller-owned, byte-aligned copy of a checked device key. Keep private
 /// and clear on cold boot. It carries no authorization to display a PIN.
 struct PinCache {
-  Bytes<50> bytes{};
+  Bytes<22> bytes{};
 };
 
 /// Sources independent random bytes while provisioning a new device.

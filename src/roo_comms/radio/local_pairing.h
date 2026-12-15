@@ -42,6 +42,8 @@ class LocalPairing {
   PairingMemory& memory_;
   PairingButton button_;
   Pin pin_;
+  Blobs* deferred_ = nullptr;
+  Address mac_{};
   bool requested_ = false;
 };
 

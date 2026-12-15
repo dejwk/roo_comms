@@ -27,6 +27,7 @@ TEST(DeviceKey, RetainedProfile) {
     return size == 1;
   };
   ASSERT_TRUE(LoadPin(store, addr, cache, pin, false, 6, draw));
+  EXPECT_EQ(store.values.begin()->second.size(), 22u);
   EXPECT_EQ(pin.length, 6);
   EXPECT_EQ(pin.digits[0], '0');
   EXPECT_EQ(pin.digits[5], '5');
