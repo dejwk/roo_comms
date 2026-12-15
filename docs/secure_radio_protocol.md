@@ -6,9 +6,9 @@ This specification defines how roo_comms devices enroll, exchange authenticated 
 
 - [Architecture](#architecture) introduces the [four terminal types](#terminal-types) and two streams and traces a [checked State across two repeaters](#one-exchange-across-two-repeaters).
 - [On-air pairing](#on-air-pairing) covers [PIN profiles and shorter PINs](#pairing-key-length-and-shorter-pins), key recovery, approval, [commissioning frames](#commissioning-frame-layout), [descriptor extensions](#descriptor-extensions) and retries.
-- [Enrolled traffic](#enrolled-traffic) gives the [State header and battery fields](#state-header), [byte ranges](#fixed-body-and-frame-sizes), [plaintext examples](#plaintext-payload-layout) and [authentication inputs](#authentication-inputs).
+- [Enrolled traffic](#enrolled-traffic) gives the [State header and power source](#state-header), [frame sizes and padding](#frame-sizes-and-padding), [plaintext examples](#plaintext-payload-layout) and [authentication inputs](#authentication-inputs).
 - [Delivery and membership](#delivery-and-membership) covers [acknowledged relay State](#relay-state-ordering), retries, membership, [wall time](#wall-time-in-recognized) and reset behavior.
-- [Persistent state and deep sleep](#persistent-state-and-deep-sleep) defines what survives a restart and when to discard retained state.
+- [Persistent state and deep sleep](#persistent-state-and-deep-sleep) covers [sequence exhaustion](#sequence-exhaustion) and defines what survives a restart and when to discard retained state.
 - [Security boundaries](#security-boundaries) describes the effects of disclosure, compromise and delayed traffic.
 
 ## Architecture
@@ -23,7 +23,22 @@ Each terminal and repeater generates its own **pairing key** on first startup. T
 
 **Pairing** starts when the operator opens pairing mode on the intended hub, then holds the pairing button on the powered device for two seconds. The same press wakes a sleeping sensor. The device presents its Wi-Fi station MAC, a public **PIN profile** specifying the entry format and a **descriptor** describing its role and capabilities. The operator selects that candidate, enters its pairing key on the hub and approves it. A password-authenticated exchange proves both sides know the key without transmitting it.
 
-Each successful enrollment creates a fresh **pairing ID** and **root key** shared by the device and hub. The ID identifies the enrollment on air. The root protects ordinary traffic. Repeaters enroll in their own role and receive the shared network forwarding key. Adding one leaves terminals paired to the same hub. Terminals also pin the hub's long-lived public signing key so they can recognize it even after it has forgotten their individual secrets.
+Each successful enrollment creates a fresh **pairing ID** and **root key** shared by the device and hub. The hub uses the ID to look up that enrollment. The root protects ordinary traffic. Repeaters enroll in their own role and receive the shared network forwarding key. Adding one leaves terminals paired to the same hub. Terminals also pin the hub's long-lived public signing key so they can recognize it even after it has forgotten their individual secrets.
+
+#### Which keys go over the air?
+
+Both sides use the **same device PIN** during [pairing](#pairing-exchange). The device already has it. The operator supplies a copy to the hub for this candidate. There is no hub PIN.
+
+| Value | Size | What goes over the air |
+| --- | --- | --- |
+| Device PIN | 4–10 decimal digits, default 6 | Discover reveals the length. [SPAKE2](https://www.rfc-editor.org/rfc/rfc9382.html) proves knowledge of the PIN without transmitting its digits. |
+| Network ID | 8 bytes | In clear in Ready and Invite. Identifies the hub's network. |
+| Pairing ID | 8 random bytes | Inside encrypted Enroll, then in clear at bytes 8–15 of every enrolled frame for this pairing. Knowing it gives no authority. |
+| Pairing root | 32 random bytes per enrollment | Inside encrypted Enroll. The two endpoints derive traffic keys locally. |
+| Forwarding key | 32 bytes per network | Inside encrypted Enroll for every member, including repeaters. |
+| Hub signing identity | 32-byte Ed25519 public key | Enroll carries the public key. The private key stays on the hub and signs UnknownPairing replies. |
+
+See the [commissioning frames](#commissioning-frame-layout) and [encrypted credentials](#encrypted-credentials) for the exact fields.
 
 ### Command, State and membership
 
@@ -38,7 +53,7 @@ Every State carries two IDs. Its sequence ID orders the terminal's snapshots. It
 
 A `RelayState` contains all logical output bits. To check a write, compare both the acknowledgment and the selected output bits. See the [lost Command example](#evaluating-acknowledged-state).
 
-Every State includes space for [battery readings](#state-header). Each snapshot stands on its own. A missing reading is unavailable in that sample. Send each fresh snapshot once, even when requesting a membership check.
+Every State includes space for the [current power source and battery readings](#state-header). Each snapshot stands on its own. A missing reading is unavailable in that sample. Send each fresh snapshot once, even when requesting a membership check.
 
 **Membership** is independent of the Command stream. A terminal can request a check on a State or send a standalone probe. The hub binds its answer to the [exact checked packet](#authentication-inputs).
 
@@ -104,7 +119,7 @@ The profile is one binary byte. Values `0x04` through `0x0A` mean exactly 4 thro
 
 The table assumes uniform device-generated keys and an attacker without [physical access](#local-recovery-over-serial). Under the [PAKE security assumptions](https://www.rfc-editor.org/rfc/rfc8125.html#section-1), recording a SPAKE2 exchange gives no offline test for guesses. A live peer gets one guess per distinct exchange. [Retries](#failures-retries-and-replacement) repeat the same exchange. Ten distinct guesses against the same four-digit PIN would give a 1 in 1,000 chance of success, but would require ten separate opportunities. Increasing the PBKDF2 iteration count leaves those odds unchanged.
 
-An unauthorized hub that guesses correctly can enroll the terminal during its pairing window. An unauthorized terminal that guesses correctly during hub approval receives the shared forwarding key. Even a sensor with no controls therefore affects the whole network.
+During an open pairing window, a fake hub can try to guess the PIN stored by the device. A fake terminal can try to guess that same PIN when the operator enters it at the hub. If the hub approves that candidate and the proof succeeds, the impostor receives a new pairing root and the shared forwarding key. This is why even a sensor with no controls affects the whole network. The public [network and pairing IDs](#which-keys-go-over-the-air) are never treated as secrets.
 
 **Hub policy.** The hub has its own minimum length, six digits by default. Accept profiles at or above that minimum within the v1 range. For example, a default hub accepts both six- and eight-digit devices. Four- and five-digit PINs require an explicit lower minimum on the hub. Changing the minimum affects new admission and replacement only. Existing enrollments continue to work. An advertisement can never lower the minimum. The [build settings](design/proposed/secure_radio_protocol.md#pairing-key-length) control device generation and hub admission independently.
 
@@ -236,7 +251,7 @@ The remaining fields follow in the order shown. Reject extra or missing bytes.
 
 Match device-originated packets to the radio source MAC. For Ready, check the hub MAC against the source and the channel against the receive channel. Require the selected hub as source thereafter. Match Invite to the selected hub MAC, network and legal channel. Reject inconsistent nonces, PIN profiles or descriptors. Use the same Discover bytes for broadcast and unicast.
 
-For example, after the common header, `06 06 0A 04 08 01 10 01` requests six decimal digits and carries a six-byte environmental sensor descriptor with both chips. Only the first byte describes the PIN. The second counts descriptor bytes.
+For example, after the common header, `06 06 12 04 08 01 10 01` requests six decimal digits and carries a six-byte environmental sensor descriptor with both chips. Only the first byte describes the PIN. The second counts descriptor bytes.
 
 #### Descriptor extensions
 
@@ -245,12 +260,12 @@ Allow **up to 64 bytes for the serialized `PairingDescriptor`**, including proto
 | Descriptor | Descriptor bytes | Discover bytes | Unused bytes in the 250-byte payload budget |
 | --- | ---: | ---: | ---: |
 | Environmental sensor with both chips | 6 | 36 | 214 |
-| Same sensor advertising battery reporting | 8 | 38 | 212 |
+| Same sensor with power reporting | 8 | 38 | 212 |
 | Maximum allowed | 64 | 94 | 156 |
 
-Encode exactly one length-delimited role field. The only other top-level field is `reports_battery` (field 15, one-byte varint value 0 or 1, default false). Allow it at most once in either order. Senders omit it when false. With a one-byte role tag and length, the nested role has at most 62 bytes, or 60 with the battery flag. Reject an empty descriptor, more than 64 bytes or a mismatch with the remaining packet length.
+Encode exactly one length-delimited role field. The only other top-level field is `reports_power_state` (field 1, one-byte varint value 0 or 1, default false). Allow it at most once in either order. Senders omit it when false. With a one-byte role tag and length, the nested role has at most 62 bytes, or 60 with the power reporting flag. Reject an empty descriptor, more than 64 bytes or a mismatch with the remaining packet length.
 
-New roles can use new field numbers in the [descriptor oneof](#protobuf-bodies) without changing the wire version. Field 15 belongs to `reports_battery` in `PairingDescriptor` and is reserved in `Command` and `State`. Keep existing numbers and meanings stable. Add optional capabilities inside the role only when older hubs can safely ignore them. If a new capability is essential to interpreting a snapshot, assign a new role so an older hub can still enroll it as unsupported.
+New roles can use new field numbers in the [descriptor oneof](#protobuf-bodies) without changing the wire version. Keep existing numbers and meanings stable. Add optional capabilities inside the role only when older hubs can safely ignore them. If a new capability is essential to interpreting a snapshot, assign a new role so an older hub can still enroll it as unsupported.
 
 | What the hub receives | Required behavior |
 | --- | --- |
@@ -266,13 +281,13 @@ The descriptor identifies the installed hardware. State reports what the termina
 
 | Field | Role | Descriptor and behavior |
 | ---: | --- | --- |
-| 1 | `EnvironmentalSensor` | Advertise each installed chip and the number of independent temperature probes. At least one chip or probe is required. Publish one [sample](#environmental-and-binary-sensors) per reporting interval. |
-| 2 | `Relay` | Declare 1–8 ports. Support masked writes and reads of the complete output bitmap. |
-| 3 | `Repeater` | Empty role. No application State, battery reporting or Commands. Use standalone membership probes. |
-| 4 | `BinarySensor` | Declare one condition and, for motion or vibration, the [hold time](#environmental-and-binary-sensors). Report changes and refresh periodically. |
-| 5 | `SmartPlug` | One switched outlet. Advertise voltage, current, active power and cumulative energy independently. Support [absolute writes and reads](#smart-plugs). |
+| 2 | `EnvironmentalSensor` | Advertise each installed chip and 0–6 independent temperature probes. At least one chip or probe is required. Publish one [sample](#environmental-and-binary-sensors) per reporting interval. |
+| 3 | `Relay` | Declare 1–8 ports. Support masked writes and reads of the complete output bitmap. |
+| 4 | `Repeater` | Empty role. No application State, power reporting or Commands. Use standalone membership probes. |
+| 5 | `BinarySensor` | Declare one condition and, for motion or vibration, the [hold time](#environmental-and-binary-sensors). Report changes and refresh periodically. |
+| 6 | `SmartPlug` | One switched outlet. Advertise voltage, current, active power and cumulative energy independently. Support [absolute writes and reads](#smart-plugs). |
 
-Only roles 2 and 5 accept Commands. Set `reports_battery` on terminals that can report battery voltage, remaining charge or both. A missing measurement during operation never changes the descriptor.
+Only roles 3 and 6 accept Commands. Set `reports_power_state` when a terminal can report its active power source, even if it has no battery gauge. Switching supplies or losing a reading never changes the descriptor.
 
 #### Key derivation and confirmation
 
@@ -307,6 +322,8 @@ After verifying the device proof, the hub seals the following 104 bytes once wit
 | 8–39 | 32 | Fresh device root |
 | 40–71 | 32 | Group forwarding key |
 | 72–103 | 32 | Hub Ed25519 public key |
+
+A fresh enrollment initializes the two independent sender counters and all receive cursors locally. The initial `ack_id` is always zero. Enroll needs no initial sequence or acknowledgment field. See [sequence allocation and replay](#sequence-allocation-and-replay).
 
 ### Failures, retries and replacement
 
@@ -388,7 +405,7 @@ Pack byte 5 as `(attempt << 4) | hop`. For example, the first retry starts at `0
 
 Only State permits flag bit 0. Every State originates at attempt 0, including one prompted by a retried Command. A hub can authenticate and use it without a pending Command. A repeater's own pairing permits probes only. Accept commissioning frames only in the [pairing states](#on-air-pairing).
 
-The kind byte is extensible. Assign a new value when framing, direction or authentication changes. Extend a protobuf selection within an existing kind when its size and behavior still fit. Endpoints and repeaters drop unknown kinds and frames with invalid flags, counters or [lengths](#fixed-body-and-frame-sizes) before allocating body buffers. An endpoint also rejects unsupported selections, wrong directions and operations outside the enrolled role. Unsupported traffic never establishes absence. Older repeaters can carry new encrypted selections within known kinds. They cannot carry new kinds.
+The kind byte is extensible. Assign a new value when framing, direction or authentication changes. Extend a protobuf selection within an existing kind when its size and behavior still fit. Endpoints and repeaters drop unknown kinds and frames with invalid flags, counters or [lengths](#frame-sizes-and-padding) before allocating body buffers. An endpoint also rejects unsupported selections, wrong directions and operations outside the enrolled role. Unsupported traffic never establishes absence. Older repeaters can carry new encrypted selections within known kinds. They cannot carry new kinds.
 
 #### State header
 
@@ -396,169 +413,230 @@ Every kind 2 frame starts its encrypted body with the same seven-byte header. Th
 
 | Frame offsets | Bytes | Contents before encryption |
 | --- | ---: | --- |
-| 20–23 | 4 | `ack_id`, unsigned big-endian, zero before the first Command |
-| 24–25 | 2 | `battery_mv`, unsigned big-endian millivolts. `0xFFFF` means unavailable. |
-| 26 | 1 | `battery_percent`, whole percent from 0 to 100. `0xFF` means unavailable. |
-| 27–54 | 28 | `State` protobuf followed by zero padding |
+| 20–23 | 4 | `ack_id`, unsigned big-endian, [zero until the first Command is processed](#sequence-allocation-and-replay) |
+| 24–25 | 2 | `power_state.battery_mv`, unsigned big-endian battery voltage in millivolts. `0xFFFF` means unavailable. |
+| 26 | 1 | `power_state` source and charge. Bit 7 is `on_battery`. Bits 6–0 encode `battery_percent`. See the encodings below. |
+| 27 through the last ciphertext byte | 5–199 | `State` protobuf followed by zero padding to the selected [frame size](#frame-sizes-and-padding) |
 
 A terminal that accepts no Commands must send zero for `ack_id`. Reject a nonzero sensor acknowledgment. A terminal that accepts Commands uses one durable Command cursor for its pairing, shared across all operations. Every new role uses the same header. Only the snapshot contents and the test for whether a goal is satisfied depend on the role.
 
-Use the two battery fields independently. A voltage-only terminal can send `battery_mv = 3000` and `battery_percent = 0xFF`. Zero percent means empty. Reject percentages 101–254 and any available reading without `reports_battery`. Send both unavailable markers when the terminal lacks a battery reading. The terminal owns any conversion to percent. The hub can show an older value with its age, but must mark it as historical. Battery reporting never schedules an extra wake, packet or membership check.
+**Power reporting.** Bytes 24–26 form `power_state`. Check for the **no report** marker `FF FF 7E` before interpreting the source bit. A terminal without `reports_power_state` must send this marker. A reporting terminal also sends it when it cannot determine its source. In both cases the hub displays the source as unknown.
+
+| Byte 26 | Active supply | Remaining battery charge |
+| --- | --- | --- |
+| `0x00`–`0x64` | External | 0–100% |
+| `0x7F` | External | Unavailable |
+| `0x80`–`0xE4` | Battery | 0–100% |
+| `0xFF` | Battery | Unavailable |
+| `0x7E` | Unknown | No report, valid only with `battery_mv = 0xFFFF` |
+
+For a known source, set bit 7 when the battery is supplying the device and clear it when external power is supplying it. The low seven bits hold a whole percentage or `0x7F` for unavailable. Zero percent means empty. Reject all other encodings and any report without the advertised capability.
+
+Battery voltage and charge are independent and describe the battery even while the device runs on external power. The terminal estimates the percentage. For example, a device with a 3000 mV backup battery at 80% sends `0B B8 50` on external power and `0B B8 D0` after switching to battery. With no battery readings, send `FF FF 7F` on external power or `FF FF FF` on battery. Show older readings only with their age. Power reporting never schedules an extra wake, packet or membership check.
 
 Only State carries `ack_id`. The hub has no need to acknowledge every snapshot. When a terminal needs confirmation that the hub still recognizes its pairing, it uses a [membership check](#membership-checks-and-reset-behavior).
 
 ### Protobuf bodies
 
-Each application protobuf contains exactly one selection. Its field number matches the [enrolled role](#terminal-types). Field 15 is reserved for common metadata in this numbering scheme.
+The descriptor declares `reports_power_state` directly as field 1. Its value describes a capability. The current source and optional battery readings travel in the [encrypted State header](#state-header). Each application protobuf contains exactly one role selection. Use the same field number for that role in the descriptor, Command and State wherever it appears. Protobuf field numbers are local to each message. A descriptor-only field needs no reservation in either of the other messages.
 
 ```proto
 syntax = "proto3";
 
 package roo.comms;
 
+// Static capabilities advertised during pairing. Exactly one role is required.
 message PairingDescriptor {
   message EnvironmentalSensor {
+    // Includes temperature and relative humidity from one AHT20.
     bool has_aht20 = 1;
+    // Includes temperature and pressure from one BMP280.
     bool has_bmp280 = 2;
-    uint32 probe_count = 3;
+    // Number of independent temperature sensors, 0 through 6. Excludes
+    // both chip temperatures above. Probe indices stay fixed after pairing.
+    uint32 temperature_probe_count = 3;
   }
 
   message Relay {
+    // Number of independently switchable outputs, 1 through 8.
     uint32 port_count = 1;
   }
 
+  // Infrastructure only. No Command or State payload.
   message Repeater {}
 
   message BinarySensor {
+    // Meaning of an active input.
     enum Type {
-      kGeneric = 0;
-      kContact = 1;
-      kMotion = 2;
-      kOccupancy = 3;
-      kWaterLeak = 4;
-      kLiquidLevel = 5;
-      kVibration = 6;
+      kGeneric = 0;      // Input asserted.
+      kContact = 1;      // Contact open.
+      kMotion = 2;       // Motion within the hold interval.
+      kOccupancy = 3;    // Occupied.
+      kWaterLeak = 4;    // Water detected.
+      kLiquidLevel = 5;  // Level at or above the configured threshold.
+      kVibration = 6;    // Vibration within the hold interval.
     }
 
+    // One condition per terminal.
     Type type = 1;
+    // Milliseconds to stay active after the latest detection. Use 1–60000
+    // for motion or vibration and zero for other types.
     uint32 hold_ms = 2;
   }
 
+  // One switched outlet. Each flag enables an independent meter reading.
   message SmartPlug {
-    bool measures_voltage = 1;
-    bool measures_current = 2;
-    bool measures_power = 3;
-    bool measures_energy = 4;
+    bool measures_voltage = 1;  // RMS voltage.
+    bool measures_current = 2;  // RMS current.
+    bool measures_power = 3;    // Active power consumed.
+    bool measures_energy = 4;   // Cumulative energy consumed.
   }
 
+  // Can report the active power source and, optionally, battery readings.
+  bool reports_power_state = 1;
+
+  // The field number identifies the role across all three messages.
   oneof role {
-    EnvironmentalSensor sensor = 1;
-    Relay relay = 2;
-    Repeater repeater = 3;
-    BinarySensor binary_sensor = 4;
-    SmartPlug smart_plug = 5;
+    EnvironmentalSensor sensor = 2;
+    Relay relay = 3;
+    Repeater repeater = 4;
+    BinarySensor binary_sensor = 5;
+    SmartPlug smart_plug = 6;
   }
-
-  bool reports_battery = 15;
 }
 
+// Select the operation for the enrolled actuator.
 message Command {
-  reserved 15;
-
   oneof contents {
-    RelayCommand relay = 2;
-    SmartPlugCommand smart_plug = 5;
+    RelayCommand relay = 3;
+    SmartPlugCommand smart_plug = 6;
   }
 }
 
+// One complete snapshot. The common header precedes this protobuf.
 message State {
-  reserved 15;
-
   oneof contents {
-    EnvironmentalSensorState sensor = 1;
-    RelayState relay = 2;
-    BinarySensorState binary_sensor = 4;
-    SmartPlugState smart_plug = 5;
+    EnvironmentalSensorState sensor = 2;
+    RelayState relay = 3;
+    BinarySensorState binary_sensor = 5;
+    SmartPlugState smart_plug = 6;
   }
 }
 
 message RelayCommand {
-  optional fixed32 mask = 1;     // Zero requests a snapshot.
-  optional fixed32 outputs = 2;  // Desired bits for the selected ports.
+  // Required. Bit 0 selects port 1. Zero requests a snapshot.
+  optional fixed32 mask = 1;
+  // Required. Desired logical values on selected ports. Send zero on reads.
+  optional fixed32 outputs = 2;
 }
 
 message SmartPlugCommand {
-  optional bool on = 1;  // Absent reads the outlet. False explicitly turns it off.
+  // Absent reads the outlet. Explicit false turns it off and true turns it on.
+  optional bool on = 1;
 }
 
 message EnvironmentalSensorState {
+  // One Celsius reading per independent probe in installation order.
+  // Length equals temperature_probe_count. NaN marks a missing reading.
   repeated float probe_temperatures_celsius = 1 [packed = true];
+  // Omit unavailable chip readings. Keep the two temperatures distinct.
   optional float aht20_temperature_celsius = 2;
-  optional float aht20_humidity_percent = 3;
+  optional float aht20_humidity_percent = 3;  // Relative humidity.
   optional float bmp280_temperature_celsius = 4;
-  optional float bmp280_pressure_pa = 5;
+  optional float bmp280_pressure_pa = 5;  // Absolute pressure in pascals.
 }
 
 message RelayState {
+  // Required. Bit 0 is port 1. A set bit means the logical output is on.
   optional fixed32 outputs = 1;
 }
 
 message BinarySensorState {
+  // Required even when false. The descriptor defines the condition.
   optional bool active = 1;
 }
 
 message SmartPlugState {
+  // Required logical switch position, independent of the measured load.
   optional bool on = 1;
-  optional float voltage_volts = 2;
-  optional float current_amps = 3;
-  optional float power_watts = 4;
-  optional fixed64 energy_wh = 5;
+  // Report only advertised and currently available measurements.
+  optional float voltage_volts = 2;  // RMS volts.
+  optional float current_amps = 3;   // RMS amperes.
+  optional float power_watts = 4;    // Active power in watts.
+  optional fixed64 energy_wh = 5;    // Whole watt-hours since meter reset.
 }
 ```
 
-### Fixed body and frame sizes
+### Frame sizes and padding
 
-The byte ranges below are absolute offsets in the ESP-NOW payload. Reject any other size for these kinds. Even an empty encrypted body has a GCM tag.
+All sizes below count the complete ESP-NOW payload. Offsets start at zero and include both ends. The three membership messages have fixed sizes. Even an empty encrypted body has a GCM tag.
 
 | Kind | Body bytes | Ciphertext range | Endpoint authenticator | Forwarding tag | Total bytes |
 | --- | ---: | --- | --- | --- | ---: |
-| 1 Command | 12 | 20–31 | GCM 32–47 | 48–55 | 56 |
-| 2 State | 35 | 20–54 | GCM 55–70 | 71–78 | 79 |
 | 3 MembershipProbe | 0 | — | GCM 20–35 | 36–43 | 44 |
 | 4 Recognized | 8 | 20–27 | GCM 28–43 | 44–51 | 52 |
 | 5 UnknownPairing | 0 | — | Signature 20–83 | 84–91 | 92 |
 
-A Command and one State cost 56 + 79 = 135 bytes before radio overhead. A checked State and Recognized cost 79 + 52 = 131 bytes. The fixed sizes hide the number of measurements present, battery status and clock availability. Use [explicit protobuf presence](https://protobuf.dev/programming-guides/field_presence/) where a zero or false value differs from absence.
+For Command and State, first serialize the protobuf. Let P be its actual byte count, including the outer selection tag and its length. The 20-byte clear header, 16-byte GCM tag and 8-byte forwarding tag cost 44 bytes. State also has its seven-byte encrypted header.
+
+| Kind | Bytes before padding | Maximum P |
+| --- | ---: | ---: |
+| 1 Command | 44 + P | 206 |
+| 2 State | 51 + P | 199 |
+
+Choose the **smallest** frame in the next table that fits. Append zero bytes after the protobuf to reach that frame size, then encrypt the entire body. Reject oversize messages locally. A snapshot travels in one frame. Never truncate or split it.
+
+| Frame bytes | Command P | State P | Ciphertext | GCM tag | Forwarding tag |
+| ---: | ---: | ---: | --- | --- | --- |
+| 56 | 2–12 | 2–5 | 20–31 | 32–47 | 48–55 |
+| 64 | 13–20 | 6–13 | 20–39 | 40–55 | 56–63 |
+| 80 | 21–36 | 14–29 | 20–55 | 56–71 | 72–79 |
+| 112 | 37–68 | 30–61 | 20–87 | 88–103 | 104–111 |
+| 160 | 69–116 | 62–109 | 20–135 | 136–151 | 152–159 |
+| 208 | 117–164 | 110–157 | 20–183 | 184–199 | 200–207 |
+| 250 | 165–206 | 158–199 | 20–225 | 226–241 | 242–249 |
+
+A 12-byte relay Command occupies 56 bytes. Its seven-byte relay State protobuf gives 58 bytes before padding and 64 on air. A weather station with both chips and one temperature probe uses 28 protobuf bytes, or 79 before padding and 80 on air. With a membership check, that State and Recognized total 132 bytes.
+
+**What an observer learns.** Padding hides the exact number of bytes within each size. The kind, length, timing and clear identifiers can still suggest a device type or a change in its readings. Discovery already advertises the descriptor in clear. Version 1 accepts that disclosure to keep small reports short.
 
 #### Plaintext payload layout
 
-The Command protobuf starts at frame offset 20. The State protobuf starts at offset 27, after the [State header](#state-header). For the roles below, the first protobuf byte is the selection tag, the second is its length N and the next N bytes encode the selected submessage. Protobuf `fixed32`, `fixed64` and `float` values use [little-endian encoding](https://protobuf.dev/programming-guides/encoding/#non-varints).
+The Command protobuf starts at frame offset 20. The State protobuf starts at offset 27, after the [State header](#state-header). Each selection is one [length-delimited protobuf field](https://protobuf.dev/programming-guides/encoding/#length-delimited). For today's roles, one tag byte and one length byte precede the N submessage bytes, so P = 2 + N. Use [explicit presence](https://protobuf.dev/programming-guides/field_presence/) where a zero or false value differs from absence. Protobuf `fixed32`, `fixed64` and `float` values are little-endian.
 
-| Kind and selection | Tag | N | Selected submessage | Zero padding |
-| --- | --- | --- | --- | ---: |
-| 1 Command, RelayCommand | `0x12` | 10 | Required `mask` and `outputs` | 0 |
-| 1 Command, SmartPlugCommand | `0x2A` | 0 or 2 | Absent `on` reads, present writes | 10 − N |
-| 2 State, EnvironmentalSensorState | `0x0A` | 0–26 | Packed probes and optional chip readings | 26 − N |
-| 2 State, RelayState | `0x12` | 5 | Required `outputs` | 21 |
-| 2 State, BinarySensorState | `0x22` | 2 | Required `active` | 24 |
-| 2 State, SmartPlugState | `0x2A` | 2–26 | Required `on` and optional readings | 26 − N |
+| Kind and selection | Tag | N | Selected submessage | Frame bytes |
+| --- | --- | --- | --- | --- |
+| 1 Command, RelayCommand | `0x1A` | 10 | Required `mask` and `outputs` | 56 |
+| 1 Command, SmartPlugCommand | `0x32` | 0 or 2 | Absent `on` reads, present writes | 56 |
+| 2 State, EnvironmentalSensorState | `0x12` | 0–46 | Packed temperature probes and optional chip readings | 56, 64, 80 or 112 |
+| 2 State, RelayState | `0x1A` | 5 | Required `outputs` | 64 |
+| 2 State, BinarySensorState | `0x2A` | 2 | Required `active` | 56 |
+| 2 State, SmartPlugState | `0x32` | 2–26 | Required `on` and optional readings | 56, 64 or 80 |
 
 | Example | State header in hex | Serialized protobuf in hex | Append before encryption |
 | --- | --- | --- | --- |
-| Command, read outputs | — | `12 0A 0D 00 00 00 00 15 00 00 00 00` | Nothing |
-| Command, turn port 1 OFF | — | `12 0A 0D 01 00 00 00 15 00 00 00 00` | Nothing |
-| Command, turn port 1 ON | — | `12 0A 0D 01 00 00 00 15 01 00 00 00` | Nothing |
-| Command, read plug | — | `2A 00` | 10 zero bytes |
-| Command, turn plug OFF | — | `2A 02 08 00` | 8 zero bytes |
-| State, relay OFF before the first Command | `00 00 00 00 FF FF FF` | `12 05 0D 00 00 00 00` | 21 zero bytes |
-| State, port 2 ON, `ack_id = 41` | `00 00 00 29 FF FF FF` | `12 05 0D 02 00 00 00` | 21 zero bytes |
-| State, one probe at 20 °C, 3000 mV, 80% | `00 00 00 00 0B B8 50` | `0A 06 0A 04 00 00 A0 41` | 20 zero bytes |
-| State, closed contact, 2800 mV | `00 00 00 00 0A F0 FF` | `22 02 08 00` | 24 zero bytes |
-| State, plug ON, `ack_id = 42` | `00 00 00 2A FF FF FF` | `2A 02 08 01` | 24 zero bytes |
+| Command, read outputs | — | `1A 0A 0D 00 00 00 00 15 00 00 00 00` | Nothing |
+| Command, turn port 1 OFF | — | `1A 0A 0D 01 00 00 00 15 00 00 00 00` | Nothing |
+| Command, turn port 1 ON | — | `1A 0A 0D 01 00 00 00 15 01 00 00 00` | Nothing |
+| Command, read plug | — | `32 00` | 10 zero bytes |
+| Command, turn plug OFF | — | `32 02 08 00` | 8 zero bytes |
+| State, relay OFF before the first Command | `00 00 00 00 FF FF 7E` | `1A 05 0D 00 00 00 00` | 6 zero bytes |
+| State, port 2 ON, `ack_id = 41` | `00 00 00 29 FF FF 7E` | `1A 05 0D 02 00 00 00` | 6 zero bytes |
+| State, one probe at 20 °C, on battery at 3000 mV and 80% | `00 00 00 00 0B B8 D0` | `12 06 0A 04 00 00 A0 41` | 5 zero bytes |
+| State, closed contact, on battery at 2800 mV | `00 00 00 00 0A F0 FF` | `2A 02 08 00` | 1 zero byte |
+| State, plug ON, external power, `ack_id = 42` | `00 00 00 2A FF FF 7F` | `32 02 08 01` | 1 zero byte |
 
-The authenticated kind chooses the outer schema, so both relay selections can use tag `0x12`. For relays, bit 0 is port 1. Reject masks or reported outputs outside the declared port count. For a relay read, send both Command fields as zero. A zero mask always reads the outputs. Ignore desired bits outside the mask.
+The authenticated kind chooses the outer schema, so both relay selections can use tag `0x1A`. For relays, bit 0 is port 1. Reject masks or reported outputs outside the declared port count. For a relay read, send both Command fields as zero. A zero mask always reads the outputs. Ignore desired bits outside the mask.
 
-Authenticate before decoding. Validate the [State header](#state-header) when present and require one selection matching the enrolled role. Check its length before passing just the tag, length and N bytes to the protobuf decoder. Reject missing required values, malformed or duplicate fields, readings outside the declared capabilities, invalid lengths and nonzero padding. Encode booleans as one byte, 0 or 1. The Command and State selections have 12 and 28 bytes respectively including the tag and length. Future roles with longer tags have correspondingly less room for data. Zero-fill the unused space before encryption.
+#### Decoding and future extensions
+
+1. **Check the frame length.** Endpoints and repeaters accept every listed application size for both kinds, even if all locally known roles use shorter frames. Reject other lengths. A repeater verifies the forwarding tag and forwards opaque bytes. It never needs a role decoder.
+2. **Authenticate before parsing.** The endpoint authenticates the full ciphertext, including any padding, and validates the State header if present. Decode the outer tag and length as minimally encoded protobuf varints. Bound both by the bytes remaining. Compute P from the encoded tag width, encoded length width and N. Never scan for the last nonzero byte. Zero can be a real field value.
+3. **Check the size and contents.** Reject a length overrun, a larger frame than necessary or any nonzero byte after the selection. Pass exactly P bytes to the protobuf decoder. Require a single selection matching the enrolled role. Reject malformed or duplicate fields, missing required values and readings outside the advertised capabilities. Encode booleans as 0 or 1. Complete validation before advancing any cursor or acting on `ack_id`.
+
+For example, a future State role numbered 16 with a 130-byte submessage has tag `82 01` and length `82 01`. P is 134 bytes. The unpadded frame needs 185 bytes, so it travels in 208 bytes with 23 zero bytes. There is no new message kind or version.
+
+For known roles, skip unknown optional State fields only when the original snapshot remains complete and meaningful. The current submessage sizes above describe today's encoders. Apply the full frame limits when skipping extensions. Never ignore an unknown operation in a Command. Use a [new role](#descriptor-extensions) for incompatible semantics. An older hub can retain an unknown descriptor and handle standalone membership probes. It must leave an unsupported State or Command undispatched and cannot infer loss of pairing from it.
 
 ### Header integrity and replay protection
 
@@ -598,7 +676,11 @@ For every kind, append `first(8, HMAC-SHA-256(forwardingKey, network + header + 
 | Repeat the same attempt | Copy saved protected bytes | Unchanged |
 | Forward | Preserve original ID | Preserve original attempt. Change only hop and forwarding tag |
 
-Each sender shares one counter across its kinds. Begin at 1 on a fresh pairing, serialize allocation and follow the [durable reservation rules](#sequence-reservations-and-hard-resets). Keep AES keys separate by kind. Never reuse a sequence and attempt under the same key for a new encryption. Gaps are valid. Order snapshots by their State IDs. Compare `ack_id` with the hub's Command ID for that pairing, never with the State ID.
+Each endpoint has its own unsigned 32-bit send counter per pairing, shared across its kinds. Initialize the send and receive cursors to zero when installing a fresh pairing. The first new message in each direction uses ID 1. Allocate serially and follow the [durable reservation rules](#sequence-reservations-and-hard-resets). Gaps are valid. Compare IDs as ordinary unsigned integers within a single pairing, with [no rollover](#sequence-exhaustion).
+
+**Why zero works.** The terminal starts with no processed Command. Its `ack_id = 0` is unambiguous because zero is never a message ID. The hub might first send Recognized with ID 1. Until the terminal processes Command 2 it still reports zero, then it reports 2. Sending an initial acknowledgment in Enroll would add no information. A restart under existing keys restores the durable cursor.
+
+**Why the first ID is predictable.** IDs are visible on air. [GCM requires unique nonces under a key](https://www.rfc-editor.org/rfc/rfc5116.html#section-3.2). Fresh pairing roots, separate keys by kind, durable sequence allocation and distinct attempts provide that uniqueness. A random starting point would reduce the usable range and could never make a lost journal safe. Never seal new data with a previously used key, sequence and attempt. Order snapshots by State ID and compare `ack_id` only with Command IDs for the same pairing.
 
 | Receiver decision | Rule |
 | --- | --- |
@@ -685,13 +767,15 @@ Both types publish complete snapshots with `ack_id = 0`. Neither accepts Command
 
 **Environmental sensors.** AHT20 provides temperature and relative humidity. BMP280 provides temperature and pressure. Keep the two temperatures distinct. Include only available readings from advertised chips, using Celsius, percent and pascals. Report finite values. An absent chip field means unavailable for this sample.
 
-| Installed chips | Maximum independent temperature probes | Largest sensor submessage |
-| --- | ---: | ---: |
-| Neither | 6 | 26 bytes |
-| Either one | 3 | 24 bytes |
-| Both | 1 | 26 bytes |
+A **temperature probe** is an additional independent temperature sensor, for example a wired sensor in a water tank. The descriptor's `temperature_probe_count` is 0–6 regardless of which chips are installed. Neither chip temperature counts toward the six. With no chips, at least one probe is required. The table assumes all advertised readings are present.
 
-Set `probe_count` at pairing. Use one packed `probe_temperatures_celsius` field with exactly that many floats in stable probe order, omitting it for zero probes. A failed probe occupies its slot with a quiet NaN (send bits `0x7FC00000`). Treat NaN as missing only in this array. Reject infinities. Never move a later probe into a missing slot. For example, two probes with the first disconnected report [NaN, 20 °C]. The second reading still belongs to probe 2.
+| Installed chips | Probes | Sensor submessage | State protobuf P | Frame |
+| --- | ---: | ---: | ---: | ---: |
+| Neither | 6 | 26 bytes | 28 bytes | 80 bytes |
+| Either one | 6 | 36 bytes | 38 bytes | 112 bytes |
+| Both | 6 | 46 bytes | 48 bytes | 112 bytes |
+
+Set `temperature_probe_count` at pairing. Use one packed `probe_temperatures_celsius` field with exactly that many floats in stable probe order, omitting it for zero probes. A failed probe occupies its slot with a quiet NaN (send bits `0x7FC00000`). Treat NaN as missing only in this array. Reject infinities. Never move a later probe into a missing slot. For example, two probes with the first disconnected report [NaN, 20 °C]. The second reading still belongs to probe 2.
 
 **Binary sensors.** Publish an explicit boolean at startup, on each change and on a periodic refresh (default five minutes) so a lost change can be repaired. For a sleeping sensor schedule the refresh as a reporting wake. Combine simultaneous triggers into a single State.
 
@@ -807,11 +891,19 @@ Deep sleep ends the running application and any pending exchange. The next repor
 
 ### Sequence reservations and hard resets
 
-Each sender persists the inclusive end of its reserved block before using it. The working cursor records the last ID allocated, including any consumed by a failed send. Never wrap the counter. Limit the final block to the remaining IDs and renew the pairing before exhaustion.
+Each sender persists the inclusive end of its reserved block before using it. The working cursor records the last ID allocated, including any consumed by a failed send. Compute the next reservation in wider arithmetic and clamp it to `0xFFFFFFFF`. Never authorize a wrap to zero.
 
 **Hard reset with intact durable storage.** Discard the working cursor, retained checkpoint and pending exchanges. Load the durable high-water mark and skip the unused tail. For example, a terminal that sent through 103 with 1–256 reserved must commit a high-water mark of 512 before sending 257. Its hub accepts the gap. A hub restart follows the same rule for its own sends and restores its receive cursors and latest RelayState. Neither restart requires pairing again.
 
 **Lost or untrustworthy journal.** Suspend traffic under the affected credentials. Never reconstruct a counter from the last packet the peer remembers, since later transmissions may have been lost. Remain silent about membership during a storage error. If the current journal cannot be recovered, require explicit enrollment with a fresh pairing ID and root before resuming traffic. A full erase also requires a new pairing. If it erased the device's pairing key, update the enclosure label after generating its replacement. The hub must authoritatively retire an unsafe pairing before signing absence for it.
+
+#### Sequence exhaustion
+
+IDs run from 1 through 4,294,967,295. For example, a high-water mark of `0xFFFFFF00` leaves 255 IDs. Commit the shorter final block through `0xFFFFFFFF`. A live sender can allocate that last ID once. A cold restart with that high-water mark skips the entire unused tail and has no IDs left.
+
+Request user-approved replacement pairing when reserving the final block. Once no new ID can be allocated, signal exhaustion locally and stop originating new encrypted messages for that pairing. A terminal unable to allocate a State ID must reject a new remote write before changing its outputs. The hub must remain silent on checks it cannot answer, preserving the active membership. Exhaustion never justifies a signed absence. A pending attempt can still complete within its original deadline under the [retry rules](#sequence-allocation-and-replay).
+
+Resume with a fresh pairing ID and root through [replacement enrollment](#failures-retries-and-replacement). Discard old pending work and reset the stream cursors and `ack_id` together under the new keys. Preserve the actuator target. Reject old frames under the new enrollment. Never reset a counter in place.
 
 ### Restoring a checkpoint
 
@@ -827,7 +919,7 @@ A restored payload requires an independently retained current record against whi
 
 | Actor or failure | Damage and boundary |
 | --- | --- |
-| Observer without credentials | Sees radio addresses, timing, message kinds and clear identifiers. Packet length is constant across relay values for each kind. Header or ciphertext alterations fail outer verification. Recorded intact frames can still consume airtime and be forwarded again after caches expire. Endpoint sequence checks suppress stale operations, and verifying the saved check digest suppresses stale membership replies. |
+| Observer without credentials | Sees radio addresses, timing, message kinds and clear identifiers. Frame size reveals a [range of payload lengths](#frame-sizes-and-padding) and can suggest a role. Discovery discloses the role. Header or ciphertext alterations fail outer verification. Recorded intact frames can still consume airtime and be forwarded again after caches expire. Endpoint sequence checks suppress stale operations, and verifying the saved check digest suppresses stale membership replies. |
 | Rogue enrolled device or compromised repeater | Knows the forwarding key and can produce an outer tag. Changing an end-to-end field or protected payload still fails at the endpoint. Hop count expresses a limit on honest forwarding. A dishonest forwarder can misstate it, drop or delay traffic, exhaust queue or signature budgets, or disrupt coverage. Local rate limits bound honest work, not the radio medium. |
 | Delayed genuine Command | A duplicate never reapplies a write with intact replay state. A previously unseen Command can still act after the hub's deadline until the terminal processes a newer Command. Applications needing actuator-side expiry require a separate freshness policy. |
 | Bogus membership rejection | A group member can solicit limited signed statements about absent IDs. It cannot turn one into a rejection of a different pairing or fresh check. A terminal never forgets a pairing on the strength of the forwarding MAC or silence. The active/absent distinction can disclose membership to an enrolled observer. |
