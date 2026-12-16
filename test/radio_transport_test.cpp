@@ -27,6 +27,38 @@ TEST(SecureTransport, PeerLifetime) {
   EXPECT_TRUE(transport.idle());
   EXPECT_TRUE(esp_now_is_peer_exist(raw));
 }
+
+// Verifies accepted packets wake the application after enqueue, and only the
+// last send completion wakes it, even on a failed delivery.
+TEST(SecureTransport, WakeOnReceiveAndDrain) {
+  radio::EspNowLink link;
+  static unsigned wakes;
+  wakes = 0;
+  ASSERT_TRUE(link.begin([] {
+    EXPECT_TRUE(Transport().idle());
+    ++wakes;
+  }));
+  const auto dest = roo_io::MacAddress::Broadcast();
+  uint8_t bytes[44] = {};
+  Transport().onDataRecv(dest, bytes, sizeof(bytes), dest, 0);
+  EXPECT_EQ(wakes, 0u);
+  Transport().onDataRecv(dest, bytes, sizeof(bytes), dest, link.first());
+  EXPECT_EQ(wakes, 1u);
+  radio::EspNowLink::Received packet;
+  EXPECT_TRUE(link.receive(packet));
+  // Deliver completions manually so both sends stay pending on the emulator.
+  ASSERT_EQ(esp_now_unregister_send_cb(), ESP_OK);
+  ASSERT_TRUE(Transport().sendOnceAsync(dest, bytes, sizeof(bytes)));
+  ASSERT_TRUE(Transport().sendOnceAsync(dest, bytes, sizeof(bytes)));
+  Transport().ackSent(dest, true);
+  EXPECT_EQ(wakes, 1u);
+  Transport().ackSent(dest, false);
+  EXPECT_EQ(wakes, 2u);
+  SetReceiverFn({});
+  End();
+}
+
+// Verifies the bounded queue preserves packet order and physical metadata.
 TEST(SecureTransport, BoundedQueuePreservesPhysicalMetadata) {
   radio::EspNowLink link;
   ASSERT_TRUE(link.begin());

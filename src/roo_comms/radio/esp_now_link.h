@@ -4,13 +4,14 @@
 namespace roo_comms {
 namespace radio {
 /// Owns the global long-range ESP-NOW receiver for a secure station.
-/// Keep alive for the lifetime of the radio. Call service from the application
-/// loop.
+/// Keep alive for the lifetime of the radio. Call service on the station task.
 class EspNowLink final : public Link {
  public:
   /// Initializes long-range station mode and reads the regulatory channel
-  /// range.
-  bool begin();
+  /// range. The optional callback runs on the Wi-Fi task for accepted packets
+  /// and when the asynchronous transmit queue drains. Only wake the station
+  /// task here. It must also run service() at Station::nextPoll().
+  bool begin(void (*wake)() = nullptr);
   struct Received {
     Address source;
     Address dest;

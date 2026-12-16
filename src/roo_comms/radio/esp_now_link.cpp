@@ -8,7 +8,7 @@
 #include "roo_comms/transport/esp_now_transport.h"
 namespace roo_comms {
 namespace radio {
-bool EspNowLink::begin() {
+bool EspNowLink::begin(void (*wake)()) {
   Begin(kLongRangeMode);
   wifi_country_t country{};
   if (esp_wifi_get_mac(WIFI_IF_STA, own_.data()) != ESP_OK ||
@@ -19,19 +19,23 @@ bool EspNowLink::begin() {
   }
   first_ = country.schan;
   count_ = country.nchan;
-  SetReceiverFn([this](const Source& from, const void* bytes, size_t size) {
-    if (size < 28 || size > 250 || from.channel == 0) return;
-    roo::lock_guard<roo::mutex> lock(mutex_);
-    if (queued_ == 8) return;
-    Received& q = queue_[(head_ + queued_) % 8];
-    from.addr.writeTo(q.source.data());
-    from.destination.writeTo(q.dest.data());
-    q.channel = from.channel;
-    q.packet.size = size;
-    std::copy_n(static_cast<const uint8_t*>(bytes), size,
-                q.packet.bytes.begin());
-    ++queued_;
-  });
+  Transport().setAsyncIdleFn(wake);
+  SetReceiverFn(
+      [this, wake](const Source& from, const void* bytes, size_t size) {
+        if (size < 28 || size > 250 || from.channel == 0) return;
+        roo::unique_lock<roo::mutex> lock(mutex_);
+        if (queued_ == 8) return;
+        Received& q = queue_[(head_ + queued_) % 8];
+        from.addr.writeTo(q.source.data());
+        from.destination.writeTo(q.dest.data());
+        q.channel = from.channel;
+        q.packet.size = size;
+        std::copy_n(static_cast<const uint8_t*>(bytes), size,
+                    q.packet.bytes.begin());
+        ++queued_;
+        lock.unlock();
+        if (wake != nullptr) wake();
+      });
   return true;
 }
 bool EspNowLink::tune(uint8_t ch) {

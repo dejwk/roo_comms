@@ -67,6 +67,10 @@ class EspNowTransport {
   /// True once all enqueued frames have received a local radio completion.
   bool idle();
 
+  /// Called on the Wi-Fi task when an asynchronous send completion leaves
+  /// the transport idle. Pass nullptr to disable notifications.
+  void setAsyncIdleFn(void (*fn)());
+
   /// Broadcasts a message without waiting for delivery.
   void broadcastAsync(const void* data, size_t len);
 
@@ -119,6 +123,7 @@ class EspNowTransport {
   ReceiverFn receiver_fn_;
   friend class EspNowPeer;
   roo::mutex pending_send_mutex_;
+  void (*async_idle_fn_)() = nullptr;
   roo::condition_variable pending_emptied_;
 
   // Map of pending outboxes (unacknowledged requests).

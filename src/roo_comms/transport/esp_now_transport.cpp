@@ -20,7 +20,10 @@ void EspNowTransport::begin(Mode mode) {
   ESP_ERROR_CHECK(esp_now_init());
 }
 
-void EspNowTransport::end() { esp_now_deinit(); }
+void EspNowTransport::end() {
+  esp_now_deinit();
+  setAsyncIdleFn(nullptr);
+}
 
 void EspNowTransport::setReceiverFn(ReceiverFn receiver_fn) {
   receiver_fn_ = std::move(receiver_fn);
@@ -75,6 +78,11 @@ bool EspNowTransport::sendOnceAsync(const roo_io::MacAddress& addr,
 bool EspNowTransport::idle() {
   roo::lock_guard<roo::mutex> lock(pending_send_mutex_);
   return pending_.empty();
+}
+
+void EspNowTransport::setAsyncIdleFn(void (*fn)()) {
+  roo::lock_guard<roo::mutex> lock(pending_send_mutex_);
+  async_idle_fn_ = fn;
 }
 
 void EspNowTransport::broadcastAsync(const void* data, size_t len) {
@@ -232,7 +240,7 @@ bool EspNowTransport::sendAsyncImpl(const roo_io::MacAddress& addr,
 void EspNowTransport::ackSent(const roo_io::MacAddress& addr, bool success) {
   MLOG(roo_esp_now_transport)
       << "Delivery status for " << addr << ": " << success;
-  roo::lock_guard<roo::mutex> lock(pending_send_mutex_);
+  roo::unique_lock<roo::mutex> lock(pending_send_mutex_);
   Outbox& pending = pending_[addr];
   CHECK_GT(pending.count, 0);
   if (--pending.count == 0) {
@@ -254,7 +262,12 @@ void EspNowTransport::ackSent(const roo_io::MacAddress& addr, bool success) {
     }
     pending_emptied_.notify_all();
     MLOG(roo_esp_now_transport) << "No more calls pending for " << addr;
-  };
+    if (pending_.empty() && async_idle_fn_ != nullptr) {
+      auto notify = async_idle_fn_;
+      lock.unlock();
+      notify();
+    }
+  }
 }
 
 void EspNowTransport::onDataRecv(const roo_io::MacAddress& addr,
