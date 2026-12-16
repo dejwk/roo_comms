@@ -104,7 +104,7 @@ void setup() {
   descriptor.mutable_sensor()->set_temperature_probe_count(1);
   descriptor.mutable_sensor()->set_has_aht20(true);
   descriptor.mutable_sensor()->set_has_bmp280(true);
-  if (!device.begin()) return;
+  if (!device.begin(descriptor)) return;
   pairing.listen(device, descriptor);
   console.start();
   Serial.printf("Station MAC: %02X:%02X:%02X:%02X:%02X:%02X\n",

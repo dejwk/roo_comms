@@ -20,8 +20,9 @@ struct BenchLink : EspNowLink {
   using EspNowLink::EspNowLink;
   void onFrame(uint64_t now, const Received& r) override {
     // Ignore the direct copy at the two endpoints on a forced relay path.
-    if (via && r.packet.bytes[1] == 0xc1 && (r.packet.bytes[2] & 15) == 0)
+    if (via && r.packet.bytes[1] == 0xc1 && (r.packet.bytes[2] & 15) == 0) {
       return;
+    }
     received(now, utc, r.source, r.dest, r.channel, r.packet);
   }
 
@@ -71,13 +72,22 @@ struct CountingStore : Blobs {
 } counters;
 Registry members(counters);
 PairingStore store(counters);
-RTC_DATA_ATTR SleepSchedule retained{};
-RTC_DATA_ATTR int64_t sleep_start_us = 0;
-RTC_DATA_ATTR unsigned wakes_left = 0;
+// Only the physical bench retains these between deep-sleep boots.
+struct Retained {
+  SleepSchedule schedule{};
+  int64_t sleep_start_us = 0;
+  unsigned wakes_left = 0;
+};
+
+#ifndef ROO_TESTING
+RTC_DATA_ATTR
+#endif
+Retained memory{};
+
 bool sleep_run = false;
 bool sleep_sent = false;
 uint64_t sent_at = 0;
-int64_t wallUs() {
+int64_t WallUs() {
   timeval t{};
   gettimeofday(&t, nullptr);
   return int64_t(t.tv_sec) * 1000000 + t.tv_usec;
@@ -95,7 +105,7 @@ uint64_t next_ms = 0;
 char line[64];
 unsigned pos = 0;
 
-State sample() {
+State Sample() {
   State d;
   auto* s = d.mutable_sensor();
   s->add_probe_temperatures_celsius(20);
@@ -132,18 +142,18 @@ bool Derivations() {
   return true;
 }
 
-bool command(char* cmd, uint64_t now) {
+bool RunCommand(char* cmd, uint64_t now) {
   if (strcmp(cmd, "derive") == 0) return Derivations();
-  if (!strcmp(cmd, "hub") || !strcmp(cmd, "sensor") ||
-      !strcmp(cmd, "repeater")) {
-    bool hub = !strcmp(cmd, "hub");
+  if (strcmp(cmd, "hub") == 0 || strcmp(cmd, "sensor") == 0 ||
+      strcmp(cmd, "repeater") == 0) {
+    bool hub = strcmp(cmd, "hub") == 0;
     auto r = hub ? members.load(StorageSource::CurrentInstallation)
                  : store.load(StorageSource::CurrentInstallation);
     if (r != Read::Ok && !(hub && r == Read::Missing && members.createHub(3))) {
       return false;
     }
     role = {};
-    if (!strcmp(cmd, "repeater")) {
+    if (strcmp(cmd, "repeater") == 0) {
       role.mutable_repeater();
     } else {
       role.mutable_sensor()->set_temperature_probe_count(1);
@@ -167,56 +177,59 @@ bool command(char* cmd, uint64_t now) {
       }
       station = terminal.get();
     }
-    return station->begin();
+    return hub ? controller->begin() : terminal->begin(role);
   }
   if (station == nullptr) return false;
-  if (!strcmp(cmd, "sleep-run")) {
+  if (strcmp(cmd, "sleep-run") == 0) {
     if (terminal == nullptr || terminal->endpoint() == nullptr) return false;
-    wakes_left = 14;
+    memory.wakes_left = 14;
     sleep_run = true;
     sleep_sent = false;
     return true;
   }
-  if (!strcmp(cmd, "open"))
+  if (strcmp(cmd, "open") == 0) {
     return controller != nullptr && controller->openPairing();
-  if (!strncmp(cmd, "join ", 5)) {
+  }
+  if (strncmp(cmd, "join ", 5) == 0) {
     return terminal != nullptr &&
            terminal->openPairing(role, cmd + 5, strlen(cmd + 5));
   }
-  if (!strncmp(cmd, "approve ", 8)) {
+  if (strncmp(cmd, "approve ", 8) == 0) {
     return controller != nullptr &&
            controller->approve(events.selection, cmd + 8, strlen(cmd + 8),
                                true);
   }
-  if (!strcmp(cmd, "via") || !strcmp(cmd, "direct")) {
-    via = !strcmp(cmd, "via");
+  if (strcmp(cmd, "via") == 0 || strcmp(cmd, "direct") == 0) {
+    via = strcmp(cmd, "via") == 0;
     return true;
   }
-  if (!strcmp(cmd, "stats")) {
+  if (strcmp(cmd, "stats") == 0) {
     Serial.printf("STATS,%u,%u\n", events.delivered, bench_link.transmissions);
     return true;
   }
-  if (!strcmp(cmd, "advance")) {
+  if (strcmp(cmd, "advance") == 0) {
     utc += 91ULL * 86400000;
     return true;
   }
-  if (!strcmp(cmd, "generation")) {
+  if (strcmp(cmd, "generation") == 0) {
     auto* ep = terminal == nullptr ? nullptr : terminal->endpoint();
     if (ep == nullptr) return false;
     Serial.printf("GEN,%lu,%u\n", static_cast<unsigned long>(ep->generation()),
                   unsigned(ep->rotationStatus()));
     return true;
   }
-  if (!strcmp(cmd, "reset"))
+  if (strcmp(cmd, "reset") == 0) {
     return controller != nullptr && controller->reset();
-  if (!strcmp(cmd, "probe")) return terminal != nullptr && terminal->probe();
-  if (!strcmp(cmd, "state")) {
+  }
+  if (strcmp(cmd, "probe") == 0)
+    return terminal != nullptr && terminal->probe();
+  if (strcmp(cmd, "state") == 0) {
     auto* ep = terminal == nullptr ? nullptr : terminal->endpoint();
     if (ep == nullptr) return false;
     Serial.printf("STATE,%u\n", unsigned(ep->status()));
     return true;
   }
-  if (!strncmp(cmd, "run ", 4) && remaining == 0 && !measuring) {
+  if (strncmp(cmd, "run ", 4) == 0 && remaining == 0 && !measuring) {
     remaining = strtoul(cmd + 4, nullptr, 10);
     next_ms = now;
     return remaining > 0;
@@ -230,17 +243,17 @@ void setup() {
     Serial.println("RADIO_ERROR");
     return;
   }
-  if (IsTimerWake() && wakes_left > 0) {
+  if (IsTimerWake() && memory.wakes_left > 0) {
     char name[] = "sensor";
     uint64_t now = esp_timer_get_time() / 1000;
-    if (command(name, now)) {
-      auto elapsed = wallUs() - sleep_start_us;
-      if (elapsed >= 0) terminal->resumeChecks(elapsed / 1000, retained);
+    if (RunCommand(name, now)) {
+      auto elapsed = WallUs() - memory.sleep_start_us;
+      if (elapsed >= 0) terminal->resumeChecks(elapsed / 1000, memory.schedule);
       sleep_run = true;
     }
   } else {
-    retained = {};
-    wakes_left = 0;
+    memory.schedule = {};
+    memory.wakes_left = 0;
   }
   Serial.println("READY");
 }
@@ -251,7 +264,7 @@ void loop() {
     char c = Serial.read();
     if (c == '\n') {
       line[pos] = 0;
-      Serial.println(command(line, now) ? "OK" : "ERR");
+      Serial.println(RunCommand(line, now) ? "OK" : "ERR");
       memset(line, 0, sizeof(line));
       pos = 0;
     } else if (pos + 1 < sizeof(line) && c != '\r') {
@@ -267,23 +280,23 @@ void loop() {
         sleep_sent =
             terminal != nullptr &&
             terminal->publishState(
-                sample(), wakes_left == 14 ? Check::Now : Check::IfDue);
+                Sample(), memory.wakes_left == 14 ? Check::Now : Check::IfDue);
         if (!sleep_sent) {
           Serial.println("SLEEP_ERROR");
           sleep_run = false;
         }
       } else if (now - sent_at >= 50 && ep->status() != RadioStatus::Pending) {
-        Serial.printf("WAKE,%u,%lu,%u,%u,%u\n", wakes_left,
+        Serial.printf("WAKE,%u,%lu,%u,%u,%u\n", memory.wakes_left,
                       (unsigned long)ep->sleepSchedule(now).cursor,
                       bench_link.last_checked, counters.saves,
                       unsigned(ep->status()));
-        if (--wakes_left == 0) {
+        if (--memory.wakes_left == 0) {
           sleep_run = false;
           Serial.println("SLEEP_DONE");
         } else {
-          retained = ep->sleepSchedule(now);
+          memory.schedule = ep->sleepSchedule(now);
           Serial.flush();
-          sleep_start_us = wallUs();
+          memory.sleep_start_us = WallUs();
           esp_sleep_enable_timer_wakeup(5000000);
           esp_deep_sleep_start();
         }
@@ -300,7 +313,7 @@ void loop() {
       start_ms = now;
       next_ms = now + 120;
       measuring =
-          terminal != nullptr && terminal->publishState(sample(), Check::Now);
+          terminal != nullptr && terminal->publishState(Sample(), Check::Now);
       if (!measuring) {
         Serial.println("ROW,5,0");
         if (remaining == 0) Serial.println("DONE");

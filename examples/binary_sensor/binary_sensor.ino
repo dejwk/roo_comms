@@ -70,7 +70,7 @@ void setup() {
       store.load(StorageSource::CurrentInstallation) != Read::Ok) {
     return;
   }
-  if (!device.begin()) return;
+  if (!device.begin(role)) return;
   pairing.listen(device, role);
   attachInterrupt(digitalPinToInterrupt(kInput), InputChanged, CHANGE);
   refresh.scheduleNow();
