@@ -19,10 +19,25 @@ enum class DeviceState { Startup, Unpaired, Pairing, Ready, Error };
 /// proves hub reception. Interrupted means pairing changed during a report.
 enum class ReportResult { Sent, Confirmed, Unconfirmed, Failed, Interrupted };
 
-/// Scheduler-driven secure ESP-NOW sensor. Keep one instance alive for the
+/// Scheduler-driven secure ESP-NOW terminal. Keep one instance alive for the
 /// lifetime of the radio. Call application methods on the scheduler task.
 class PairableDevice final : private TerminalEvents {
  public:
+  /// Optional device behavior. Actuators always keep the radio on.
+  struct Options {
+    /// Supplies output control and measurements. Must outlive this device.
+    TerminalEvents* events = nullptr;
+
+    /// Include the common power sample in each report.
+    bool reports_power = false;
+
+    /// Keep a sensor listening and check membership between reports.
+    bool always_on = false;
+
+    /// Zero disables periodic membership checks.
+    uint32_t check_interval_ms = kDefaultCheckIntervalMs;
+  };
+
   /// Place in trusted RTC memory. Never restore this from a backup.
   struct Memory {
     PairingMemory pairing{};
@@ -46,6 +61,18 @@ class PairableDevice final : private TerminalEvents {
              std::function<void(DeviceState)> on_state,
              uint32_t check_interval_ms = kDefaultCheckIntervalMs);
 
+  /// Starts a sensor or powered device with hardware callbacks. For actuators
+  /// provide an events object implementing apply() before starting the radio.
+  void begin(const Descriptor& descriptor,
+             std::function<void(DeviceState)> on_state, Options options);
+
+  /// Forgets this installation on the scheduler task, preserving the PIN.
+  /// Interrupts a pending report. Remove the hub entry separately.
+  bool forget();
+
+  /// Persists and applies a local actuator change, then publishes its state.
+  bool setLocalOutputs(uint32_t outputs, Check check = Check::IfDue);
+
   /// Returns the last state delivered to the application.
   DeviceState state() const { return state_; }
 
@@ -58,9 +85,10 @@ class PairableDevice final : private TerminalEvents {
                     std::function<void(ReportResult)> done,
                     Check check = Check::IfDue, uint16_t budget_ms = 550);
 
-  /// Sleeps until @p duration elapses or the pairing button changes. Call
-  /// after completion or startup failure. A short tap resumes the original
-  /// sleep interval. Returns false if busy or unable to arm the wake sources.
+  /// For sleeping sensors only. Sleeps until @p duration elapses or the pairing
+  /// button changes. Call after completion or startup failure. A short tap
+  /// resumes the original sleep interval. Returns false if busy or unable to
+  /// arm the wake sources.
   bool sleepFor(roo_time::Duration duration);
 
  private:
@@ -69,15 +97,16 @@ class PairableDevice final : private TerminalEvents {
   void serviceBeforeRadio();
   void serviceReport(uint64_t now, bool holding);
   bool startRadio();
-  void enrolled(const Address&) override;
-  void statusChanged(Status) override { wake(); }
-  void pairingChanged(bool) override { wake(); }
-  void transmitDrained() override {
-    if (done_ != nullptr) {
-      drained_ = true;
-      wake();
-    }
-  }
+  PowerState powerState() override;
+  void plugMeasurements(roo::comms::SmartPlugState& sample) override;
+  void customMeasurements(roo::comms::CustomState& sample) override;
+  void hubTime(uint64_t utc, uint64_t now, uint64_t elapsed) override;
+  bool apply(uint32_t outputs) override;
+  void enrolled(const Address& device) override;
+  void unpaired() override;
+  void statusChanged(Status status) override;
+  void pairingChanged(bool active) override;
+  void transmitDrained() override;
   void transition(DeviceState state);
   void finish(ReportResult result);
   void armTimer();
@@ -89,7 +118,8 @@ class PairableDevice final : private TerminalEvents {
   EspNowLink link_;
   std::unique_ptr<TerminalStation> station_;
   const Descriptor* descriptor_ = nullptr;
-  uint32_t check_interval_ms_ = kDefaultCheckIntervalMs;
+  Options options_{};
+  uint8_t flags_ = 0;
   DeviceState state_ = DeviceState::Startup;
   std::function<void(DeviceState)> on_state_;
   std::function<void(ReportResult)> done_;

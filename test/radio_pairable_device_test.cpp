@@ -42,10 +42,11 @@ struct Sensor : ::testing::Test {
     descriptor.mutable_sensor()->set_temperature_probe_count(1);
   }
 
-  void enroll() {
+  void enroll(uint8_t flags = 0) {
     PairingStore store(storage);
     ASSERT_EQ(store.load(StorageSource::CurrentInstallation), Read::Ok);
     Pairing entry;
+    entry.capabilities = flags;
     ASSERT_EQ(esp_wifi_get_mac(WIFI_IF_STA, entry.device.data()), ESP_OK);
     entry.channel = 1;
     size_t size;
@@ -55,6 +56,61 @@ struct Sensor : ::testing::Test {
     ASSERT_TRUE(store.install(entry));
   }
 };
+
+// Verifies an always-on actuator reconciles before Ready, reports power,
+// persists a local change and ceases operation after local removal.
+TEST_F(Sensor, PoweredActuator) {
+  descriptor.mutable_relay()->set_port_count(2);
+  enroll(kPower | kActuator);
+  struct Hardware : TerminalEvents {
+    uint32_t outputs = 99;
+    int samples = 0;
+    bool removed = false;
+    bool apply(uint32_t value) override {
+      outputs = value;
+      return true;
+    }
+    PowerState powerState() override {
+      ++samples;
+      return {true, false};
+    }
+    void unpaired() override { removed = true; }
+  } hardware;
+  PairableDevice::Options options;
+  options.events = &hardware;
+  options.reports_power = true;
+  options.check_interval_ms = 0;
+  device.begin(descriptor, {}, options);
+  scheduler.executeEligibleTasks();
+  ASSERT_EQ(device.state(), DeviceState::Ready);
+  EXPECT_EQ(hardware.outputs, 0u);
+  EXPECT_FALSE(device.sleepFor(roo_time::Seconds(1)));
+  ASSERT_TRUE(device.setLocalOutputs(2));
+  EXPECT_EQ(hardware.outputs, 2u);
+  EXPECT_EQ(hardware.samples, 1);
+  PairingStore copy(storage);
+  ASSERT_EQ(copy.load(StorageSource::CurrentInstallation), Read::Ok);
+  EXPECT_EQ(copy.journal().outputs, 2u);
+  ASSERT_TRUE(device.forget());
+  EXPECT_TRUE(hardware.removed);
+  EXPECT_FALSE(device.setLocalOutputs(1));
+  scheduler.executeEligibleTasks();
+  EXPECT_EQ(device.state(), DeviceState::Unpaired);
+  EXPECT_EQ(scheduler.getNearestExecutionTime(), roo_time::Uptime::Max());
+}
+
+// Verifies local removal can complete without starting the radio.
+TEST_F(Sensor, ForgetBeforeRadio) {
+  enroll();
+  device.begin(descriptor, {});
+  scheduler.executeEligibleTasks();
+  ASSERT_EQ(device.state(), DeviceState::Ready);
+  ASSERT_TRUE(device.forget());
+  scheduler.executeEligibleTasks();
+  EXPECT_EQ(device.state(), DeviceState::Unpaired);
+  EXPECT_EQ(indicators.unpaired, 1);
+  EXPECT_FALSE(device.publishState({}, [](ReportResult) { FAIL(); }));
+}
 
 // Verifies startup notifies once and leaves an unpaired device idle.
 TEST_F(Sensor, Unpaired) {

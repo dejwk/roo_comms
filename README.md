@@ -51,6 +51,10 @@ For a sleeping sensor, use `roo_comms::radio::PairableDevice` from `roo_comms/ra
 
 Keep a `PairableDevice::Memory` in trusted RTC memory. Pass the descriptor and a state callback to `device.begin()`, then run `scheduler.run()`. Measure on `DeviceState::Ready` and call `device.publishState(reading, done)`. Wait for the completion callback before calling `device.sleepFor()`. On `ReportResult::Interrupted`, let the next state transition handle pairing or recovery. See the [sleeping sensor](examples/sleeping_sensor/sleeping_sensor.ino) for a complete sketch.
 
+For a [relay](examples/relay_device/relay_device.ino) or [smart plug](examples/smart_plug/smart_plug.ino), pass `PairableDevice::Options` as the third argument to `begin()`. Set `events` to a long-lived `TerminalEvents` implementing `apply()`. The device keeps the radio on, reconciles saved outputs and checks membership between reports. Use `setLocalOutputs()` for local controls. Sensors can also opt into `always_on`. Set `reports_power` and implement `powerState()` to add supply information at enrollment.
+
+To forget a network, hold the button for two seconds to open pairing, release it, then hold again for five seconds. A shorter second press cancels pairing and keeps the previous enrollment. Calling `forget()` also preserves the PIN. Remove the old entry separately at the hub.
+
 For low-level applications, choose a role from `roo_comms::radio`. The abstract `Station` handles common framing, channel validation and event dispatch. Give a terminal or repeater a `PairingStore` for its one local enrollment. Only a hub needs a `Registry` with its recovery identity and member catalog. Both stores use `load(StorageSource::CurrentInstallation)` for the original installation and retain the v1 records. Use `StorageSource::RestoredOrUnknown` to disable traffic when the records may have been rolled back.
 
 | Role header under `roo_comms/radio/` | Station | Callbacks |

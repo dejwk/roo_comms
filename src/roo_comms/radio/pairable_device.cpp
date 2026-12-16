@@ -46,10 +46,23 @@ PairableDevice::PairableDevice(roo_scheduler::SchedulingService& scheduler,
 void PairableDevice::begin(const Descriptor& descriptor,
                            std::function<void(DeviceState)> on_state,
                            uint32_t check_interval_ms) {
+  Options options;
+  options.check_interval_ms = check_interval_ms;
+  begin(descriptor, std::move(on_state), options);
+}
+
+void PairableDevice::begin(const Descriptor& descriptor,
+                           std::function<void(DeviceState)> on_state,
+                           Options options) {
   if (descriptor_ != nullptr) return;
   descriptor_ = &descriptor;
   on_state_ = std::move(on_state);
-  check_interval_ms_ = check_interval_ms;
+  options_ = options;
+  flags_ = options.reports_power ? kPower : 0;
+  if (OutputCount(descriptor) != 0) {
+    flags_ |= kActuator;
+    options_.always_on = true;
+  }
   button_wake_ = esp_reset_reason() == ESP_RST_DEEPSLEEP && !IsTimerWake();
   if (!IsTimerWake()) memory_.schedule = {};
   pairing_.begin(storage_);
@@ -77,7 +90,73 @@ void PairableDevice::transition(DeviceState state) {
   if (on_state_ != nullptr) on_state_(state);
 }
 
-void PairableDevice::enrolled(const Address&) {
+bool PairableDevice::forget() {
+  if (!store_.ready()) return false;
+  const bool paired = store_.current() != nullptr;
+  const bool ok = station_ == nullptr ? store_.forget() : station_->forget();
+  if (ok && paired && station_ == nullptr) unpaired();
+  if (!ok) {
+    transition(DeviceState::Error);
+  } else {
+    transition(DeviceState::Unpaired);
+  }
+  armTimer();
+  return ok;
+}
+
+bool PairableDevice::setLocalOutputs(uint32_t outputs, Check check) {
+  return state_ == DeviceState::Ready && (flags_ & kActuator) != 0 &&
+         station_ != nullptr && station_->setLocalOutputs(outputs, check);
+}
+
+PowerState PairableDevice::powerState() {
+  return options_.events == nullptr ? PowerState{}
+                                    : options_.events->powerState();
+}
+
+void PairableDevice::plugMeasurements(roo::comms::SmartPlugState& sample) {
+  if (options_.events != nullptr) options_.events->plugMeasurements(sample);
+}
+
+void PairableDevice::customMeasurements(roo::comms::CustomState& sample) {
+  if (options_.events != nullptr) options_.events->customMeasurements(sample);
+}
+
+void PairableDevice::hubTime(uint64_t utc, uint64_t now, uint64_t elapsed) {
+  if (options_.events != nullptr) options_.events->hubTime(utc, now, elapsed);
+}
+
+bool PairableDevice::apply(uint32_t outputs) {
+  return options_.events != nullptr && options_.events->apply(outputs);
+}
+
+void PairableDevice::statusChanged(Status status) {
+  if (options_.events != nullptr) options_.events->statusChanged(status);
+  wake();
+}
+
+void PairableDevice::pairingChanged(bool active) {
+  if (options_.events != nullptr) options_.events->pairingChanged(active);
+  wake();
+}
+
+void PairableDevice::transmitDrained() {
+  if (options_.events != nullptr) options_.events->transmitDrained();
+  if (done_ != nullptr) {
+    drained_ = true;
+    wake();
+  }
+}
+
+void PairableDevice::unpaired() {
+  memory_.schedule = {};
+  paired_until_ = 0;
+  if (options_.events != nullptr) options_.events->unpaired();
+  wake();
+}
+
+void PairableDevice::enrolled(const Address& device) {
+  if (options_.events != nullptr) options_.events->enrolled(device);
   if (signaler_ == nullptr) return;
   signaler_->signalPaired();
   paired_until_ = NowMs() + signaler_->pairedDuration().inMillis();
@@ -88,7 +167,7 @@ bool PairableDevice::startRadio() {
   if (!link_.begin()) return false;
   auto station = std::make_unique<TerminalStation>(
       store_, link_, static_cast<TerminalEvents&>(*this),
-      TerminalOptions{check_interval_ms_});
+      TerminalOptions{options_.check_interval_ms, options_.always_on});
   if (!station->begin()) return false;
   if (IsTimerWake()) {
     const int64_t elapsed = WallUs() - memory_.sleep_start_us;
@@ -103,6 +182,10 @@ bool PairableDevice::startRadio() {
 
 // Keep Wi-Fi off while waiting for a hold, initial pairing or a fresh sample.
 void PairableDevice::serviceBeforeRadio() {
+  if ((flags_ & kActuator) != 0 && options_.events == nullptr) {
+    transition(DeviceState::Error);
+    return;
+  }
   if (pairing_.holding()) return;
   const bool request = pairing_.requested_;
   if (button_wake_) {
@@ -121,7 +204,7 @@ void PairableDevice::serviceBeforeRadio() {
     transition(DeviceState::Error);
     return;
   }
-  if (request) {
+  if (request || options_.always_on) {
     if (!startRadio()) transition(DeviceState::Error);
     return;
   }
@@ -135,7 +218,7 @@ void PairableDevice::service() {
   pairing_.sample(station_.get());
   if (station_ == nullptr) serviceBeforeRadio();
   if (station_ != nullptr) {
-    if (pairing_.requested_) pairing_.open(*station_, *descriptor_);
+    if (pairing_.requested_) pairing_.open(*station_, *descriptor_, flags_);
     const bool holding = pairing_.holding();
     const Endpoint* endpoint = station_->endpoint();
     const uint64_t now = NowMs();
@@ -249,7 +332,7 @@ void PairableDevice::finish(ReportResult result) {
 }
 
 bool PairableDevice::sleepFor(roo_time::Duration duration) {
-  if (duration.inMicros() <= 0 || done_ != nullptr ||
+  if (options_.always_on || duration.inMicros() <= 0 || done_ != nullptr ||
       state_ == DeviceState::Pairing ||
       (state_ != DeviceState::Error && pairing_.holding()) ||
       !pairing_.armWake() ||
