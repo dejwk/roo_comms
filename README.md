@@ -9,7 +9,9 @@ roo_comms connects sleeping sensors, relay actuators and a home automation hub o
 
 For new pairings, update both peers to the [100-iteration PIN derivation](docs/secure_radio_protocol.md#key-derivation-and-confirmation). A peer using the earlier 10,000-iteration build cannot confirm a new pairing with this build. Existing pairings and printed PINs remain valid.
 
-Use the `roo_comms::radio::Station` API and the ESP32 Arduino SDK with Mbed TLS 3.x, libsodium and ESP-NOW receive metadata. The examples build with Arduino-ESP32 3.3.7. Host tests use OpenSSL and the Bazel-pinned Mbed TLS dependency.
+Use `roo_comms::radio::Station` with Arduino-ESP32 3.3.x or 4.0.0, libsodium and ESP-NOW receive metadata. The radio selects the Mbed TLS 3 AES and PBKDF2 APIs on 3.3.x and PSA Crypto on 4.0.0. Both use the same v1 frames, PIN derivation and stored credentials. SPAKE2 still needs the P-256 point operations exposed by the ESP-IDF Mbed TLS port.
+
+The ESP32-C3 sensor firmware builds with PioArduino `55.03.313` (Arduino-ESP32 3.3.13) and `61.04.00` (4.0.0). Host tests compare PSA ciphertext and sequence masks with OpenSSL and check all 48 PIN derivation bytes against Mbed TLS 3. Mixed-version over-the-air testing remains outstanding.
 
 1. Flash [relay_controller](examples/relay_controller/relay_controller.ino) to the hub. On first boot it creates an installation identity in NVS. On its 115200-baud serial console, enter `open`.
 2. Each terminal and repeater generates a random six-digit pairing key on first boot and stores the exact digits with its MAC in NVS. Set `ROO_COMMS_PIN_DIGITS` for newly provisioned boards and `ROO_COMMS_HUB_MIN_PIN_DIGITS` for admission. Both default to six and accept 4 through 10. Changing the default preserves existing keys. Use the local recovery procedure below to label the board.
