@@ -187,6 +187,12 @@ class Endpoint {
   /// Reports the current or most recently completed operation.
   Status status() const { return status_; }
 
+  /// True while the terminal owes an immediate probe or awaits its receipt.
+  bool probePending(uint64_t now) const {
+    if (status_ == Status::Pending) return pending_ == Kind::MembershipProbe;
+    return maintenance() && nextPoll() <= now;
+  }
+
   /// Monotonic time of the last positive membership check in this boot.
   uint64_t recognizedAt() const { return recognized_at_; }
 

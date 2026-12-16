@@ -4,6 +4,7 @@
 
 #include "radio_test_blobs.h"
 #include "roo_comms/radio/pairable_device.h"
+#include "roo_comms/transport/esp_now_transport.h"
 #include "roo_threads/thread.h"
 
 namespace roo_comms {
@@ -226,6 +227,69 @@ TEST_F(Sensor, ChangedPowerCapability) {
   scheduler.executeEligibleTasks();
   EXPECT_EQ(device.state(), DeviceState::Incompatible);
   EXPECT_FALSE(device.publishState({}, [](ReportResult) { FAIL(); }));
+}
+
+// Verifies an unchecked state cannot end the wake before a due rotation
+// probe or inherit the result of that probe.
+TEST_F(Sensor, ConfirmationOnWake) {
+  enroll();
+  PairingStore boot(storage);
+  ASSERT_EQ(boot.load(StorageSource::CurrentInstallation), Read::Ok);
+  Journal j = boot.journal();
+  j.generation = 1;
+  j.confirming = 1;
+  ASSERT_TRUE(boot.save(boot.current()->credentials.member.id, j));
+  struct Events : TerminalEvents {
+    Status status = Status::Idle;
+    void statusChanged(Status s) override { status = s; }
+  } events;
+  PairableDevice::Options options;
+  options.events = &events;
+  device.begin(descriptor, {}, options);
+  scheduler.executeEligibleTasks();
+  State sample;
+  sample.mutable_sensor()->add_probe_temperatures_celsius(20);
+  bool done = false;
+  ASSERT_TRUE(device.publishState(
+      sample,
+      [&](ReportResult result) {
+        done = true;
+        EXPECT_EQ(result, ReportResult::Sent);
+      },
+      Check::None, 15));
+  scheduler.executeEligibleTasks();
+  EXPECT_FALSE(done);
+  EXPECT_EQ(events.status, Status::Pending);
+  roo::this_thread::sleep_for(roo_time::Millis(130));
+  scheduler.executeEligibleTasks();
+  EXPECT_TRUE(done);
+}
+
+// Verifies that an SDK failure after successful queueing reaches the user.
+TEST_F(Sensor, AsyncSendFailure) {
+  enroll();
+  PairableDevice::Options options;
+  options.always_on = true;
+  options.check_interval_ms = 0;
+  device.begin(descriptor, {}, options);
+  scheduler.executeEligibleTasks();
+  ASSERT_TRUE(Transport().idle());
+  ASSERT_EQ(esp_now_unregister_send_cb(), ESP_OK);
+  State sample;
+  sample.mutable_sensor()->add_probe_temperatures_celsius(20);
+  bool done = false;
+  ASSERT_TRUE(device.publishState(
+      sample,
+      [&](ReportResult result) {
+        done = true;
+        EXPECT_EQ(result, ReportResult::Failed);
+      },
+      Check::None));
+  ASSERT_FALSE(Transport().idle());
+  Transport().ackSent(roo_io::MacAddress::Broadcast(), false);
+  scheduler.executeEligibleTasks();
+  EXPECT_TRUE(done);
+  EXPECT_FALSE(indicators.success);
 }
 
 }  // namespace

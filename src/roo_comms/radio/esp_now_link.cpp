@@ -91,6 +91,10 @@ bool EspNowLink::sendAndWait(const Address& dest, const Packet& p,
 
 bool EspNowLink::idle() { return Transport().idle(); }
 
+uint32_t EspNowLink::broadcastFailures() {
+  return Transport().broadcastFailures();
+}
+
 void EspNowLink::setTimer(uint64_t due) {
   if (due == due_) return;
   due_ = due;

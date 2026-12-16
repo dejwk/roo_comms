@@ -35,6 +35,9 @@ class EspNowLink : public Link {
   /// True after all queued ESP-NOW transmissions have completed locally.
   bool idle();
 
+  /// Counts local broadcast failures, including failed sends in a batch.
+  uint32_t broadcastFailures();
+
  protected:
   struct Received {
     Address source;

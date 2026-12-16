@@ -126,6 +126,18 @@ bool PairableDevice::apply(uint32_t outputs) {
 }
 
 void PairableDevice::statusChanged(Status status) {
+  // A rotation receipt can immediately trigger a separate probe. Preserve
+  // the result of the report before the probe changes the endpoint status.
+  if (awaiting_receipt_ && status != Status::Pending) {
+    awaiting_receipt_ = false;
+    if (status == Status::Recognized) {
+      result_ = ReportResult::Confirmed;
+    } else if (status == Status::Unconfirmed) {
+      result_ = ReportResult::Unconfirmed;
+    } else {
+      result_ = ReportResult::Failed;
+    }
+  }
   if (options_.events != nullptr) options_.events->statusChanged(status);
   wake();
 }
@@ -271,10 +283,33 @@ bool PairableDevice::publishState(const State& reading,
   done_ = std::move(done);
   const uint64_t now = NowMs();
   const bool pending = station_->endpoint()->status() == Status::Pending;
-  queued_ = station_->publishState(reading, check, budget_ms);
-  checked_ = !pending && station_->endpoint()->status() == Status::Pending;
+  failures_before_ = link_.broadcastFailures();
+  const bool queued = station_->publishState(reading, check, budget_ms);
+  result_ = queued ? ReportResult::Sent : ReportResult::Failed;
+  awaiting_receipt_ =
+      queued && !pending && station_->endpoint()->status() == Status::Pending;
   report_deadline_ = now + budget_ms + 100;
   wake();
+  return true;
+}
+
+bool PairableDevice::reportReady(uint64_t now) {
+  const bool idle = link_.idle();
+  const bool failed = link_.broadcastFailures() != failures_before_;
+  const bool probing =
+      !options_.always_on && station_->endpoint()->probePending(now);
+  if (now < report_deadline_ && (!idle || awaiting_receipt_ || probing)) {
+    if (drained_ && idle && !failed && signaler_ != nullptr) {
+      drained_ = false;
+      flashed_ = true;
+      feedback_until_ = now + signaler_->signalReport(true).inMillis();
+    }
+    return false;
+  }
+  if (result_ != ReportResult::Confirmed &&
+      (!idle || failed || awaiting_receipt_)) {
+    result_ = ReportResult::Failed;
+  }
   return true;
 }
 
@@ -290,30 +325,8 @@ void PairableDevice::serviceReport(uint64_t now, bool holding) {
     feedback_until_ = UINT64_MAX;
   }
   if (report_deadline_ != UINT64_MAX) {
-    const Status status = station_->endpoint()->status();
-    const bool waiting = checked_ && status == Status::Pending;
-    const bool idle = link_.idle();
-    if (queued_ && (waiting || !idle) && now < report_deadline_) {
-      // Flash once for each completed attempt, with no extra radio traffic
-      // or animation timer between retries.
-      if (drained_ && idle && signaler_ != nullptr) {
-        drained_ = false;
-        flashed_ = true;
-        feedback_until_ = now + signaler_->signalReport(true).inMillis();
-      }
-      return;
-    }
+    if (!reportReady(now)) return;
     report_deadline_ = UINT64_MAX;
-    if (!queued_ || !idle || waiting ||
-        (checked_ && status == Status::LocalError)) {
-      result_ = ReportResult::Failed;
-    } else if (checked_ && status == Status::Unconfirmed) {
-      result_ = ReportResult::Unconfirmed;
-    } else {
-      result_ = checked_ && status == Status::Recognized
-                    ? ReportResult::Confirmed
-                    : ReportResult::Sent;
-    }
     const bool ok =
         result_ == ReportResult::Sent || result_ == ReportResult::Confirmed;
     if (signaler_ != nullptr && (!ok || !flashed_)) {
@@ -330,6 +343,7 @@ void PairableDevice::serviceReport(uint64_t now, bool holding) {
 void PairableDevice::finish(ReportResult result) {
   report_deadline_ = UINT64_MAX;
   feedback_until_ = UINT64_MAX;
+  awaiting_receipt_ = false;
   auto done = std::move(done_);
   done_ = {};
   done(result);

@@ -96,6 +96,11 @@ bool EspNowTransport::idle() {
   return pending_.empty();
 }
 
+uint32_t EspNowTransport::broadcastFailures() {
+  roo::lock_guard<roo::mutex> lock(pending_send_mutex_);
+  return broadcast_failures_;
+}
+
 void EspNowTransport::setAsyncIdleFn(std::function<void()> fn) {
   roo::lock_guard<roo::mutex> lock(callback_mutex_);
   async_idle_fn_ = std::move(fn);
@@ -244,6 +249,10 @@ void EspNowTransport::ackSent(const roo_io::MacAddress& addr, bool success) {
   auto it = pending_.find(addr);
   if (it == pending_.end()) return;  // Completion racing teardown.
   Outbox& pending = it->second;
+  if (!success && pending.status == Outbox::kAsyncPending &&
+      addr == roo_io::MacAddress::Broadcast()) {
+    ++broadcast_failures_;
+  }
   CHECK_GT(pending.count, 0);
   if (--pending.count == 0) {
     switch (pending.status) {

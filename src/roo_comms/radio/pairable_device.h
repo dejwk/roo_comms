@@ -24,7 +24,9 @@ enum class DeviceState {
 };
 
 /// Sent means local completion without a requested receipt. Only Confirmed
-/// proves hub reception. Interrupted means pairing changed during a report.
+/// proves hub reception. Failed includes a negative local completion in the
+/// same broadcast batch when reception could not be proved.
+/// Interrupted means pairing changed during a report.
 enum class ReportResult { Sent, Confirmed, Unconfirmed, Failed, Interrupted };
 
 /// Optional device behavior. Actuators always keep the radio on.
@@ -106,6 +108,7 @@ class PairableDevice final : private TerminalEvents {
   void service();
   void serviceBeforeRadio();
   void serviceReport(uint64_t now, bool holding);
+  bool reportReady(uint64_t now);
   bool startRadio();
   PowerState powerState() override;
   void plugMeasurements(roo::comms::SmartPlugState& sample) override;
@@ -134,8 +137,8 @@ class PairableDevice final : private TerminalEvents {
   std::function<void(DeviceState)> on_state_;
   std::function<void(ReportResult)> done_;
   ReportResult result_ = ReportResult::Failed;
-  bool queued_ = false;
-  bool checked_ = false;
+  uint32_t failures_before_ = 0;
+  bool awaiting_receipt_ = false;
   bool drained_ = false;
   bool flashed_ = false;
   bool button_wake_ = false;

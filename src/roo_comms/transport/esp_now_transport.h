@@ -73,6 +73,9 @@ class EspNowTransport {
   /// True once all enqueued frames have received a local radio completion.
   bool idle();
 
+  /// Number of negative asynchronous SDK completions for broadcast frames.
+  uint32_t broadcastFailures();
+
   /// Called on the Wi-Fi task when an asynchronous send completion leaves
   /// the transport idle. Pass nullptr to disable notifications.
   void setAsyncIdleFn(std::function<void()> fn);
@@ -135,6 +138,7 @@ class EspNowTransport {
   friend class EspNowPeer;
   roo::mutex pending_send_mutex_;
   roo::condition_variable pending_emptied_;
+  uint32_t broadcast_failures_ = 0;
   uint32_t session_ =
       0;  // A waiter must never consume a restarted radio's ACK.
 
