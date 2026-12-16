@@ -95,6 +95,22 @@ const Endpoint* HubStation::endpoint(const Address& d) const {
   return p == nullptr ? nullptr : &p->endpoint;
 }
 
+std::optional<uint32_t> HubStation::lastOutputs(const Address& device) const {
+  const Endpoint* peer = endpoint(device);
+  if (!active() || peer == nullptr) return std::nullopt;
+  return peer->lastOutputs();
+}
+
+// Retire goals while their original pairing and generation are still available.
+void HubStation::retire(const Address& device) {
+  for (auto it = peers_.begin(); it != peers_.end(); ++it) {
+    if ((*it)->mac != device) continue;
+    (*it)->endpoint.finishAll(Outcome::Unconfirmed);
+    peers_.erase(it);
+    return;
+  }
+}
+
 bool HubStation::attach(const Entry& entry) {
   Profile role;
   Journal journal;
@@ -103,11 +119,7 @@ bool HubStation::attach(const Entry& entry) {
     return false;
   }
   auto p = std::make_unique<Peer>(*this, entry, role, journal);
-  peers_.erase(std::remove_if(peers_.begin(), peers_.end(),
-                              [&](const std::unique_ptr<Peer>& other) {
-                                return other->mac == entry.device;
-                              }),
-               peers_.end());
+  retire(entry.device);
   peers_.push_back(std::move(p));
   return true;
 }
@@ -395,10 +407,7 @@ bool HubStation::remove(Address mac) {
     events_.selectionCleared(mac);
     break;
   }
-  peers_.erase(
-      std::remove_if(peers_.begin(), peers_.end(),
-                     [&](const auto& peer) { return peer->mac == mac; }),
-      peers_.end());
+  retire(mac);
   update();
   events_.devicesChanged();
   return true;
@@ -406,11 +415,14 @@ bool HubStation::remove(Address mac) {
 
 bool HubStation::reset() {
   if (!active() || !registry_.reset()) return false;
-  peers_.erase(std::remove_if(peers_.begin(), peers_.end(),
-                              [&](const auto& peer) {
-                                return registry_.device(peer->mac) == nullptr;
-                              }),
-               peers_.end());
+  for (auto it = peers_.begin(); it != peers_.end();) {
+    if (registry_.device((*it)->mac) == nullptr) {
+      (*it)->endpoint.finishAll(Outcome::Unconfirmed);
+      it = peers_.erase(it);
+    } else {
+      ++it;
+    }
+  }
   cancel();
   events_.devicesChanged();
   return true;

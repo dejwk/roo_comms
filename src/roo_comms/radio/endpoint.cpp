@@ -29,6 +29,13 @@ uint32_t Desired(const Command& cmd) {
                               : MaskedCommand(cmd).outputs();
 }
 
+// Only called for a supported role with an acknowledgment.
+uint32_t OutputBits(const State& state) {
+  if (state.has_custom()) return state.custom().outputs();
+  if (state.has_relay()) return state.relay().outputs();
+  return state.smart_plug().on() ? 1u : 0u;
+}
+
 uint64_t RetryAt(uint64_t start, uint8_t attempts) {
   if (attempts == 1) return start + 160;
   if (attempts == 2) return start + 340;
@@ -91,16 +98,12 @@ bool Endpoint::persist(const Journal& state) {
   if (!store_.save(state)) {
     failed_ = true;
     status_ = Status::LocalError;
-    for (size_t i = 0; i < capacity_; ++i) {
-      if (goals_[i].id != 0) finish(goals_[i], Outcome::LocalError);
-    }
+    finishAll(Outcome::LocalError);
     return false;
   }
   if (state.generation != journal_.generation) {
     // Old outcomes still refer to the old generation during their callbacks.
-    for (size_t i = 0; i < capacity_; ++i) {
-      if (goals_[i].id != 0) finish(goals_[i], Outcome::Unconfirmed);
-    }
+    finishAll(Outcome::Unconfirmed);
     cipher_.reset();
     credentials_.member.root = state.root;
     cursor_ = 0;
@@ -140,6 +143,7 @@ bool Endpoint::successor(const uint8_t* secret, Journal& state) const {
   state.initialized = 1;
   state.generation = journal_.generation + 1;
   state.outputs = journal_.outputs;
+  state.observed = journal_.observed;
   constexpr char label[] = "roo_comms/v1/rotate";
   return crypto::Derive(journal_.root.data(), 32, secret, 32,
                         reinterpret_cast<const uint8_t*>(label),
@@ -305,6 +309,19 @@ void Endpoint::finish(Goal& goal, Outcome outcome, uint32_t different) {
   sink_.commandFinished(done.id, outcome, done.remaining, different);
 }
 
+bool Endpoint::hasPendingCommands() const {
+  for (size_t i = 0; i < capacity_; ++i) {
+    if (goals_[i].id != 0) return true;
+  }
+  return false;
+}
+
+void Endpoint::finishAll(Outcome outcome) {
+  for (size_t i = 0; i < capacity_; ++i) {
+    if (goals_[i].id != 0) finish(goals_[i], outcome);
+  }
+}
+
 void Endpoint::expire(uint64_t now) {
   if (!hub_) {
     if (status_ == Status::Pending && now - start_ >= budget_ms_) {
@@ -375,10 +392,7 @@ bool Endpoint::sendCommand(Goal& g, Packet& out) {
 }
 
 void Endpoint::resolve(const Snapshot& sample) {
-  uint32_t outputs = sample.state.has_custom() ? sample.state.custom().outputs()
-                     : sample.state.has_relay()
-                         ? sample.state.relay().outputs()
-                         : sample.state.smart_plug().on();
+  const uint32_t outputs = OutputBits(sample.state);
   for (size_t i = 0; i < capacity_; ++i) {
     auto& g = goals_[i];
     if (g.id == 0 || g.id > sample.ack_id) continue;
@@ -634,6 +648,10 @@ bool Endpoint::acceptReport(uint64_t now, const Header& h, const Body& body,
       }
       state.last_state = h.sequence;
       state.ack_id = sample.ack_id;
+      if (sample.has_ack && profile_.supported()) {
+        state.outputs = OutputBits(sample.state);
+        state.observed = 1;
+      }
     }
     if (h.check) state.last_checked = h.sequence;
     if ((fresh || state.last_checked != journal_.last_checked) &&

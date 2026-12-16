@@ -51,10 +51,12 @@ struct Events : HubEvents {
 
   void commandFinished(const Address&, uint32_t, Outcome result, uint32_t,
                        uint32_t) override {
+    ++finished;
     outcome = result;
   }
 
   int samples = 0;
+  unsigned finished = 0;
   Outcome outcome = Outcome::Unconfirmed;
 };
 
@@ -431,6 +433,68 @@ TEST_F(CustomDeviceTest, CustomSensorAndActuator) {
   ASSERT_TRUE(universe.getDeviceDescriptor(device, descriptor));
   EXPECT_EQ(descriptor.actuators_size(), 0u);
   EXPECT_TRUE(universe.read({device, "temperature"}).isInitial());
+}
+
+// Verifies a partial acknowledgment leaves the other write protected from
+// refresh, and removing the device completes exactly that remaining goal.
+TEST_F(HubUniverseTest, DisjointWritesAndRemoval) {
+  Descriptor role;
+  role.mutable_relay()->set_port_count(2);
+  install(role, kActuator);
+  ASSERT_TRUE(universe.write({device, "relay_1"}, 1));
+  ASSERT_TRUE(universe.write({device, "relay_2"}, 1));
+  Snapshot sample;
+  sample.has_ack = true;
+  sample.ack_id = 1;
+  sample.state.mutable_relay()->set_outputs(1);
+  Packet packet;
+  report(sample, 1, packet);
+  ASSERT_EQ(events.finished, 1u);
+  universe.requestUpdate();
+  EXPECT_EQ(link.sent.size(), 2u);
+  ASSERT_TRUE(universe.station().remove(Address{2}));
+  EXPECT_EQ(events.finished, 2u);
+  EXPECT_EQ(events.outcome, Outcome::Unconfirmed);
+}
+
+// Verifies the output observation survives a hub restart with its cursors,
+// and a fresh pairing at the same address has no inherited observation.
+TEST_F(HubUniverseTest, HistoricalOutputs) {
+  Descriptor role;
+  role.mutable_relay()->set_port_count(2);
+  install(role, kActuator);
+  EXPECT_FALSE(universe.station().lastOutputs(Address{2}).has_value());
+  ASSERT_TRUE(universe.write({device, "relay_2"}, 1));
+  Snapshot sample;
+  sample.has_ack = true;
+  sample.ack_id = 1;
+  sample.state.mutable_relay()->set_outputs(2);
+  Packet packet;
+  report(sample, 1, packet);
+  ASSERT_EQ(registry.load(StorageSource::CurrentInstallation), Read::Ok);
+  ASSERT_TRUE(universe.station().begin());
+  Journal journal;
+  ASSERT_TRUE(registry.restore(credentials.member.id, journal));
+  EXPECT_EQ(journal.last_state, 1u);
+  EXPECT_EQ(journal.ack_id, 1u);
+  EXPECT_EQ(journal.outputs, 2u);
+  EXPECT_EQ(universe.station().lastOutputs(Address{2}), 2u);
+  sample.state.mutable_relay()->set_outputs(0);
+  report(sample, 2, packet);
+  EXPECT_EQ(universe.station().lastOutputs(Address{2}), 0u);
+  install(role, kActuator, 3);
+  EXPECT_FALSE(universe.station().lastOutputs(Address{2}).has_value());
+}
+
+// Verifies reset retires outstanding writes before the catalog disappears.
+TEST_F(HubUniverseTest, ResetFinishesGoals) {
+  Descriptor role;
+  role.mutable_smart_plug();
+  install(role, kActuator);
+  ASSERT_TRUE(universe.write({device, "on"}, 1));
+  ASSERT_TRUE(universe.station().reset());
+  EXPECT_EQ(events.finished, 1u);
+  EXPECT_EQ(events.outcome, Outcome::Unconfirmed);
 }
 
 }  // namespace

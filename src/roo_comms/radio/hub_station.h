@@ -72,6 +72,10 @@ class HubStation final : public Station {
   /// Returns the endpoint for an enrolled MAC, or nullptr.
   const Endpoint* endpoint(const Address& device) const;
 
+  /// Returns the latest durable actuator bitmap for @p device, if known.
+  /// This can predate a restart or rotation. Never use it as a fresh receipt.
+  std::optional<uint32_t> lastOutputs(const Address& device) const;
+
   /// Opens the hub admission window after user interaction.
   bool openPairing();
 
@@ -112,6 +116,7 @@ class HubStation final : public Station {
   uint8_t channel() const override { return registry_.identity().channel; }
   bool storageReady() const override { return registry_.ready(); }
   bool attach(const Entry& entry);
+  void retire(const Address& device);
 
   void commission(uint64_t now, uint64_t utc, const Address& from,
                   const Address& dest, uint8_t channel, const Packet& packet,

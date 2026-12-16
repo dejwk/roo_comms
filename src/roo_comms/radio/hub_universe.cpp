@@ -73,7 +73,7 @@ bool HubUniverse::write(const tx::ActuatorLocator& locator, float value) {
 void HubUniverse::requestUpdate() {
   for (const Device& device : devices_) {
     const Endpoint* endpoint = station_.endpoint(device.address);
-    if (endpoint == nullptr || endpoint->status() == Status::Pending) continue;
+    if (endpoint == nullptr || endpoint->hasPendingCommands()) continue;
     Command command;
     if (device.adapter->makeUpdate(command)) {
       station_.command(device.address, command);

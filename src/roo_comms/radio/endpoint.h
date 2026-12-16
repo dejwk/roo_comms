@@ -1,5 +1,6 @@
 #pragma once
 #include <memory>
+#include <optional>
 
 #include "codec.h"
 #include "enrollment.h"
@@ -21,7 +22,11 @@ struct Journal {
   uint32_t last_checked = 0;
   uint32_t last_probe = 0;
   uint32_t ack_id = 0;
-  uint32_t outputs = 0;
+  // The v1 little-endian output word has eight usable bits. Older hubs
+  // wrote zero to all four bytes, so absence differs from observing OFF.
+  uint8_t outputs = 0;
+  uint8_t observed = 0;
+  uint16_t unused = 0;
   uint8_t lost = 0;
 };
 
@@ -169,6 +174,16 @@ class Endpoint {
   bool receive(uint64_t now, const Packet& packet, Packet& reply,
                uint64_t utc = 0);
 
+  /// Returns the last committed output bits, including historical observations
+  /// from an earlier boot or generation. No value means no observation yet.
+  std::optional<uint32_t> lastOutputs() const {
+    if (journal_.observed == 0) return std::nullopt;
+    return journal_.outputs;
+  }
+
+  /// True while any read or write goal is still outstanding.
+  bool hasPendingCommands() const;
+
   /// Reports the current or most recently completed operation.
   Status status() const { return status_; }
 
@@ -222,6 +237,7 @@ class Endpoint {
                  Packet& reply);
   bool sendCommand(Goal& goal, Packet& out);
   void finish(Goal& goal, Outcome outcome, uint32_t different = 0);
+  void finishAll(Outcome outcome);
   void expire(uint64_t now);
   void resolve(const Snapshot& sample);
   bool check(uint64_t now, Packet& out);

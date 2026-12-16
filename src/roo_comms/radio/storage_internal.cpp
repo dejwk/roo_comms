@@ -17,6 +17,13 @@ static_assert(std::is_trivially_copyable<Pairing>::value &&
                   offsetof(Pairing, bank) == 191,
               "Preserve the v1 pairing layout");
 
+static_assert(offsetof(Journal, outputs) == 104 &&
+                  offsetof(Journal, lost) == 108,
+              "Preserve the v1 journal offsets");
+#if __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
+#error "Persisted v1 records require a little-endian target."
+#endif
+
 // Two journal slots per MAC let replacement initialize counters before
 // publishing new keys.
 std::array<char, 14> JournalKey(const Address& device, uint8_t bank) {
@@ -33,7 +40,7 @@ std::array<char, 14> JournalKey(const Address& device, uint8_t bank) {
 bool ValidJournal(const Journal& j) {
   return j.initialized == 1 && j.lost <= 1 && j.staged <= 1 &&
          j.confirming <= 1 && j.answered_attempt <= 2 &&
-         j.last_checked <= j.last_state;
+         j.last_checked <= j.last_state && j.observed <= 1 && j.unused == 0;
 }
 
 }  // namespace
