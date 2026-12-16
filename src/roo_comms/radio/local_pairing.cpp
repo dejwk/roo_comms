@@ -13,11 +13,6 @@
 namespace roo_comms {
 namespace radio {
 
-namespace {
-
-uint64_t Now() { return roo_time::Uptime::Now().inMillis(); }
-}  // namespace
-
 LocalPairing::LocalPairing(roo_scheduler::SchedulingService& scheduler,
                            int gpio, PairingMemory& memory)
     : scheduler_(scheduler),
@@ -106,9 +101,11 @@ void LocalPairing::recoverKey(bool pressed) {
 #if defined(CONFIG_IDF_TARGET_ESP32)
   if (gpio_ == 0) {
     Serial.println("Tap BOOT within two seconds for local key recovery.");
-    const uint64_t until = Now() + 2000;
-    while (Now() < until || button_.holding()) {
-      const Press action = button_.update(Now(), down(), false);
+    const roo_time::Uptime until =
+        roo_time::Uptime::Now() + roo_time::Seconds(2);
+    while (roo_time::Uptime::Now() < until || button_.holding()) {
+      const Press action =
+          button_.update(roo_time::Uptime::Now(), down(), false);
       if (action == Press::Pair) {
         requested_ = true;
         break;
@@ -123,7 +120,8 @@ void LocalPairing::recoverKey(bool pressed) {
   }
 #endif
   if (!pressed) return;
-  while (Now() < 15000) {
+  while (roo_time::Uptime::Now() <
+         roo_time::Uptime::Start() + roo_time::Seconds(15)) {
 #if defined(ARDUINO_USB_CDC_ON_BOOT) && ARDUINO_USB_CDC_ON_BOOT
     if (Serial) {
       show(mac_);
@@ -143,9 +141,9 @@ void LocalPairing::recoverKey(bool pressed) {
 }
 
 void LocalPairing::sample(TerminalStation* station) {
-  const Press action =
-      button_.update(Now(), down(), station != nullptr && station->pairing(),
-                     station != nullptr && station->hasPairing());
+  const Press action = button_.update(
+      roo_time::Uptime::Now(), down(), station != nullptr && station->pairing(),
+      station != nullptr && station->hasPairing());
   if (action == Press::Cancel) {
     station->cancel();
   } else if (action == Press::Forget) {
@@ -154,8 +152,7 @@ void LocalPairing::sample(TerminalStation* station) {
     requested_ = true;
   }
   if (button_.holding()) {
-    timer_.scheduleOn(roo_time::Uptime::Start() +
-                      roo_time::Millis(button_.deadline()));
+    timer_.scheduleOn(button_.deadline());
   } else {
     timer_.cancel();
   }

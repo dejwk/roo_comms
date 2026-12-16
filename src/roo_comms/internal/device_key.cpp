@@ -97,38 +97,39 @@ void PairingButton::consume() {
   raw_ = true;
   pressed_ = true;
   consumed_ = true;
-  hold_at_ = UINT64_MAX;
+  hold_at_ = roo_time::Uptime::Max();
 }
 
-uint64_t PairingButton::deadline() const {
-  return raw_ != pressed_ ? changed_at_ + kDebounceMs : hold_at_;
+roo_time::Uptime PairingButton::deadline() const {
+  return raw_ != pressed_ ? changed_at_ + kDebounce : hold_at_;
 }
 
-Press PairingButton::update(uint64_t now, bool down, bool pairing,
+Press PairingButton::update(roo_time::Uptime now, bool down, bool pairing,
                             bool paired) {
   if (down != raw_) {
     raw_ = down;
     changed_at_ = now;
   }
   if (raw_ != pressed_) {
-    if (now - changed_at_ < kDebounceMs) return Press::None;
+    if (now - changed_at_ < kDebounce) return Press::None;
     pressed_ = raw_;
     if (!pressed_) {
       // A late sample of an already released hold must never reveal a PIN.
       const bool tap = !consumed_ && changed_at_ < hold_at_;
       consumed_ = false;
-      hold_at_ = UINT64_MAX;
+      hold_at_ = roo_time::Uptime::Max();
       return tap ? Press::Tap : Press::None;
     }
     if (pairing) {
       consume();
-      if (paired) hold_at_ = changed_at_ + 5000;
+      if (paired) hold_at_ = changed_at_ + roo_time::Seconds(5);
       return Press::Cancel;
     }
     // Count the debounce interval toward the two-second hold.
-    hold_at_ = changed_at_ + 2000;
+    hold_at_ = changed_at_ + roo_time::Seconds(2);
   }
-  if (!pressed_ || hold_at_ == UINT64_MAX || now < hold_at_) return Press::None;
+  if (!pressed_ || hold_at_ == roo_time::Uptime::Max() || now < hold_at_)
+    return Press::None;
   const Press action = consumed_ ? Press::Forget : Press::Pair;
   consume();
   return action;

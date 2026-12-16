@@ -2,6 +2,7 @@
 
 #include "roo_comms/internal/spake.h"
 #include "roo_comms/radio/blobs.h"
+#include "roo_time.h"
 
 namespace roo_comms {
 namespace radio {
@@ -41,25 +42,26 @@ class PairingButton {
   /// Returns the next action. Releasing a handled press rearms the button.
   /// A new press while pairing cancels immediately. If @p paired, continuing
   /// that second press for five seconds requests local removal once.
-  Press update(uint64_t now, bool down, bool pairing, bool paired = false);
+  Press update(roo_time::Uptime now, bool down, bool pairing,
+               bool paired = false);
 
   /// Inhibit sleep until the input settles or a hold completes.
-  bool holding() const { return deadline() != UINT64_MAX; }
+  bool holding() const { return deadline() != roo_time::Uptime::Max(); }
 
-  /// Next debounce or hold deadline in milliseconds. Wait for a GPIO edge
-  /// when this returns UINT64_MAX.
-  uint64_t deadline() const;
+  /// Next debounce or hold deadline. Wait for a GPIO edge
+  /// when this returns roo_time::Uptime::Max().
+  roo_time::Uptime deadline() const;
 
   /// While true, sleep should arm wake on release instead of another press.
   bool consumed() const { return consumed_; }
 
  private:
-  static constexpr uint64_t kDebounceMs = 20;
+  static constexpr roo_time::Duration kDebounce = roo_time::Millis(20);
   bool raw_ = false;
   bool pressed_ = false;
   bool consumed_ = false;
-  uint64_t changed_at_ = 0;
-  uint64_t hold_at_ = UINT64_MAX;
+  roo_time::Uptime changed_at_;
+  roo_time::Uptime hold_at_ = roo_time::Uptime::Max();
 };
 
 }  // namespace radio
