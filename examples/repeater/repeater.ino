@@ -1,5 +1,6 @@
 #include <Arduino.h>
 
+#include "roo_blink.h"
 #include "roo_comms/repeater.h"
 
 #ifndef ROO_PAIRING_BUTTON
@@ -29,7 +30,16 @@ class Events : public DeviceEvents {
   }
 } events;
 
+// Define ROO_PAIRING_LED for an active-high monochrome LED on a separate GPIO.
+#ifdef ROO_PAIRING_LED
+static_assert(ROO_PAIRING_LED != ROO_PAIRING_BUTTON,
+              "Use separate LED and button pins");
+roo_blink::esp32::GpioLed led(ROO_PAIRING_LED);
+MonochromeLedSignaler signaler(led, scheduler);
+Repeater repeater(scheduler, ROO_PAIRING_BUTTON, events, nullptr, &signaler);
+#else
 Repeater repeater(scheduler, ROO_PAIRING_BUTTON, events);
+#endif
 
 }  // namespace
 
@@ -44,8 +54,7 @@ void setup() {
                 mac[2], mac[3], mac[4], mac[5]);
   Serial.println(
       "Open the hub window, then hold the pairing button for two seconds. "
-      "Press again to "
-      "cancel.");
+      "Press again to cancel.");
 }
 
 void loop() { scheduler.run(); }

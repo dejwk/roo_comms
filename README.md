@@ -82,6 +82,26 @@ Pass a `HubDeviceFactory` after the hub options to map a custom role to ports. D
 
 Construct `Repeater repeater(scheduler, button_gpio, events)` with a long-lived `DeviceEvents` instance. Call `repeater.begin()` once before starting the scheduler. The repeater listens for the local button, stores its enrollment and checks membership while idle. It forwards only while enrolled as a repeater. Use `repeater.forget()` to stop forwarding and remove the enrollment locally.
 
+### Pairing indicators
+
+`Repeater` and `PairableDevice` share the same pairing signals. Pass a long-lived `MonochromeLedSignaler`, `RgbLedSignaler` or custom `StateSignaler`. The [repeater sketch](examples/repeater/repeater.ino) uses Serial alone by default. Define `ROO_PAIRING_LED` to select an active-high monochrome LED on a separate GPIO.
+
+```cpp
+// Use the default NVS store and an LED supplied by the application.
+roo_comms::MonochromeLedSignaler signaler(led, scheduler);
+roo_comms::Repeater repeater(scheduler, button_gpio, events, nullptr, &signaler);
+```
+
+| Event | Indication |
+| --- | --- |
+| Missing, incompatible, forgotten or revoked enrollment | `signalUnpaired()` |
+| Pairing window opens | `signalPairing()` |
+| New enrollment succeeds | `signalPaired()` for `pairedDuration()`, then `signalReady()` |
+| Valid enrollment restored at startup | `signalReady()` |
+| Window canceled or expired | Return to the indication for the stored enrollment |
+
+A missed membership reply leaves the current enrollment intact. The repeater keeps forwarding eligible traffic during the success animation. Application callbacks still run through `DeviceEvents`. Only `PairableDevice` uses `signalReport()` and manages sleep.
+
 ## Reporting and sleep
 
 For a sleeping sensor, use `roo_comms::PairableDevice` from `roo_comms/device/pairable_device.h`. It owns local pairing, the secure terminal, ESP-NOW callbacks, receipt timeouts and the single-use sleep checkpoint. Supply a `roo_comms::RgbLedSignaler` or `MonochromeLedSignaler` for pairing indications. The RGB signaler flashes white on local transmission, including retries while waiting for a requested receipt. A missed receipt or local report failure flashes red. Only `ReportResult::Confirmed` establishes hub reception.

@@ -3,6 +3,7 @@
 - **Breaking API change.** The library now supports secure radio v1 exclusively. Update both peers. Devices moving from the old non-secure protocol require PIN enrollment. Existing secure installations keep their credentials and wire format. See the [migration guide](README.md#upgrading).
 - Pass `roo_time::Duration` for check intervals, key rotation and operation budgets. Custom links use `Uptime` for deadlines and `WallTime` for optional UTC. The [clock migration](README.md#clocks-and-deadlines) preserves v1 frame, journal and sleep checkpoint formats.
 - Start a `Hub`, `PairableDevice` or `Repeater` from a scheduler. The hub implements the transceiver universe and manages its default registry and radio.
+- Give `Repeater` an optional [pairing indicator](README.md#pairing-indicators) with the same LED behavior as `PairableDevice`. Existing constructor calls keep working.
 - Keep approvals tied to displayed candidates and match command results across key rotations. The hub exposes durable actuator history separately from current readings.
 - Check stored hardware profiles before applying outputs, allow sleeping devices to complete due maintenance, and report negative local send completions.
 
