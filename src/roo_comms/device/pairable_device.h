@@ -13,6 +13,7 @@
 #include "roo_blink/monochrome/led.h"
 #include "roo_blink/rgb/blinker.h"
 #include "roo_blink/rgb/led.h"
+#include "roo_comms/device/state_signaler.h"
 #include "roo_comms/pairing.h"
 #include "roo_comms/transport/receiver.h"
 #include "roo_control.h"
@@ -65,19 +66,8 @@ class PairableDevice {
     kWakeup = 1,     // Coming back from deep sleep.
   };
 
-  /// Interface for signaling pairing state to the user.
-  class StateSignaler {
-   public:
-    virtual ~StateSignaler() = default;
-
-    virtual void turnOff() = 0;
-
-    virtual void signalPaired() = 0;
-
-    virtual void signalUnpaired() = 0;
-
-    virtual void signalPairing() = 0;
-  };
+  /// Shared with secure radio devices.
+  using StateSignaler = roo_comms::StateSignaler;
 
   PairableDevice(
       const roo::comms::DeviceDescriptor* device_descriptor,
@@ -157,47 +147,6 @@ class PairableDevice {
   State state_;
 
   Button button_;
-};
-
-/// RGB LED-based signaler for pairing state.
-class RgbLedSignaler : public PairableDevice::StateSignaler {
- public:
-  RgbLedSignaler(roo_blink::RgbLed& led, roo_scheduler::Scheduler& scheduler);
-
-  void turnOff() override;
-
-  void signalPaired() override;
-
-  void signalUnpaired() override;
-
-  void signalPairing() override;
-
- private:
-  roo_blink::RgbLed& led_;
-  roo_blink::RgbBlinker blinker_;
-};
-
-/// Monochrome LED-based signaler for pairing state.
-class MonochromeLedSignaler : public PairableDevice::StateSignaler {
- public:
-  MonochromeLedSignaler(roo_blink::Led& led,
-                        roo_scheduler::Scheduler& scheduler,
-                        uint16_t normal_mode_intensity = 0);
-
-  void turnOff() override;
-
-  void signalPaired() override;
-
-  void signalUnpaired() override;
-
-  void signalPairing() override;
-
- private:
-  roo_blink::Led& led_;
-  roo_blink::Blinker blinker_;
-
-  // The intensity of light in 'normal' mode (paired, active).
-  uint16_t normal_mode_intensity_;
 };
 
 }  // namespace roo_comms

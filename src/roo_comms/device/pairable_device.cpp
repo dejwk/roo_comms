@@ -9,49 +9,6 @@ Button::Button(roo_control::BinarySelector& selector,
       updater_(scheduler, roo_time::Millis(10), [this]() { tick(); }),
       pressed_(pressed) {}
 
-RgbLedSignaler::RgbLedSignaler(roo_blink::RgbLed& led,
-                               roo_scheduler::Scheduler& scheduler)
-    : led_(led), blinker_(led, scheduler) {}
-
-void RgbLedSignaler::turnOff() { blinker_.turnOff(); }
-
-void RgbLedSignaler::signalPaired() {
-  blinker_.repeat(
-      roo_blink::RgbBlink(Millis(400), roo_blink::Color(0, 255, 0), 50), 3);
-}
-
-void RgbLedSignaler::signalUnpaired() {
-  blinker_.loop(
-      roo_blink::RgbBlink(Millis(500), roo_blink::Color(255, 0, 255), 20));
-}
-
-void RgbLedSignaler::signalPairing() {
-  blinker_.loop(
-      roo_blink::RgbBlink(Millis(200), roo_blink::Color(0, 0, 255), 50));
-}
-
-MonochromeLedSignaler::MonochromeLedSignaler(
-    roo_blink::Led& led, roo_scheduler::Scheduler& scheduler,
-    uint16_t normal_mode_intensity)
-    : led_(led),
-      blinker_(led, scheduler),
-      normal_mode_intensity_(normal_mode_intensity) {}
-
-void MonochromeLedSignaler::turnOff() { blinker_.turnOff(); }
-
-void MonochromeLedSignaler::signalPaired() {
-  blinker_.repeat(roo_blink::Blink(Millis(1000), 50, 30, 30), 2,
-                  normal_mode_intensity_);
-}
-
-void MonochromeLedSignaler::signalUnpaired() {
-  blinker_.loop(roo_blink::Blink(Millis(2000), 35, 0, 0));
-}
-
-void MonochromeLedSignaler::signalPairing() {
-  blinker_.loop(roo_blink::Blink(Millis(500), 50, 0, 100));
-}
-
 PairableDevice::PairableDevice(
     const roo::comms::DeviceDescriptor* device_descriptor,
     roo_prefs::Collection& prefs, roo_control::BinarySelector& button,
