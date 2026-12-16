@@ -3,9 +3,14 @@
 #include <algorithm>
 #include <cstring>
 #if defined(ESP_PLATFORM) && !defined(ROO_TESTING)
+#include <mbedtls/build_info.h>
+#include <sodium.h>
+#if MBEDTLS_VERSION_MAJOR >= 4
+#include "crypto_psa.h"
+#else
 #include <mbedtls/aes.h>
 #include <mbedtls/gcm.h>
-#include <sodium.h>
+#endif
 #else
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
@@ -17,12 +22,17 @@ namespace radio {
 namespace crypto {
 bool SampleMask(const Bytes<16>& key, const uint8_t* sample, Bytes<16>& mask) {
 #if defined(ESP_PLATFORM) && !defined(ROO_TESTING)
+#if MBEDTLS_VERSION_MAJOR >= 4
+  return psa::SampleMask(key, sample, mask);
+#else
   mbedtls_aes_context ctx;
   mbedtls_aes_init(&ctx);
   bool ok = mbedtls_aes_setkey_enc(&ctx, key.data(), 128) == 0 &&
             mbedtls_aes_crypt_ecb(&ctx, MBEDTLS_AES_ENCRYPT, sample,
                                   mask.data()) == 0;
   mbedtls_aes_free(&ctx);
+  return ok;
+#endif
 #else
   EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
   int length = 0;
@@ -33,8 +43,8 @@ bool SampleMask(const Bytes<16>& key, const uint8_t* sample, Bytes<16>& mask) {
             EVP_EncryptUpdate(ctx, mask.data(), &length, sample, 16) == 1 &&
             length == 16;
   EVP_CIPHER_CTX_free(ctx);
-#endif
   return ok;
+#endif
 }
 
 #if defined(ESP_PLATFORM) && !defined(ROO_TESTING)
@@ -60,6 +70,9 @@ static bool Hmac(const uint8_t* key, size_t k, const uint8_t* p, size_t n,
 bool Gcm(bool seal, const Bytes<16>& key, const Bytes<12>& nonce,
          const uint8_t* aad, size_t aad_size, const uint8_t* input, size_t n,
          uint8_t* out, Bytes<16>& tag) {
+#if MBEDTLS_VERSION_MAJOR >= 4
+  return psa::Gcm(seal, key, nonce, aad, aad_size, input, n, out, tag);
+#else
   mbedtls_gcm_context ctx;
   mbedtls_gcm_init(&ctx);
   int rc = mbedtls_gcm_setkey(&ctx, MBEDTLS_CIPHER_ID_AES, key.data(), 128);
@@ -76,6 +89,7 @@ bool Gcm(bool seal, const Bytes<16>& key, const Bytes<12>& nonce,
   }
   mbedtls_gcm_free(&ctx);
   return rc == 0;
+#endif
 }
 
 bool PublicKey(const Bytes<32>& seed, Bytes<32>& pub) {
