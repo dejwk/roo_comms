@@ -2,7 +2,7 @@
 #include <map>
 #include <string>
 
-#include "roo_comms/radio/registry.h"
+#include "roo_comms/radio/blobs.h"
 namespace roo_comms {
 namespace radio {
 namespace testing {

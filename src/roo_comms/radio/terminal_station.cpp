@@ -5,17 +5,28 @@
 namespace roo_comms {
 namespace radio {
 struct TerminalStation::Join : Attempt {
-  using Attempt::Attempt;
+  Join(TerminalStation& station, const Commission& discovery,
+       const Address& hub, uint8_t channel)
+      : station(station) {
+    Describe(entry, discovery, hub, channel);
+  }
+
+  TerminalStation& station;
+  Pairing entry{};
 
   bool commit(const Credentials& c, const Packet&, const Packet&) override {
-    return install(c, 0);
+    entry.credentials = c;
+    if (!station.store_.install(entry)) return false;
+    installed = station.attach();
+    return installed;
   }
 };
 
-TerminalStation::TerminalStation(Registry& registry, Link& link,
+TerminalStation::TerminalStation(PairingStore& store, Link& link,
                                  TerminalEvents& events, uint8_t first,
                                  uint8_t count, uint32_t check_interval_ms)
-    : Station(registry, link, first, count),
+    : Station(link, first, count),
+      store_(store),
       events_(events),
       check_interval_ms_(check_interval_ms) {}
 
@@ -35,15 +46,27 @@ void TerminalStation::notifyChanges() {
 }
 
 bool TerminalStation::save(const Journal& journal) {
-  return registry_.save(registry_.entries().front().credentials.member.id,
-                        journal);
+  return store_.save(pairing_id_, journal);
 }
 
-const Endpoint* TerminalStation::endpoint(const Address& device) const {
-  return device == own_ ? endpoint() : nullptr;
+bool TerminalStation::ready() const {
+  return store_.ready() &&
+         (endpoint_ == nullptr ||
+          (store_.current() != nullptr &&
+           store_.current()->credentials.member.id == pairing_id_));
 }
 
-bool TerminalStation::bind(const Entry& entry, const Profile& role,
+bool TerminalStation::attach() {
+  const Pairing& entry = *store_.current();
+  Profile role;
+  if (entry.device != own_ || !legal(entry.channel) || !entry.profile(role)) {
+    return false;
+  }
+  pairing_id_ = entry.credentials.member.id;
+  return bind(entry, role, store_.journal());
+}
+
+bool TerminalStation::bind(const Pairing& entry, const Profile& role,
                            const Journal& journal) {
   endpoint_ = std::make_unique<Endpoint>(
       false, entry.credentials, role, journal,
@@ -55,16 +78,15 @@ bool TerminalStation::bind(const Entry& entry, const Profile& role,
 }
 
 uint8_t TerminalStation::channel() const {
-  return registry_.entries().empty() ? 0 : registry_.entries().front().channel;
+  const Pairing* entry = store_.current();
+  return entry == nullptr ? 0 : entry->channel;
 }
 
 bool TerminalStation::begin() {
-  if (!initialize()) return false;
   endpoint_.reset();
-  if (registry_.entries().empty()) return activate(first_);
-  const Entry& entry = registry_.entries().front();
-  return registry_.entries().size() == 1 && entry.device == own_ &&
-         legal(channel()) && attach(entry) && activate(channel());
+  if (!initialize()) return false;
+  if (store_.current() == nullptr) return activate(first_);
+  return attach() && activate(channel());
 }
 
 void TerminalStation::cancel() {
@@ -78,7 +100,7 @@ void TerminalStation::cancel() {
 bool TerminalStation::openDevice(uint64_t now, const Descriptor& role,
                                  const char* digits, size_t length,
                                  uint8_t capabilities) {
-  if (!registry_.ready()) return false;
+  if (!ready()) return false;
   cancel();
   Commission d{Step::Discover, own_, {}};
   size_t len;
@@ -112,7 +134,7 @@ void TerminalStation::scan(uint64_t now) {
     if (discovery_.selected(hub, network, ch)) {
       Commission d;
       Decode(discover_, d);
-      local_ = std::make_unique<Join>(*this, d, hub, ch, true);
+      local_ = std::make_unique<Join>(*this, d, hub, ch);
       if (!link_.tune(ch) ||
           !local_->session.select(now, window_, own_, hub, network, ch,
                                   discover_, pin_)) {
@@ -169,7 +191,7 @@ void TerminalStation::data(uint64_t now, uint64_t utc, const Packet& packet) {
 }
 
 uint64_t TerminalStation::deadline() const {
-  if (!registry_.ready()) return UINT64_MAX;
+  if (!ready()) return UINT64_MAX;
   uint64_t due = endpoint_ == nullptr ? UINT64_MAX : endpoint_->nextPoll();
   if (window_ == 0) return due;
   return std::min({due, window_,
@@ -177,7 +199,7 @@ uint64_t TerminalStation::deadline() const {
 }
 
 void TerminalStation::onTimer(uint64_t now) {
-  if (!registry_.ready()) return;
+  if (!ready()) return;
   Packet out;
   if (window_ != 0 && now >= window_) cancel();
   if (window_ != 0) {
@@ -195,7 +217,7 @@ void TerminalStation::onTimer(uint64_t now) {
 bool TerminalStation::publishState(uint64_t now, const State& msg, Check check,
                                    uint16_t budget_ms) {
   Packet out;
-  const bool sent = registry_.ready() && endpoint_ != nullptr &&
+  const bool sent = ready() && endpoint_ != nullptr &&
                     endpoint_->publishState(now, msg, check, out, budget_ms) &&
                     sendEndpoint(*endpoint_, out);
   update();
@@ -205,7 +227,7 @@ bool TerminalStation::publishState(uint64_t now, const State& msg, Check check,
 bool TerminalStation::setLocalOutputs(uint64_t now, uint32_t outputs,
                                       Check mode) {
   Packet out;
-  const bool sent = registry_.ready() && endpoint_ != nullptr &&
+  const bool sent = ready() && endpoint_ != nullptr &&
                     endpoint_->setLocalOutputs(now, outputs, mode, out) &&
                     sendEndpoint(*endpoint_, out);
   update();
@@ -214,7 +236,7 @@ bool TerminalStation::setLocalOutputs(uint64_t now, uint32_t outputs,
 
 bool TerminalStation::probe(uint64_t now, uint16_t budget_ms) {
   Packet out;
-  const bool sent = registry_.ready() && endpoint_ != nullptr &&
+  const bool sent = ready() && endpoint_ != nullptr &&
                     endpoint_->probe(now, out, budget_ms) &&
                     sendEndpoint(*endpoint_, out);
   update();

@@ -1,12 +1,10 @@
 #pragma once
-#include <memory>
-#include <vector>
-
-#include "registry.h"
+#include "endpoint.h"
 
 namespace roo_comms {
 namespace radio {
 class Station;
+struct Pairing;
 
 /// Radio and one-shot timer for one station. Dispatch incoming events on the
 /// station task. The link must outlive the station.
@@ -43,7 +41,7 @@ class Link {
   Station* station_ = nullptr;
 };
 
-/// Common radio framing and enrollment storage for one scheduler task.
+/// Common radio framing and event dispatch for one scheduler task.
 /// Construct a TerminalStation, RepeaterStation or HubStation for the role.
 class Station {
  public:
@@ -58,10 +56,6 @@ class Station {
   /// Returns whether the local commissioning window is open.
   bool pairing() const { return window_ != 0; }
 
-  /// Exposes operation status and last recognition time for the specified
-  /// device.
-  virtual const Endpoint* endpoint(const Address& device) const = 0;
-
  private:
   friend class Link;
   void receive(uint64_t now, uint64_t utc, const Address& source,
@@ -74,20 +68,13 @@ class Station {
   virtual uint64_t deadline() const = 0;
   virtual void onTimer(uint64_t now) = 0;
 
-  Station(Registry& registry, Link& link, uint8_t first, uint8_t count);
+  Station(Link& link, uint8_t first, uint8_t count);
 
-  // The role supplies the commit policy for the negotiated credentials.
   struct Attempt : EnrollmentStore {
-    Attempt(Station& station, const Commission& discovery, const Address& hub,
-            uint8_t channel, bool replace);
-
-    bool install(const Credentials& credentials, uint64_t utc);
-
-    Station& station;
-    Entry entry{};
-    bool replace;
-    bool installed = false;
+    static void Describe(Pairing& entry, const Commission& discovery,
+                         const Address& hub, uint8_t channel);
     Enrollment session;
+    bool installed = false;
   };
 
   static constexpr Address kBroadcast = {255, 255, 255, 255, 255, 255};
@@ -95,17 +82,14 @@ class Station {
   bool initialize();
   bool activate(uint8_t channel);
   bool legal(uint8_t channel) const;
-  bool attach(const Entry& entry);
   bool sendEndpoint(Endpoint& endpoint, const Packet& packet);
-  virtual bool bind(const Entry& entry, const Profile& role,
-                    const Journal& journal) = 0;
+  virtual bool ready() const = 0;
   virtual uint8_t channel() const = 0;
   virtual void commission(uint64_t now, uint64_t utc, const Address& from,
                           const Address& dest, uint8_t channel,
                           const Packet& packet, const Commission& message) = 0;
   virtual void data(uint64_t now, uint64_t utc, const Packet& packet) = 0;
 
-  Registry& registry_;
   Link& link_;
   uint8_t first_;
   uint8_t count_;

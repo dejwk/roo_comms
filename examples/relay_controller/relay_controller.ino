@@ -158,7 +158,7 @@ void command(char* line, uint64_t now) {
 void setup() {
   Serial.begin(115200);
   if (!radio_link.begin()) return;
-  Read loaded = registry.load(true, Registry::Source::CurrentInstallation);
+  Read loaded = registry.load(StorageSource::CurrentInstallation);
   if (loaded == Read::Missing && registry.createHub(radio_link.first())) {
     loaded = Read::Ok;
   }

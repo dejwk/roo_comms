@@ -17,7 +17,7 @@ PreferenceBlobs primary("motion");
 PreferenceBlobs backup("motion-b");
 PreferenceBlobs heads("motion-h");
 WitnessedBlobs records(primary, backup, heads);
-Registry members(records);
+PairingStore store(records);
 TerminalEvents events;
 Descriptor role;
 PairingMemory memory;
@@ -33,11 +33,11 @@ void setup() {
       roo::comms::PairingDescriptor::BinarySensor::Type::kMotion);
   role.mutable_binary_sensor()->set_hold_ms(kHoldMs);
   if (!radio_link.begin() ||
-      members.load(false, Registry::Source::CurrentInstallation) != Read::Ok) {
+      store.load(StorageSource::CurrentInstallation) != Read::Ok) {
     return;
   }
   device = std::make_unique<TerminalStation>(
-      members, radio_link, events, radio_link.first(), radio_link.count());
+      store, radio_link, events, radio_link.first(), radio_link.count());
   if (!device->begin()) device.reset();
 }
 
@@ -50,7 +50,7 @@ void loop() {
   scheduler.executeEligibleTasks();
   pairing.poll(now, *device, role);
   State state;
-  if (!device->pairing() && device->endpoint(radio_link.address()) != nullptr &&
+  if (!device->pairing() && device->endpoint() != nullptr &&
       reports.sample(now, digitalRead(kInput) == LOW, state)) {
     device->publishState(now, state);
   }

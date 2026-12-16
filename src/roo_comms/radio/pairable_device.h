@@ -88,7 +88,7 @@ class PairableDevice final : private TerminalEvents,
   Memory& memory_;
   StateSignaler* signaler_;
   Blobs& storage_;
-  Registry registry_;
+  PairingStore store_;
   LocalPairing pairing_;
   EspNowLink link_;
   std::unique_ptr<TerminalStation> station_;

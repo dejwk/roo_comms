@@ -32,7 +32,7 @@ PreferenceBlobs primary("roo-v1-device");
 PreferenceBlobs alternate("roo-v1-device-b");
 PreferenceBlobs heads("roo-v1-device-h");
 WitnessedBlobs blobs(primary, alternate, heads);
-Registry registry(blobs);
+PairingStore store(blobs);
 class Events : public TerminalEvents {
   void enrolled(const Address&) override {
     Serial.println("Enrolled with hub.");
@@ -45,14 +45,14 @@ void setup() {
   Serial.begin(115200);
   pairing.begin(blobs);
   if (!radio_link.begin() ||
-      registry.load(false, Registry::Source::CurrentInstallation) != Read::Ok) {
+      store.load(StorageSource::CurrentInstallation) != Read::Ok) {
     return;
   }
   descriptor.mutable_sensor()->set_temperature_probe_count(1);
   descriptor.mutable_sensor()->set_has_aht20(true);
   descriptor.mutable_sensor()->set_has_bmp280(true);
   device = std::make_unique<TerminalStation>(
-      registry, radio_link, events, radio_link.first(), radio_link.count());
+      store, radio_link, events, radio_link.first(), radio_link.count());
   if (!device->begin()) {
     device.reset();
     return;
@@ -83,7 +83,7 @@ void loop() {
   static bool waiting = false;
   static uint64_t started = 0;
   static uint64_t next_send = 0;
-  const auto* endpoint = device->endpoint(radio_link.address());
+  const auto* endpoint = device->endpoint();
   if (!running && endpoint != nullptr && Serial.available() > 0 &&
       Serial.read() == 'b') {
     running = true;

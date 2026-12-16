@@ -14,7 +14,7 @@ using testing::MemoryBlobs;
 TEST(Registry, RebootAndAtomicReplacement) {
   MemoryBlobs blobs;
   Registry r(blobs);
-  ASSERT_EQ(r.load(true, Registry::Source::CurrentInstallation), Read::Missing);
+  ASSERT_EQ(r.load(StorageSource::CurrentInstallation), Read::Missing);
   ASSERT_TRUE(r.createHub(3));
   Entry e{};
   e.channel = 3;
@@ -41,7 +41,7 @@ TEST(Registry, RebootAndAtomicReplacement) {
   j.reserved = 256;
   ASSERT_TRUE(r.save(e.credentials.member.id, j));
   Registry boot(blobs);
-  ASSERT_EQ(boot.load(true, Registry::Source::CurrentInstallation), Read::Ok);
+  ASSERT_EQ(boot.load(StorageSource::CurrentInstallation), Read::Ok);
   Packet out;
   EXPECT_TRUE(boot.recover(e.device, proof, 120000, out));
   EXPECT_FALSE(boot.recover(e.device, proof, 120001, out));
@@ -53,19 +53,18 @@ TEST(Registry, RebootAndAtomicReplacement) {
   EXPECT_FALSE(boot.install(e, true));
   EXPECT_FALSE(boot.ready());
   blobs.fail.clear();
-  ASSERT_EQ(boot.load(true, Registry::Source::CurrentInstallation), Read::Ok);
+  ASSERT_EQ(boot.load(StorageSource::CurrentInstallation), Read::Ok);
   ASSERT_NE(boot.find(Bytes<8>{}), nullptr);
   ASSERT_TRUE(boot.restore(Bytes<8>{}, j));
   EXPECT_EQ(j.reserved, 256u);
   ASSERT_TRUE(boot.install(e, true));
   EXPECT_EQ(boot.find(Bytes<8>{}), nullptr);
   ASSERT_TRUE(boot.reset());
-  ASSERT_EQ(boot.load(true, Registry::Source::CurrentInstallation), Read::Ok);
+  ASSERT_EQ(boot.load(StorageSource::CurrentInstallation), Read::Ok);
   EXPECT_TRUE(boot.entries().empty());
   EXPECT_EQ(boot.identity().seed, r.identity().seed);
   blobs.values.erase("members1");
-  EXPECT_EQ(boot.load(true, Registry::Source::CurrentInstallation),
-            Read::Error);
+  EXPECT_EQ(boot.load(StorageSource::CurrentInstallation), Read::Error);
   EXPECT_FALSE(boot.ready());
   EXPECT_FALSE(boot.createHub(3));
 }
@@ -97,25 +96,25 @@ TEST(Registry, WellFormedRollbackFailsClosed) {
   auto current_first = first.values, current_second = second.values;
   first.values = enrolled_first;
   second.values = enrolled_second;
-  EXPECT_EQ(hub.load(true, Registry::Source::CurrentInstallation), Read::Error);
+  EXPECT_EQ(hub.load(StorageSource::CurrentInstallation), Read::Error);
   EXPECT_FALSE(hub.ready());
   // Two catalog changes place an older but structurally valid catalog in
   // the same bank selected by the current head.
   first.values = current_first;
   second.values = current_second;
   Registry fresh(records);
-  ASSERT_EQ(fresh.load(true, Registry::Source::CurrentInstallation), Read::Ok);
+  ASSERT_EQ(fresh.load(StorageSource::CurrentInstallation), Read::Ok);
   e.device[0] = 2;
   e.credentials.member.id[0] = 2;
   ASSERT_TRUE(fresh.install(e, false));
   first.values = initial_first;
   second.values = initial_second;
-  EXPECT_EQ(hub.load(true, Registry::Source::CurrentInstallation), Read::Error);
+  EXPECT_EQ(hub.load(StorageSource::CurrentInstallation), Read::Error);
   EXPECT_FALSE(hub.ready());
   // A full flash restore also rolls back the heads. Its origin must be
   // supplied independently by the restore tool before enabling any radio.
   heads.values = initial_heads;
-  EXPECT_EQ(hub.load(true, Registry::Source::RestoredOrUnknown), Read::Error);
+  EXPECT_EQ(hub.load(StorageSource::RestoredOrUnknown), Read::Error);
   EXPECT_FALSE(hub.ready());
 }
 TEST(Registry, FailedHeadCommitKeepsPreviousNonceReservation) {
@@ -140,15 +139,13 @@ TEST(Registry, ReopensDurableRooPrefsRecordsOnEmulatedEsp32) {
   Registry hub(records);
   ASSERT_TRUE(hub.createHub(3));
   Registry restarted(records);
-  ASSERT_EQ(restarted.load(true, Registry::Source::CurrentInstallation),
-            Read::Ok);
+  ASSERT_EQ(restarted.load(StorageSource::CurrentInstallation), Read::Ok);
   EXPECT_EQ(restarted.identity().seed, hub.identity().seed);
   std::vector<uint8_t> v;
   ASSERT_EQ(records.read("identity1", v), Read::Ok);
   v.front() ^= 1;
   ASSERT_TRUE(a.put("identity1", v.data(), v.size()));
-  EXPECT_EQ(restarted.load(true, Registry::Source::CurrentInstallation),
-            Read::Error);
+  EXPECT_EQ(restarted.load(StorageSource::CurrentInstallation), Read::Error);
   EXPECT_FALSE(restarted.ready());
 }
 }  // namespace

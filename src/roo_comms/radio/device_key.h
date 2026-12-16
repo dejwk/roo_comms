@@ -1,5 +1,6 @@
 #pragma once
-#include "roo_comms/radio/registry.h"
+#include "blobs.h"
+#include "spake.h"
 
 namespace roo_comms {
 namespace radio {

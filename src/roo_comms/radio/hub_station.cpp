@@ -46,14 +46,27 @@ struct HubStation::Peer : JournalStore, Delivery {
 };
 
 struct HubStation::Approval : Attempt {
-  using Attempt::Attempt;
+  Approval(HubStation& station, const Commission& discovery, bool replace)
+      : station(station), replace(replace) {
+    Describe(entry, discovery, station.own_, station.channel());
+  }
+
+  HubStation& station;
+  Entry entry{};
+  bool replace;
   uint64_t expiry = 0;
   uint64_t installed_utc = 0;
 
   bool commit(const Credentials& c, const Packet& proof,
               const Packet& final) override {
-    return Registry::Cache(entry, proof, final, expiry) &&
-           install(c, installed_utc);
+    entry.credentials = c;
+    Registry& registry = station.registry_;
+    if (!Registry::Cache(entry, proof, final, expiry) ||
+        !registry.install(entry, replace, installed_utc)) {
+      return false;
+    }
+    installed = station.attach(*registry.device(entry.device));
+    return installed;
   }
 };
 
@@ -67,7 +80,8 @@ struct HubStation::Candidate {
 HubStation::HubStation(Registry& registry, Link& link, HubEvents& events,
                        uint8_t first, uint8_t count, uint8_t minimum_pin,
                        uint32_t rotation_days)
-    : Station(registry, link, first, count),
+    : Station(link, first, count),
+      registry_(registry),
       events_(events),
       minimum_pin_(minimum_pin),
       rotation_days_(rotation_days) {}
@@ -86,8 +100,13 @@ const Endpoint* HubStation::endpoint(const Address& d) const {
   return p == nullptr ? nullptr : &p->endpoint;
 }
 
-bool HubStation::bind(const Entry& entry, const Profile& role,
-                      const Journal& journal) {
+bool HubStation::attach(const Entry& entry) {
+  Profile role;
+  Journal journal;
+  if (!entry.profile(role) ||
+      !registry_.restore(entry.credentials.member.id, journal)) {
+    return false;
+  }
   auto p = std::make_unique<Peer>(*this, entry, role, journal);
   peers_.erase(std::remove_if(peers_.begin(), peers_.end(),
                               [&](const std::unique_ptr<Peer>& other) {
@@ -165,8 +184,7 @@ bool HubStation::approve(uint64_t now, const Address& mac,
     ok = ok && detail::Random(c.member.id.data(), 8);
   } while (ok && registry_.find(c.member.id) != nullptr);
   chosen->consumed = true;
-  auto attempt =
-      std::make_unique<Approval>(*this, d, own_, id.channel, replace);
+  auto attempt = std::make_unique<Approval>(*this, d, replace);
   ok = ok && attempt->session.approve(now, window_, own_, id.channel,
                                       chosen->request, pin, c);
 

@@ -15,7 +15,7 @@ PreferenceBlobs primary("plug");
 PreferenceBlobs backup("plug-b");
 PreferenceBlobs heads("plug-h");
 WitnessedBlobs records(primary, backup, heads);
-Registry members(records);
+PairingStore store(records);
 roo_prefs::Collection meter("plug-meter");
 roo_prefs::RetainedPref<uint64_t>::Cache total_cache{};
 roo_prefs::RetainedPref<uint64_t> total(meter, "wh", total_cache);
@@ -46,11 +46,11 @@ void setup() {
   role.mutable_smart_plug()->set_measures_power(true);
   role.mutable_smart_plug()->set_measures_energy(true);
   if (!radio_link.begin() ||
-      members.load(false, Registry::Source::CurrentInstallation) != Read::Ok) {
+      store.load(StorageSource::CurrentInstallation) != Read::Ok) {
     return;
   }
   device = std::make_unique<TerminalStation>(
-      members, radio_link, events, radio_link.first(), radio_link.count());
+      store, radio_link, events, radio_link.first(), radio_link.count());
   if (!device->begin()) device.reset();
 }
 
@@ -63,7 +63,7 @@ void loop() {
   scheduler.executeEligibleTasks();
   pairing.poll(now, *device, role, kActuator);
   static uint64_t next = 0;
-  if (!device->pairing() && device->endpoint(radio_link.address()) != nullptr) {
+  if (!device->pairing() && device->endpoint() != nullptr) {
     int key = Serial.read();
     // 'w' simulates one additional Wh from a persistent meter.
     if (key == 'w' && total.get() != UINT64_MAX &&

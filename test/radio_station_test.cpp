@@ -68,13 +68,12 @@ struct Events : HubEvents, TerminalEvents {
 // if the previous firmware on this board was a repeater.
 TEST(Station, ForwardingRequiresRepeaterStation) {
   testing::MemoryBlobs db;
-  Registry registry(db);
-  ASSERT_EQ(registry.load(false, Registry::Source::CurrentInstallation),
-            Read::Ok);
+  PairingStore store(db);
+  ASSERT_EQ(store.load(StorageSource::CurrentInstallation), Read::Ok);
   std::deque<Air> bus;
   TestLink link(2, bus);
   Events events;
-  Entry entry;
+  Pairing entry;
   entry.device = link.mac;
   entry.channel = 1;
   Descriptor role;
@@ -83,8 +82,8 @@ TEST(Station, ForwardingRequiresRepeaterStation) {
   ASSERT_EQ(roo_pb::Serialize(role, entry.descriptor.data(), 64, size),
             roo_pb::Status::kOk);
   entry.descriptor_size = size;
-  ASSERT_TRUE(registry.install(entry, false));
-  TerminalStation device(registry, link, events, 1, 3);
+  ASSERT_TRUE(store.install(entry));
+  TerminalStation device(store, link, events, 1, 3);
   ASSERT_TRUE(device.begin());
   Member other{};
   other.id[0] = 5;
@@ -103,13 +102,12 @@ TEST(Station, ForwardingRequiresRepeaterStation) {
 // changes or expiration.
 TEST(Station, DiscoveryDeadlines) {
   testing::MemoryBlobs db;
-  Registry registry(db);
-  ASSERT_EQ(registry.load(false, Registry::Source::CurrentInstallation),
-            Read::Ok);
+  PairingStore store(db);
+  ASSERT_EQ(store.load(StorageSource::CurrentInstallation), Read::Ok);
   std::deque<Air> bus;
   TestLink link(2, bus);
   Events events;
-  TerminalStation device(registry, link, events, 1, 3);
+  TerminalStation device(store, link, events, 1, 3);
   ASSERT_TRUE(device.begin());
   EXPECT_EQ(link.due, UINT64_MAX);
   Descriptor role;
@@ -186,9 +184,10 @@ TEST(Station, ExactApproval) {
 // of pairing loss. Both clocks start unsynchronized.
 TEST(Station, CommissionAndRecover) {
   testing::MemoryBlobs hb, db;
-  Registry hr(hb), dr(db);
+  Registry hr(hb);
+  PairingStore dr(db);
   ASSERT_TRUE(hr.createHub(3));
-  ASSERT_EQ(dr.load(false, Registry::Source::CurrentInstallation), Read::Ok);
+  ASSERT_EQ(dr.load(StorageSource::CurrentInstallation), Read::Ok);
   std::deque<Air> bus;
   TestLink hl(1, bus), dl(2, bus);
   Events he, de;
@@ -228,25 +227,25 @@ TEST(Station, CommissionAndRecover) {
   EXPECT_TRUE(dropped);
   EXPECT_EQ(he.pairs, 1);
   EXPECT_EQ(de.pairs, 1);
-  ASSERT_NE(dev.endpoint(dl.mac), nullptr);
+  ASSERT_NE(dev.endpoint(), nullptr);
   State sample;
   sample.mutable_sensor()->add_probe_temperatures_celsius(20);
   ASSERT_TRUE(dev.publishState(40000, sample));
   ASSERT_TRUE(dev.publishState(40001, sample));
   drain(40002);
   EXPECT_EQ(he.samples, 2);
-  EXPECT_EQ(dev.endpoint(dl.mac)->status(), Status::Recognized);
+  EXPECT_EQ(dev.endpoint()->status(), Status::Recognized);
   EXPECT_EQ(de.status, Status::Recognized);
   EXPECT_EQ(dl.due, UINT64_MAX);
-  EXPECT_FALSE(dev.endpoint(dl.mac)->checkDue(52499));
-  EXPECT_TRUE(dev.endpoint(dl.mac)->checkDue(52500));
+  EXPECT_FALSE(dev.endpoint()->checkDue(52499));
+  EXPECT_TRUE(dev.endpoint()->checkDue(52500));
   ASSERT_TRUE(hub.reset());
   ASSERT_TRUE(dev.probe(52500));
   drain(52501);
-  EXPECT_EQ(dev.endpoint(dl.mac)->status(), Status::PairingLost);
+  EXPECT_EQ(dev.endpoint()->status(), Status::PairingLost);
   TerminalStation boot(dr, dl, de, 1, 3);
   ASSERT_TRUE(boot.begin());
-  EXPECT_EQ(boot.endpoint(dl.mac)->status(), Status::PairingLost);
+  EXPECT_EQ(boot.endpoint()->status(), Status::PairingLost);
 }
 // Drop each direct commissioning flight once, separately, including the
 // broadcast discovery and its ready response. Use a single approval per run.
@@ -254,9 +253,10 @@ TEST(Station, PacketLossAtEachCommissioningFlight) {
   for (unsigned loss = 0; loss < 8; ++loss) {
     SCOPED_TRACE(loss);
     testing::MemoryBlobs hb, db;
-    Registry hr(hb), dr(db);
+    Registry hr(hb);
+    PairingStore dr(db);
     ASSERT_TRUE(hr.createHub(3));
-    ASSERT_EQ(dr.load(false, Registry::Source::CurrentInstallation), Read::Ok);
+    ASSERT_EQ(dr.load(StorageSource::CurrentInstallation), Read::Ok);
     std::deque<Air> bus;
     TestLink hl(1, bus), dl(2, bus);
     Events he, de;
@@ -312,16 +312,17 @@ TEST(Station, PacketLossAtEachCommissioningFlight) {
 TEST(Station, LostEnrollmentAcrossHubRestart) {
   for (bool clock : {false, true}) {
     testing::MemoryBlobs hb, db;
-    Registry hr(hb), dr(db);
+    Registry hr(hb);
+    PairingStore dr(db);
     ASSERT_TRUE(hr.createHub(3));
-    ASSERT_EQ(dr.load(false, Registry::Source::CurrentInstallation), Read::Ok);
+    ASSERT_EQ(dr.load(StorageSource::CurrentInstallation), Read::Ok);
     std::deque<Air> bus;
     TestLink hl(1, bus), dl(2, bus);
     Events he, de;
     std::unique_ptr<HubStation> hub;
     auto boot = [&] {
       hub.reset();
-      EXPECT_EQ(hr.load(true, Registry::Source::CurrentInstallation), Read::Ok);
+      EXPECT_EQ(hr.load(StorageSource::CurrentInstallation), Read::Ok);
       hub = std::make_unique<HubStation>(hr, hl, he, 1, 3);
       EXPECT_TRUE(hub->begin());
     };
@@ -361,9 +362,9 @@ TEST(Station, LostEnrollmentAcrossHubRestart) {
         }
       }
       ASSERT_TRUE(approved);
-      ASSERT_NE(dr.device(dl.mac), nullptr);
+      ASSERT_NE(dr.current(), nullptr);
       ASSERT_NE(hr.device(dl.mac), nullptr);
-      EXPECT_EQ(dr.device(dl.mac)->credentials.member.id ==
+      EXPECT_EQ(dr.current()->credentials.member.id ==
                     hr.device(dl.mac)->credentials.member.id,
                 clock || round != 1);
     }
@@ -373,10 +374,12 @@ TEST(Station, LostEnrollmentAcrossHubRestart) {
 // The sleeping sensor has no direct route to the hub in either direction.
 TEST(Station, TerminalResetPreservesItsOnlyRepeater) {
   testing::MemoryBlobs hb, rb, sb;
-  Registry hr(hb), rr(rb), sr(sb);
+  Registry hr(hb);
+  PairingStore rr(rb);
+  PairingStore sr(sb);
   ASSERT_TRUE(hr.createHub(3));
-  ASSERT_EQ(rr.load(false, Registry::Source::CurrentInstallation), Read::Ok);
-  ASSERT_EQ(sr.load(false, Registry::Source::CurrentInstallation), Read::Ok);
+  ASSERT_EQ(rr.load(StorageSource::CurrentInstallation), Read::Ok);
+  ASSERT_EQ(sr.load(StorageSource::CurrentInstallation), Read::Ok);
   std::deque<Air> bus;
   TestLink hl(1, bus), rl(2, bus), sl(3, bus);
   Events he, re, se;
@@ -399,7 +402,7 @@ TEST(Station, TerminalResetPreservesItsOnlyRepeater) {
               roo_pb::Status::kOk);
     entry.descriptor_size = size;
     ASSERT_TRUE(hr.install(entry, false));
-    ASSERT_TRUE((repeater ? rr : sr).install(entry, false));
+    ASSERT_TRUE((repeater ? rr : sr).install(entry));
   }
   HubStation hub(hr, hl, he, 1, 3);
   RepeaterStation relay(rr, rl, re, 1, 3);
@@ -427,11 +430,11 @@ TEST(Station, TerminalResetPreservesItsOnlyRepeater) {
   };
   ASSERT_TRUE(relay.probe(1));
   advance(1);
-  ASSERT_EQ(relay.endpoint(rl.mac)->status(), Status::Recognized);
+  ASSERT_EQ(relay.endpoint()->status(), Status::Recognized);
   awake = true;
   ASSERT_TRUE(sensor.probe(60000));
   advance(60000);
-  EXPECT_EQ(sensor.endpoint(sl.mac)->status(), Status::PairingLost);
+  EXPECT_EQ(sensor.endpoint()->status(), Status::PairingLost);
 }
 TEST(Station, UntrustedRestoreSuppressesAbsenceFromAnAlreadyRunningHub) {
   testing::MemoryBlobs hb;
@@ -452,7 +455,7 @@ TEST(Station, UntrustedRestoreSuppressesAbsenceFromAnAlreadyRunningHub) {
   link.received(10, 0, Address{2}, broadcast, 3, check);
   ASSERT_EQ(bus.size(), 1u);
   bus.clear();
-  ASSERT_EQ(hr.load(true, Registry::Source::RestoredOrUnknown), Read::Error);
+  ASSERT_EQ(hr.load(StorageSource::RestoredOrUnknown), Read::Error);
   link.received(10000, 0, Address{2}, broadcast, 3, check);
   link.advance(10001);
   EXPECT_TRUE(bus.empty());

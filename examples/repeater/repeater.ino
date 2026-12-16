@@ -29,7 +29,7 @@ PreferenceBlobs primary("roo-v1-device");
 PreferenceBlobs alternate("roo-v1-device-b");
 PreferenceBlobs heads("roo-v1-device-h");
 WitnessedBlobs blobs(primary, alternate, heads);
-Registry registry(blobs);
+PairingStore store(blobs);
 class Events : public TerminalEvents {
   void enrolled(const Address&) override {
     Serial.println("Enrolled with hub.");
@@ -42,12 +42,12 @@ void setup() {
   Serial.begin(115200);
   pairing.begin(blobs);
   if (!radio_link.begin() ||
-      registry.load(false, Registry::Source::CurrentInstallation) != Read::Ok) {
+      store.load(StorageSource::CurrentInstallation) != Read::Ok) {
     return;
   }
   descriptor.mutable_repeater();
   device = std::make_unique<RepeaterStation>(
-      registry, radio_link, events, radio_link.first(), radio_link.count());
+      store, radio_link, events, radio_link.first(), radio_link.count());
   if (!device->begin()) {
     device.reset();
     return;
@@ -71,7 +71,7 @@ void loop() {
   scheduler.executeEligibleTasks();
   pairing.poll(now, *device, descriptor);
   static Status previous = Status::Idle;
-  const Endpoint* endpoint = device->endpoint(radio_link.address());
+  const Endpoint* endpoint = device->endpoint();
   if (!device->pairing() && endpoint != nullptr && endpoint->checkDue(now)) {
     device->probe(now);
   }

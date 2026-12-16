@@ -40,7 +40,7 @@ PairableDevice::PairableDevice(roo_scheduler::Scheduler& scheduler,
       memory_(memory),
       signaler_(signaler),
       storage_(storage == nullptr ? DefaultStorage() : *storage),
-      registry_(storage_),
+      store_(storage_),
       pairing_(button_gpio, memory.pairing),
       link_(scheduler),
       work_(scheduler, [this] { service(); }),
@@ -116,7 +116,7 @@ bool PairableDevice::startRadio() {
   if (radio_started_ || !link_.begin()) return false;
   radio_started_ = true;
   auto station = std::make_unique<TerminalStation>(
-      registry_, link_, static_cast<TerminalEvents&>(*this), link_.first(),
+      store_, link_, static_cast<TerminalEvents&>(*this), link_.first(),
       link_.count(), check_interval_ms_);
   if (!station->begin()) return false;
   if (IsTimerWake()) {
@@ -145,9 +145,8 @@ void PairableDevice::serviceBeforeRadio(uint64_t now) {
       return;
     }
   }
-  if (!registry_.ready() &&
-      registry_.load(false, Registry::Source::CurrentInstallation) !=
-          Read::Ok) {
+  if (!store_.ready() &&
+      store_.load(StorageSource::CurrentInstallation) != Read::Ok) {
     transition(DeviceState::Error);
     return;
   }
@@ -156,17 +155,8 @@ void PairableDevice::serviceBeforeRadio(uint64_t now) {
     return;
   }
   if (state_ != DeviceState::Startup) return;
-  if (registry_.entries().empty()) {
-    transition(DeviceState::Unpaired);
-    return;
-  }
-  Journal journal;
-  if (!registry_.restore(registry_.entries().front().credentials.member.id,
-                         journal)) {
-    transition(DeviceState::Error);
-    return;
-  }
-  transition(journal.lost == 0 ? DeviceState::Ready : DeviceState::Unpaired);
+  const bool paired = store_.current() != nullptr && store_.journal().lost == 0;
+  transition(paired ? DeviceState::Ready : DeviceState::Unpaired);
 }
 
 void PairableDevice::service() {
@@ -176,7 +166,7 @@ void PairableDevice::service() {
     const bool holding = pairing_.poll(NowMs(), *station_, *descriptor_);
     const Endpoint* endpoint = station_->endpoint();
     const uint64_t now = NowMs();
-    if (!registry_.ready()) {
+    if (!store_.ready()) {
       transition(DeviceState::Error);
     } else if (station_->pairing()) {
       transition(DeviceState::Pairing);

@@ -45,17 +45,16 @@ struct Sensor : ::testing::Test {
   }
 
   void enroll() {
-    Registry registry(storage);
-    ASSERT_EQ(registry.load(false, Registry::Source::CurrentInstallation),
-              Read::Ok);
-    Entry entry;
+    PairingStore store(storage);
+    ASSERT_EQ(store.load(StorageSource::CurrentInstallation), Read::Ok);
+    Pairing entry;
     ASSERT_EQ(esp_wifi_get_mac(WIFI_IF_STA, entry.device.data()), ESP_OK);
     entry.channel = 1;
     size_t size;
     ASSERT_EQ(roo_pb::Serialize(descriptor, entry.descriptor.data(), 64, size),
               roo_pb::Status::kOk);
     entry.descriptor_size = size;
-    ASSERT_TRUE(registry.install(entry, false));
+    ASSERT_TRUE(store.install(entry));
   }
 };
 

@@ -9,7 +9,7 @@ bool RepeaterStation::begin() {
   return TerminalStation::begin();
 }
 
-bool RepeaterStation::bind(const Entry& entry, const Profile& role,
+bool RepeaterStation::bind(const Pairing& entry, const Profile& role,
                            const Journal& journal) {
   repeater_.reset();
   if (!TerminalStation::bind(entry, role, journal)) return false;
@@ -29,7 +29,7 @@ void RepeaterStation::data(uint64_t now, uint64_t utc, const Packet& packet) {
 
 uint64_t RepeaterStation::deadline() const {
   uint64_t due = TerminalStation::deadline();
-  if (registry_.ready() && repeater_ != nullptr) {
+  if (ready() && repeater_ != nullptr) {
     due = std::min(due, repeater_->nextPoll());
   }
   return due;
@@ -37,7 +37,7 @@ uint64_t RepeaterStation::deadline() const {
 
 void RepeaterStation::onTimer(uint64_t now) {
   TerminalStation::onTimer(now);
-  if (!registry_.ready()) return;
+  if (!ready()) return;
   Packet out;
   while (repeater_ != nullptr && repeater_->poll(now, out)) {
     link_.send(kBroadcast, out);

@@ -71,6 +71,7 @@ struct CountingStore : Blobs {
   void erase(const char* key) override { storage.erase(key); }
 } counters;
 Registry members(counters);
+PairingStore store(counters);
 RTC_DATA_ATTR SleepSchedule retained{};
 RTC_DATA_ATTR int64_t sleep_start_us = 0;
 RTC_DATA_ATTR unsigned wakes_left = 0;
@@ -137,7 +138,8 @@ bool command(char* cmd, uint64_t now) {
   if (!strcmp(cmd, "hub") || !strcmp(cmd, "sensor") ||
       !strcmp(cmd, "repeater")) {
     bool hub = !strcmp(cmd, "hub");
-    auto r = members.load(hub, Registry::Source::CurrentInstallation);
+    auto r = hub ? members.load(StorageSource::CurrentInstallation)
+                 : store.load(StorageSource::CurrentInstallation);
     if (r != Read::Ok && !(hub && r == Read::Missing && members.createHub(3))) {
       return false;
     }
@@ -160,11 +162,11 @@ bool command(char* cmd, uint64_t now) {
     } else {
       if (role.has_repeater()) {
         terminal = std::make_unique<RepeaterStation>(
-            members, bench_link, events, bench_link.first(), bench_link.count(),
+            store, bench_link, events, bench_link.first(), bench_link.count(),
             kBenchCheckIntervalMs);
       } else {
         terminal = std::make_unique<TerminalStation>(
-            members, bench_link, events, bench_link.first(), bench_link.count(),
+            store, bench_link, events, bench_link.first(), bench_link.count(),
             kBenchCheckIntervalMs);
       }
       station = terminal.get();
@@ -173,7 +175,7 @@ bool command(char* cmd, uint64_t now) {
   }
   if (station == nullptr) return false;
   if (!strcmp(cmd, "sleep-run")) {
-    if (!station->endpoint(bench_link.address())) return false;
+    if (terminal == nullptr || terminal->endpoint() == nullptr) return false;
     wakes_left = 14;
     sleep_run = true;
     sleep_sent = false;
@@ -203,7 +205,7 @@ bool command(char* cmd, uint64_t now) {
     return true;
   }
   if (!strcmp(cmd, "generation")) {
-    auto* ep = station->endpoint(bench_link.address());
+    auto* ep = terminal == nullptr ? nullptr : terminal->endpoint();
     if (ep == nullptr) return false;
     Serial.printf("GEN,%lu,%u\n", static_cast<unsigned long>(ep->generation()),
                   unsigned(ep->rotationStatus()));
@@ -213,7 +215,7 @@ bool command(char* cmd, uint64_t now) {
     return controller != nullptr && controller->reset();
   if (!strcmp(cmd, "probe")) return terminal != nullptr && terminal->probe(now);
   if (!strcmp(cmd, "state")) {
-    auto* ep = station->endpoint(bench_link.address());
+    auto* ep = terminal == nullptr ? nullptr : terminal->endpoint();
     if (ep == nullptr) return false;
     Serial.printf("STATE,%u\n", unsigned(ep->status()));
     return true;
@@ -262,7 +264,7 @@ void loop() {
   }
   if (station != nullptr) {
     scheduler.executeEligibleTasks();
-    auto* ep = station->endpoint(bench_link.address());
+    auto* ep = terminal == nullptr ? nullptr : terminal->endpoint();
     if (sleep_run && ep != nullptr) {
       if (!sleep_sent) {
         sent_at = now;

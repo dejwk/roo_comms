@@ -34,7 +34,7 @@ For a sleeping sensor, use `roo_comms::radio::PairableDevice` from `roo_comms/ra
 
 Keep a `PairableDevice::Memory` in trusted RTC memory. Pass the descriptor and a state callback to `device.begin()`, then run `scheduler.run()`. Measure on `DeviceState::Ready` and call `device.publishState(reading, done)`. Wait for the completion callback before calling `device.sleepFor()`. On `ReportResult::Interrupted`, let the next state transition handle pairing or recovery. See the [sleeping sensor](examples/sleeping_sensor/sleeping_sensor.ino) for a complete sketch.
 
-For low-level applications, choose a role from `roo_comms::radio`. The abstract `Station` handles common framing, channel validation and enrollment storage. Replace the former `Station(bool hub, ...)` constructor with the appropriate type and omit the boolean.
+For low-level applications, choose a role from `roo_comms::radio`. The abstract `Station` handles common framing, channel validation and event dispatch. Give a terminal or repeater a `PairingStore` for its one local enrollment. Only a hub needs a `Registry` with its recovery identity and member catalog. Both stores use `load(StorageSource::CurrentInstallation)` for the original installation and retain the v1 records. Use `StorageSource::RestoredOrUnknown` to disable traffic when the records may have been rolled back.
 
 | Role header under `roo_comms/radio/` | Station | Callbacks |
 | --- | --- | --- |
@@ -44,7 +44,7 @@ For low-level applications, choose a role from `roo_comms::radio`. The abstract 
 
 Only a `RepeaterStation` enrolled with a repeater descriptor forwards broadcasts. A hub owns admission, approval, report delivery and command tracking.
 
-Construct `EspNowLink` with a `roo_scheduler::SchedulingService`, call `link.begin()`, then `station.begin()`. Dispatch the scheduler with `scheduler.run()`. ESP-NOW receive and transmit callbacks queue work on that task. Each station arms its own one-shot alarm for discovery, retries, timeouts and forwarding. Terminal applications can handle `pairingChanged`, `statusChanged` and `transmitDrained` on `TerminalEvents`. For trusted UTC, override `EspNowLink::onFrame` and supply UTC milliseconds to `received`. UTC lets a restarted hub recover a lost final enrollment reply within its original expiry. The device and hub use monotonic deadlines during a boot. Keep a single station and registry owner per radio and NVS namespace.
+Construct `EspNowLink` with a `roo_scheduler::SchedulingService`, call `link.begin()`, then `station.begin()`. Dispatch the scheduler with `scheduler.run()`. ESP-NOW receive and transmit callbacks queue work on that task. Each station arms its own one-shot alarm for discovery, retries, timeouts and forwarding. Terminal applications can handle `pairingChanged`, `statusChanged` and `transmitDrained` on `TerminalEvents`. For trusted UTC, override `EspNowLink::onFrame` and supply UTC milliseconds to `received`. UTC lets a restarted hub recover a lost final enrollment reply within its original expiry. The device and hub use monotonic deadlines during a boot. Keep a single station and storage owner per radio and NVS namespace.
 
 ```cpp
 // Enroll with one independent temperature probe.
@@ -55,7 +55,7 @@ station.publishState(now_ms, reading);  // Checks on the first reporting wake an
 
 The optional `TerminalStation` constructor argument sets the local check interval in milliseconds. For a one-minute cadence, pass `60000` after the channel count. Zero disables routine checks. The optional `HubStation` arguments set the hub PIN minimum and rotation interval in days (default 90). Zero days disables calendar rotation. Counter maintenance and successor confirmation remain automatic. `Check::Now` and `probe()` explicitly request a receipt and restart the interval. Powered devices can call `endpoint->checkDue(now_ms)` after servicing the station to decide when to probe. A changed interval takes effect on the first eligible report after wake.
 
-A later reading can go out immediately while the previous check is pending. Read `station.endpoint(link.address())->status()` after enrollment. `Recognized` means the hub received the checked frame under the current pairing. `Unconfirmed` means the deadline expired. Only a verified `PairingLost` disables the terminal’s enrolled traffic. The optional final argument to `publishState`, `probe` and `command` sets the wake budget in milliseconds. Use `Check::None` for transmit-only samples.
+A later reading can go out immediately while the previous check is pending. Read `station.endpoint()->status()` after enrollment. `Recognized` means the hub received the checked frame under the current pairing. `Unconfirmed` means the deadline expired. Only a verified `PairingLost` disables the terminal’s enrolled traffic. The optional final argument to `publishState`, `probe` and `command` sets the wake budget in milliseconds. Use `Check::None` for transmit-only samples.
 
 The [sleeping sensor example](examples/sleeping_sensor/sleeping_sensor.ino) sends a synthetic temperature, waits for local ESP-NOW transmit completion and enters timer-driven deep sleep between notifications.
 

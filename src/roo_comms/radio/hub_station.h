@@ -1,4 +1,8 @@
 #pragma once
+#include <memory>
+#include <vector>
+
+#include "registry.h"
 #include "station.h"
 
 namespace roo_comms {
@@ -56,7 +60,9 @@ class HubStation final : public Station {
 
   bool begin() override;
   void cancel() override;
-  const Endpoint* endpoint(const Address& device) const override;
+
+  /// Returns the endpoint for an enrolled MAC, or nullptr.
+  const Endpoint* endpoint(const Address& device) const;
 
   /// Opens the hub admission window after user interaction.
   bool openHub(uint64_t now);
@@ -86,8 +92,8 @@ class HubStation final : public Station {
 
   Peer* lookup(const Address& device) const;
   uint8_t channel() const override { return registry_.identity().channel; }
-  bool bind(const Entry& entry, const Profile& role,
-            const Journal& journal) override;
+  bool ready() const override { return registry_.ready(); }
+  bool attach(const Entry& entry);
 
   void commission(uint64_t now, uint64_t utc, const Address& from,
                   const Address& dest, uint8_t channel, const Packet& packet,
@@ -95,6 +101,7 @@ class HubStation final : public Station {
 
   void data(uint64_t now, uint64_t utc, const Packet& packet) override;
 
+  Registry& registry_;
   HubEvents& events_;
   uint8_t minimum_pin_;
   uint32_t rotation_days_;

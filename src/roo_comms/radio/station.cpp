@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+#include "pairing.h"
+
 namespace roo_comms {
 namespace radio {
 void Link::received(uint64_t now, uint64_t utc, const Address& source,
@@ -41,12 +43,11 @@ bool Station::DescriptorOf(const Commission& d, Profile& role) {
          DecodeProfile(d.fields.data() + 2, d.size - 2, d.fields[1], role);
 }
 
-Station::Station(Registry& registry, Link& link, uint8_t first, uint8_t count)
-    : registry_(registry), link_(link), first_(first), count_(count) {}
+Station::Station(Link& link, uint8_t first, uint8_t count)
+    : link_(link), first_(first), count_(count) {}
 
-Station::Attempt::Attempt(Station& s, const Commission& d, const Address& hub,
-                          uint8_t channel, bool replacing)
-    : station(s), replace(replacing) {
+void Station::Attempt::Describe(Pairing& entry, const Commission& d,
+                                const Address& hub, uint8_t channel) {
   entry.device = d.device;
   entry.hub = hub;
   entry.channel = channel;
@@ -56,26 +57,8 @@ Station::Attempt::Attempt(Station& s, const Commission& d, const Address& hub,
               entry.descriptor.begin());
 }
 
-bool Station::Attempt::install(const Credentials& c, uint64_t utc) {
-  entry.credentials = c;
-  if (!station.registry_.install(entry, replace, utc)) return false;
-  installed = station.attach(*station.registry_.device(entry.device));
-  return installed;
-}
-
 bool Station::legal(uint8_t ch) const {
   return ch >= first_ && ch < first_ + count_;
-}
-
-bool Station::attach(const Entry& entry) {
-  Profile role;
-  Journal journal;
-  if (!DecodeProfile(entry.descriptor.data(), entry.descriptor_size,
-                     entry.capabilities, role) ||
-      !registry_.restore(entry.credentials.member.id, journal)) {
-    return false;
-  }
-  return bind(entry, role, journal);
 }
 
 bool Station::initialize() {
@@ -83,7 +66,7 @@ bool Station::initialize() {
     link_.station_ = nullptr;
     link_.setTimer(UINT64_MAX);
   }
-  if (!registry_.ready() || first_ < 1 || count_ == 0 || first_ + count_ > 15) {
+  if (!ready() || first_ < 1 || count_ == 0 || first_ + count_ > 15) {
     return false;
   }
   own_ = link_.address();
@@ -106,7 +89,7 @@ bool Station::sendEndpoint(Endpoint& endpoint, const Packet& packet) {
 
 void Station::receive(uint64_t now, uint64_t utc, const Address& from,
                       const Address& dest, uint8_t channel, const Packet& p) {
-  if (!registry_.ready() || !legal(channel)) return;
+  if (!ready() || !legal(channel)) return;
   Commission m;
   if (Decode(p, m)) {
     commission(now, utc, from, dest, channel, p, m);

@@ -1,4 +1,7 @@
 #pragma once
+#include <memory>
+
+#include "pairing_store.h"
 #include "station.h"
 
 namespace roo_comms {
@@ -37,18 +40,17 @@ class TerminalEvents {
 /// Drives discovery, local reporting and commands for one paired terminal.
 class TerminalStation : public Station, private JournalStore, private Delivery {
  public:
-  /// Uses the loaded device @p registry and legal channel range on @p link.
+  /// Uses the loaded local pairing @p store and legal channel range on @p link.
   /// @p events supplies local device actions. @p check_interval_ms sets the
   /// cadence for Check::IfDue and Endpoint::checkDue(). Zero allows only
   /// manual checks and automatic key maintenance.
-  TerminalStation(Registry& registry, Link& link, TerminalEvents& events,
+  TerminalStation(PairingStore& store, Link& link, TerminalEvents& events,
                   uint8_t first, uint8_t count,
                   uint32_t check_interval_ms = kDefaultCheckIntervalMs);
   ~TerminalStation() override;
 
   bool begin() override;
   void cancel() override;
-  const Endpoint* endpoint(const Address& device) const override;
 
   /// Returns the local endpoint or nullptr before enrollment.
   const Endpoint* endpoint() const { return endpoint_.get(); }
@@ -77,8 +79,9 @@ class TerminalStation : public Station, private JournalStore, private Delivery {
   void onTimer(uint64_t now) override;
   uint64_t deadline() const override;
 
-  bool bind(const Entry& entry, const Profile& role,
-            const Journal& journal) override;
+  bool ready() const override;
+  virtual bool bind(const Pairing& entry, const Profile& role,
+                    const Journal& journal);
 
   void commission(uint64_t now, uint64_t utc, const Address& from,
                   const Address& dest, uint8_t channel, const Packet& packet,
@@ -93,6 +96,7 @@ class TerminalStation : public Station, private JournalStore, private Delivery {
   Status last_status_ = Status::Idle;
 
   struct Join;
+  bool attach();
   void scan(uint64_t now);
   uint8_t channel() const override;
   bool save(const Journal& journal) override;
@@ -107,6 +111,8 @@ class TerminalStation : public Station, private JournalStore, private Delivery {
 
   bool apply(uint32_t state) override { return events_.apply(state); }
 
+  PairingStore& store_;
+  Bytes<8> pairing_id_{};
   TerminalEvents& events_;
   uint32_t check_interval_ms_;
   uint64_t scan_due_ = 0;

@@ -15,7 +15,7 @@ class RepeaterStation final : public TerminalStation {
   void onTimer(uint64_t now) override;
   uint64_t deadline() const override;
 
-  bool bind(const Entry& entry, const Profile& role,
+  bool bind(const Pairing& entry, const Profile& role,
             const Journal& journal) override;
   void data(uint64_t now, uint64_t utc, const Packet& packet) override;
   std::unique_ptr<Repeater> repeater_;
