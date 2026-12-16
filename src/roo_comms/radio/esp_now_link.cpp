@@ -3,11 +3,19 @@
 #include <esp_wifi.h>
 
 #include <algorithm>
+#include <atomic>
 
 #include "roo_comms.h"
 #include "roo_comms/transport/esp_now_transport.h"
+
 namespace roo_comms {
 namespace radio {
+namespace {
+
+std::atomic_flag radio_in_use = ATOMIC_FLAG_INIT;
+
+}  // namespace
+
 EspNowLink::EspNowLink(roo_scheduler::Scheduler& scheduler)
     : incoming_(scheduler, [this] { dispatch(); }),
       drained_(scheduler,
@@ -16,61 +24,64 @@ EspNowLink::EspNowLink(roo_scheduler::Scheduler& scheduler)
                }),
       timer_(scheduler, [this] {
         due_ = UINT64_MAX;
-        timerExpired(roo_time::Uptime::Now().inMillis());
+        timerExpired(now());
       }) {}
 
-bool EspNowLink::begin(std::function<void()> wake) {
+EspNowLink::~EspNowLink() {
+  if (count_ == 0) return;
+  End();
+  radio_in_use.clear();
+}
+
+bool EspNowLink::begin() {
+  if (count_ != 0) return true;
+  if (radio_in_use.test_and_set()) return false;
   Begin(kLongRangeMode);
   wifi_country_t country{};
   if (esp_wifi_get_mac(WIFI_IF_STA, own_.data()) != ESP_OK ||
       esp_wifi_get_country(&country) != ESP_OK || country.schan < 1 ||
       country.nchan == 0 || country.schan + country.nchan > 15) {
     End();
+    radio_in_use.clear();
     return false;
   }
   first_ = country.schan;
   count_ = country.nchan;
-  Transport().setAsyncIdleFn([this, wake] {
+  Transport().setAsyncIdleFn([this] {
     if (!drained_.is_scheduled()) drained_.scheduleNow();
-    if (wake != nullptr) wake();
   });
-  SetReceiverFn(
-      [this, wake](const Source& from, const void* bytes, size_t size) {
-        if (size < 28 || size > 250 || from.channel == 0) return;
-        roo::unique_lock<roo::mutex> lock(mutex_);
-        if (queued_ == 8) return;
-        Received& q = queue_[(head_ + queued_) % 8];
-        from.addr.writeTo(q.source.data());
-        from.destination.writeTo(q.dest.data());
-        q.channel = from.channel;
-        q.packet.size = size;
-        std::copy_n(static_cast<const uint8_t*>(bytes), size,
-                    q.packet.bytes.begin());
-        ++queued_;
-        lock.unlock();
-        if (!incoming_.is_scheduled()) incoming_.scheduleNow();
-        if (wake != nullptr) wake();
-      });
+  SetReceiverFn([this](const Source& from, const void* bytes, size_t size) {
+    if (size < 28 || size > 250 || from.channel == 0) return;
+    roo::unique_lock<roo::mutex> lock(mutex_);
+    if (queued_ == queue_.size()) return;
+    Received& q = queue_[(head_ + queued_) % queue_.size()];
+    from.addr.writeTo(q.source.data());
+    from.destination.writeTo(q.dest.data());
+    q.channel = from.channel;
+    q.packet.size = size;
+    std::copy_n(static_cast<const uint8_t*>(bytes), size,
+                q.packet.bytes.begin());
+    ++queued_;
+    lock.unlock();
+    if (!incoming_.is_scheduled()) incoming_.scheduleNow();
+  });
   return true;
 }
+
+uint64_t EspNowLink::now() const { return roo_time::Uptime::Now().inMillis(); }
+
 bool EspNowLink::tune(uint8_t ch) {
   if (ch < first_ || ch >= first_ + count_) return false;
   SetWiFiChannel(ch);
   return true;
 }
+
 bool EspNowLink::send(const Address& dest, const Packet& p) {
-  return p.size <= 250 && p.size > 0 &&
+  return count_ != 0 && p.size <= 250 && p.size > 0 &&
          SendAsync(roo_io::MacAddress(dest.data()), p.bytes.data(), p.size);
 }
+
 bool EspNowLink::idle() { return Transport().idle(); }
-bool EspNowLink::receive(Received& packet) {
-  roo::lock_guard<roo::mutex> lock(mutex_);
-  if (queued_ == 0) return false;
-  packet = queue_[head_];
-  head_ = (head_ + 1) % 8;
-  --queued_;
-  return true;
-}
 
 void EspNowLink::setTimer(uint64_t due) {
   if (due == due_) return;
@@ -87,9 +98,15 @@ void EspNowLink::onFrame(uint64_t now, const Received& frame) {
 }
 
 void EspNowLink::dispatch() {
-  Received frame;
-  for (unsigned i = 0; i < 8 && receive(frame); ++i) {
-    onFrame(roo_time::Uptime::Now().inMillis(), frame);
+  // Bound each turn so a continuous stream of frames cannot starve timers.
+  for (size_t i = 0; i < queue_.size(); ++i) {
+    roo::unique_lock<roo::mutex> lock(mutex_);
+    if (queued_ == 0) return;
+    Received frame = queue_[head_];
+    head_ = (head_ + 1) % queue_.size();
+    --queued_;
+    lock.unlock();
+    onFrame(now(), frame);
   }
 }
 

@@ -1,11 +1,24 @@
 #include <gtest/gtest.h>
 
+#include <vector>
+
 #include "radio_test_blobs.h"
 #include "roo_comms/radio/esp_now_link.h"
 #include "roo_comms/radio/hub_station.h"
+#include "roo_comms/radio/terminal_station.h"
 #include "roo_comms/transport/esp_now_transport.h"
+
 namespace roo_comms {
 namespace {
+
+struct RecordingLink : radio::EspNowLink {
+  using EspNowLink::EspNowLink;
+  std::vector<Received> frames;
+  void onFrame(uint64_t, const Received& frame) override {
+    frames.push_back(frame);
+  }
+};
+
 // Verifies temporary broadcast peers survive delayed send completions and
 // acquisition failures preserve existing peers.
 TEST(SecureTransport, PeerLifetime) {
@@ -30,34 +43,70 @@ TEST(SecureTransport, PeerLifetime) {
   EXPECT_TRUE(esp_now_is_peer_exist(raw));
 }
 
-// Verifies accepted packets wake the application after enqueue, and only the
-// last send completion wakes it, even on a failed delivery.
-TEST(SecureTransport, WakeOnReceiveAndDrain) {
+// Verifies only the final send completion notifies the terminal, on its
+// scheduler task, even if the last delivery failed.
+TEST(SecureTransport, TransmitDrainOnScheduler) {
+  struct Events : radio::TerminalEvents {
+    unsigned drained = 0;
+    void transmitDrained() override { ++drained; }
+  } events;
   roo_scheduler::SchedulingService scheduler;
   radio::EspNowLink link(scheduler);
-  unsigned wakes = 0;
-  ASSERT_TRUE(link.begin([&wakes] {
-    EXPECT_TRUE(Transport().idle());
-    ++wakes;
-  }));
-  const auto dest = roo_io::MacAddress::Broadcast();
-  uint8_t bytes[44] = {};
-  Transport().onDataRecv(dest, bytes, sizeof(bytes), dest, 0);
-  EXPECT_EQ(wakes, 0u);
-  Transport().onDataRecv(dest, bytes, sizeof(bytes), dest, link.first());
-  EXPECT_EQ(wakes, 1u);
-  radio::EspNowLink::Received packet;
-  EXPECT_TRUE(link.receive(packet));
+  ASSERT_TRUE(link.begin());
+  radio::testing::MemoryBlobs storage;
+  radio::PairingStore pairing(storage);
+  ASSERT_EQ(pairing.load(radio::StorageSource::CurrentInstallation),
+            radio::Read::Ok);
+  radio::TerminalStation terminal(pairing, link, events);
+  ASSERT_TRUE(terminal.begin());
   // Deliver completions manually so both sends stay pending on the emulator.
   ASSERT_EQ(esp_now_unregister_send_cb(), ESP_OK);
+  const auto dest = roo_io::MacAddress::Broadcast();
+  uint8_t bytes[44] = {};
   ASSERT_TRUE(Transport().sendOnceAsync(dest, bytes, sizeof(bytes)));
   ASSERT_TRUE(Transport().sendOnceAsync(dest, bytes, sizeof(bytes)));
   Transport().ackSent(dest, true);
-  EXPECT_EQ(wakes, 1u);
+  scheduler.executeEligibleTasks();
+  EXPECT_FALSE(link.idle());
+  EXPECT_EQ(events.drained, 0u);
   Transport().ackSent(dest, false);
-  EXPECT_EQ(wakes, 2u);
-  SetReceiverFn({});
-  End();
+  EXPECT_EQ(events.drained, 0u);
+  scheduler.executeEligibleTasks();
+  EXPECT_TRUE(link.idle());
+  EXPECT_EQ(events.drained, 1u);
+}
+
+// Verifies a failed second owner must leave the active link alone. Closing the
+// owner drops queued work and temporary peers even with an outstanding send.
+TEST(SecureTransport, ExclusiveOwnershipAndRestart) {
+  roo_scheduler::SchedulingService scheduler;
+  const auto dest = roo_io::MacAddress::Broadcast();
+  uint8_t bytes[44] = {};
+  {
+    RecordingLink link(scheduler);
+    ASSERT_TRUE(link.begin());
+    ASSERT_TRUE(link.begin());
+    {
+      RecordingLink other(scheduler);
+      EXPECT_FALSE(other.begin());
+    }
+    Transport().onDataRecv(dest, bytes, sizeof(bytes), dest, link.first());
+    scheduler.executeEligibleTasks();
+    EXPECT_EQ(link.frames.size(), 1u);
+    Transport().onDataRecv(dest, bytes, sizeof(bytes), dest, link.first());
+    ASSERT_EQ(esp_now_unregister_send_cb(), ESP_OK);
+    ASSERT_TRUE(Transport().sendOnceAsync(dest, bytes, sizeof(bytes)));
+    EXPECT_FALSE(link.idle());
+  }
+  EXPECT_TRUE(Transport().idle());
+  Transport().ackSent(dest, true);
+  Transport().onDataRecv(dest, bytes, sizeof(bytes), dest, 1);
+  EXPECT_EQ(scheduler.getNearestExecutionTime(), roo_time::Uptime::Max());
+  RecordingLink next(scheduler);
+  ASSERT_TRUE(next.begin());
+  Transport().onDataRecv(dest, bytes, sizeof(bytes), dest, next.first());
+  scheduler.executeEligibleTasks();
+  EXPECT_EQ(next.frames.size(), 1u);
 }
 
 // Verifies an ESP-NOW callback queues work, then the scheduler delivers the
@@ -96,14 +145,12 @@ TEST(SecureTransport, DispatchOnScheduler) {
     EXPECT_NE(scheduler.getNearestExecutionTime(), roo_time::Uptime::Max());
   }
   EXPECT_EQ(scheduler.getNearestExecutionTime(), roo_time::Uptime::Max());
-  SetReceiverFn({});
-  End();
 }
 
 // Verifies the bounded queue preserves packet order and physical metadata.
 TEST(SecureTransport, BoundedQueuePreservesPhysicalMetadata) {
   roo_scheduler::SchedulingService scheduler;
-  radio::EspNowLink link(scheduler);
+  RecordingLink link(scheduler);
   ASSERT_TRUE(link.begin());
   const uint8_t mac[6] = {2, 0, 0, 0, 0, 1};
   roo_io::MacAddress source(mac);
@@ -115,18 +162,18 @@ TEST(SecureTransport, BoundedQueuePreservesPhysicalMetadata) {
     Transport().onDataRecv(source, payload, sizeof(payload), broadcast,
                            link.first());
   }
-  radio::EspNowLink::Received packet;
+  EXPECT_TRUE(link.frames.empty());
+  scheduler.executeEligibleTasks();
+  ASSERT_EQ(link.frames.size(), 8u);
   for (unsigned i = 0; i < 8; ++i) {
-    ASSERT_TRUE(link.receive(packet));
+    const auto& packet = link.frames[i];
     EXPECT_EQ(packet.packet.bytes[0], i);
     EXPECT_EQ(packet.packet.size, 44u);
     EXPECT_EQ(packet.channel, link.first());
     EXPECT_EQ(roo_io::MacAddress(packet.source.data()), source);
     EXPECT_EQ(roo_io::MacAddress(packet.dest.data()), broadcast);
   }
-  EXPECT_FALSE(link.receive(packet));
-  SetReceiverFn({});
-  End();
+  EXPECT_EQ(scheduler.getNearestExecutionTime(), roo_time::Uptime::Max());
 }
 }  // namespace
 }  // namespace roo_comms

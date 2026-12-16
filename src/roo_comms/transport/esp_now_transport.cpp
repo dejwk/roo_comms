@@ -21,11 +21,25 @@ void EspNowTransport::begin(Mode mode) {
 }
 
 void EspNowTransport::end() {
+  // End() has unregistered the SDK hooks. Wait for in-flight handlers before
+  // releasing the owner, and discard sends whose completions won't arrive.
+  {
+    roo::lock_guard<roo::mutex> lock(callback_mutex_);
+    receiver_fn_ = {};
+    async_idle_fn_ = {};
+  }
+  {
+    roo::lock_guard<roo::mutex> lock(pending_send_mutex_);
+    pending_.clear();
+    for (auto& peer : auto_peers_) delete peer.second;
+    auto_peers_.clear();
+  }
+  // The SDK drops all peers, including those from abandoned sends.
   esp_now_deinit();
-  setAsyncIdleFn(nullptr);
 }
 
 void EspNowTransport::setReceiverFn(ReceiverFn receiver_fn) {
+  roo::lock_guard<roo::mutex> lock(callback_mutex_);
   receiver_fn_ = std::move(receiver_fn);
 }
 
@@ -81,7 +95,7 @@ bool EspNowTransport::idle() {
 }
 
 void EspNowTransport::setAsyncIdleFn(std::function<void()> fn) {
-  roo::lock_guard<roo::mutex> lock(pending_send_mutex_);
+  roo::lock_guard<roo::mutex> lock(callback_mutex_);
   async_idle_fn_ = std::move(fn);
 }
 
@@ -241,7 +255,9 @@ void EspNowTransport::ackSent(const roo_io::MacAddress& addr, bool success) {
   MLOG(roo_esp_now_transport)
       << "Delivery status for " << addr << ": " << success;
   roo::unique_lock<roo::mutex> lock(pending_send_mutex_);
-  Outbox& pending = pending_[addr];
+  auto it = pending_.find(addr);
+  if (it == pending_.end()) return;  // Completion racing teardown.
+  Outbox& pending = it->second;
   CHECK_GT(pending.count, 0);
   if (--pending.count == 0) {
     switch (pending.status) {
@@ -262,10 +278,10 @@ void EspNowTransport::ackSent(const roo_io::MacAddress& addr, bool success) {
     }
     pending_emptied_.notify_all();
     MLOG(roo_esp_now_transport) << "No more calls pending for " << addr;
-    if (pending_.empty() && async_idle_fn_ != nullptr) {
-      auto notify = async_idle_fn_;
+    if (pending_.empty()) {
       lock.unlock();
-      notify();
+      roo::lock_guard<roo::mutex> callback_lock(callback_mutex_);
+      if (async_idle_fn_ != nullptr) async_idle_fn_();
     }
   }
 }
@@ -274,11 +290,8 @@ void EspNowTransport::onDataRecv(const roo_io::MacAddress& addr,
                                  const void* data, size_t len,
                                  const roo_io::MacAddress& destination,
                                  uint8_t channel) {
-  if (receiver_fn_ == nullptr) {
-    LOG(WARNING) << "Received data from " << addr
-                 << " but no receiver function is set. Ignoring.";
-    return;
-  }
+  roo::lock_guard<roo::mutex> lock(callback_mutex_);
+  if (receiver_fn_ == nullptr) return;
   Source source{addr, destination, channel};
   receiver_fn_(source, data, len);
 }

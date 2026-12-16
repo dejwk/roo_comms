@@ -6,7 +6,6 @@
 #include <algorithm>
 #include <utility>
 
-#include "roo_comms.h"
 #include "sleep.h"
 
 namespace roo_comms {
@@ -49,10 +48,6 @@ PairableDevice::PairableDevice(roo_scheduler::Scheduler& scheduler,
 PairableDevice::~PairableDevice() {
   if (descriptor_ != nullptr) {
     detachInterrupt(digitalPinToInterrupt(button_gpio_));
-  }
-  if (radio_started_) {
-    End();
-    SetReceiverFn({});
   }
 }
 

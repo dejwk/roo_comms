@@ -36,7 +36,8 @@ class EspNowTransport {
 
   /// Initializes ESP-NOW and optional protocol mode.
   void begin(Mode mode);
-  /// Shuts down ESP-NOW transport.
+  /// Stops ESP-NOW and discards outstanding asynchronous sends. Finish
+  /// synchronous calls and unregister SDK callbacks before shutdown.
   void end();
 
   /// Returns the current Wi-Fi channel.
@@ -45,7 +46,8 @@ class EspNowTransport {
   /// Sets the Wi-Fi channel (call after Wi-Fi initialization).
   void setChannel(uint8_t channel);
 
-  /// Registers receiver callback.
+  /// Registers a Wi-Fi task callback. Handlers should enqueue work and
+  /// return promptly. Do not change handlers or stop the radio from one.
   void setReceiverFn(ReceiverFn receiver_fn);
 
   /// Sends and waits for delivery to the recipient ESP service.
@@ -122,10 +124,14 @@ class EspNowTransport {
                      const esp_now_peer_info_t* peer, const void* data,
                      size_t len);
 
+  // Serialize dispatch and removal so neither callback can outlive its owner.
+  // Never acquire while holding pending_send_mutex_.
+  roo::mutex callback_mutex_;
   ReceiverFn receiver_fn_;
+  std::function<void()> async_idle_fn_;
+
   friend class EspNowPeer;
   roo::mutex pending_send_mutex_;
-  std::function<void()> async_idle_fn_;
   roo::condition_variable pending_emptied_;
 
   // Map of pending outboxes (unacknowledged requests).
