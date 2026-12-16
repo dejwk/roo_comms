@@ -6,8 +6,8 @@
 
 namespace roo_comms {
 
-/// Displays device state on the scheduler task. Keep the signaler alive for
-/// the lifetime of the device.
+/// Displays device or repeater state on the scheduler task. Keep the
+/// signaler alive for the lifetime of the device or repeater.
 class StateSignaler {
  public:
   virtual ~StateSignaler() = default;
@@ -27,7 +27,7 @@ class StateSignaler {
   /// Indicates an open commissioning window.
   virtual void signalPairing() = 0;
 
-  /// Time to reserve for the enrollment indication before reporting.
+  /// Time to reserve for the enrollment indication before signaling Ready.
   virtual roo_time::Duration pairedDuration() const { return {}; }
 
   /// Starts optional report feedback and returns the hold time before

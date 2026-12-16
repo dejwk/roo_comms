@@ -5,6 +5,18 @@
 
 namespace roo_comms {
 
+/// Ready invites the application to take a fresh sample. Error indicates a
+/// storage or radio startup failure. Incompatible keeps the old credentials
+/// disabled until the owner pairs again or explicitly calls forget().
+enum class DeviceState {
+  Startup,
+  Unpaired,
+  Pairing,
+  Ready,
+  Incompatible,
+  Error
+};
+
 /// Local device callbacks on the station task. Defer reentrant mutations.
 class DeviceEvents {
  public:

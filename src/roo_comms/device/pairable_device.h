@@ -4,24 +4,13 @@
 #include <memory>
 
 #include "roo_comms/device/state_signaler.h"
+#include "roo_comms/internal/pairing_state.h"
 #include "roo_comms/radio/esp_now_link.h"
 #include "roo_comms/radio/local_pairing.h"
 #include "roo_scheduler.h"
 #include "roo_time.h"
 
 namespace roo_comms {
-
-/// Ready invites the application to take a fresh sample. Error indicates a
-/// storage or radio startup failure. Incompatible keeps the old credentials
-/// disabled until the owner pairs again or explicitly calls forget().
-enum class DeviceState {
-  Startup,
-  Unpaired,
-  Pairing,
-  Ready,
-  Incompatible,
-  Error
-};
 
 /// Sent means local completion without a requested receipt. Only Confirmed
 /// proves hub reception. Failed includes a negative local completion in the
@@ -86,7 +75,7 @@ class PairableDevice final : private DeviceEvents {
   bool setLocalOutputs(uint32_t outputs, Check check = Check::IfDue);
 
   /// Returns the last state delivered to the application.
-  DeviceState state() const { return state_; }
+  DeviceState state() const { return state_.current(); }
 
   /// Takes one sample for transmission, consuming @p reading during the call.
   /// Requires Ready, no outstanding report, a positive @p budget and a
@@ -127,7 +116,7 @@ class PairableDevice final : private DeviceEvents {
   void armTimer();
 
   Memory& memory_;
-  StateSignaler* signaler_;
+  radio::detail::PairingState state_;
   radio::Blobs& storage_;
   radio::PairingStore store_;
   radio::EspNowLink link_;
@@ -135,7 +124,6 @@ class PairableDevice final : private DeviceEvents {
   const Descriptor* descriptor_ = nullptr;
   Options options_{};
   uint8_t flags_ = 0;
-  DeviceState state_ = DeviceState::Startup;
   std::function<void(DeviceState)> on_state_;
   std::function<void(ReportResult)> done_;
   ReportResult result_ = ReportResult::Failed;
@@ -144,7 +132,6 @@ class PairableDevice final : private DeviceEvents {
   bool drained_ = false;
   bool flashed_ = false;
   bool button_wake_ = false;
-  roo_time::Uptime paired_until_ = roo_time::Uptime::Max();
   roo_time::Uptime report_deadline_ = roo_time::Uptime::Max();
   roo_time::Uptime feedback_until_ = roo_time::Uptime::Max();
   roo_scheduler::SingletonTask work_;

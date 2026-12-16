@@ -15,10 +15,12 @@ namespace {
 struct Indicators : StateSignaler {
   int unpaired = 0;
   int paired = 0;
+  int ready = 0;
   int reports = 0;
   bool success = false;
 
   void turnOff() override {}
+  void signalReady() override { ++ready; }
   void signalUnpaired() override { ++unpaired; }
   void signalPaired() override { ++paired; }
   void signalPairing() override {}
@@ -85,6 +87,7 @@ TEST_F(Sensor, PoweredActuator) {
   device.begin(descriptor, {}, options);
   scheduler.executeEligibleTasks();
   ASSERT_EQ(device.state(), DeviceState::Ready);
+  EXPECT_EQ(indicators.ready, 1);
   EXPECT_EQ(hardware.outputs, 0u);
   EXPECT_FALSE(device.sleepFor(roo_time::Seconds(1)));
   ASSERT_TRUE(device.setLocalOutputs(2));
@@ -95,6 +98,7 @@ TEST_F(Sensor, PoweredActuator) {
   EXPECT_EQ(copy.journal().outputs, 2u);
   ASSERT_TRUE(device.forget());
   EXPECT_TRUE(hardware.removed);
+  EXPECT_EQ(indicators.unpaired, 1);
   EXPECT_FALSE(device.setLocalOutputs(1));
   scheduler.executeEligibleTasks();
   EXPECT_EQ(device.state(), DeviceState::Unpaired);
@@ -216,6 +220,7 @@ TEST_F(Sensor, ChangedActuatorHardware) {
   device.begin(descriptor, {}, options);
   scheduler.executeEligibleTasks();
   EXPECT_EQ(device.state(), DeviceState::Incompatible);
+  EXPECT_EQ(indicators.unpaired, 1);
   EXPECT_FALSE(device.setLocalOutputs(1));
   ASSERT_TRUE(device.forget());
   EXPECT_EQ(device.state(), DeviceState::Unpaired);

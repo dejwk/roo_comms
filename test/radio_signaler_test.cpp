@@ -1,9 +1,77 @@
 #include <gtest/gtest.h>
 
 #include "roo_comms/device/state_signaler.h"
+#include "roo_comms/internal/pairing_state.h"
+#include "test/radio_test_time.h"
 
 namespace roo_comms {
 namespace {
+
+using radio::At;
+using radio::detail::PairingState;
+
+struct Indicators : StateSignaler {
+  int ready = 0;
+  int paired = 0;
+  int pairing = 0;
+  int unpaired = 0;
+  int off = 0;
+
+  void signalReady() override { ++ready; }
+  void signalPaired() override { ++paired; }
+  void signalPairing() override { ++pairing; }
+  void signalUnpaired() override { ++unpaired; }
+  void turnOff() override { ++off; }
+
+  roo_time::Duration pairedDuration() const override {
+    return roo_time::Millis(400);
+  }
+};
+
+// Verifies ordinary status changes cannot truncate or restart the success LED.
+TEST(RadioSignaler, EnrollmentHold) {
+  Indicators led;
+  PairingState state(&led);
+  EXPECT_TRUE(state.transition(DeviceState::Pairing, At(10)));
+  state.enrolled(At(20));
+  EXPECT_EQ(led.paired, 1);
+  EXPECT_EQ(state.deadline(), At(420));
+  EXPECT_FALSE(state.transition(DeviceState::Ready, At(419)));
+  EXPECT_EQ(led.ready, 0);
+  EXPECT_TRUE(state.transition(DeviceState::Ready, At(420)));
+  EXPECT_EQ(state.current(), DeviceState::Ready);
+  EXPECT_EQ(state.deadline(), roo_time::Uptime::Max());
+  EXPECT_FALSE(state.transition(DeviceState::Ready, At(421)));
+  EXPECT_EQ(led.ready, 1);
+}
+
+// Verifies a new pairing window, local removal and errors take priority over
+// a success indication, even when the previous window just closed.
+TEST(RadioSignaler, EnrollmentInterrupted) {
+  Indicators led;
+  PairingState state(&led);
+  ASSERT_TRUE(state.transition(DeviceState::Pairing, At(0)));
+  state.enrolled(At(1));
+  EXPECT_FALSE(state.transition(DeviceState::Pairing, At(2)));
+  EXPECT_EQ(led.pairing, 2);
+  EXPECT_EQ(state.deadline(), roo_time::Uptime::Max());
+  state.enrolled(At(3));
+  EXPECT_TRUE(state.transition(DeviceState::Unpaired, At(4)));
+  EXPECT_EQ(led.unpaired, 1);
+  EXPECT_EQ(state.deadline(), roo_time::Uptime::Max());
+  EXPECT_TRUE(state.transition(DeviceState::Error, At(5)));
+  EXPECT_EQ(led.off, 1);
+  EXPECT_EQ(led.ready, 0);
+}
+
+// Verifies headless devices can start immediately after enrollment.
+TEST(RadioSignaler, NoIndicator) {
+  PairingState state(nullptr);
+  ASSERT_TRUE(state.transition(DeviceState::Pairing, At(0)));
+  state.enrolled(At(1));
+  EXPECT_TRUE(state.transition(DeviceState::Ready, At(1)));
+  EXPECT_EQ(state.deadline(), roo_time::Uptime::Max());
+}
 
 struct Pixel : roo_blink::RgbLed {
   void setColor(roo_blink::Color c) override { color = c; }
