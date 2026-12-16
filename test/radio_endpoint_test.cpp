@@ -45,6 +45,7 @@ TEST(Endpoint, ReportsAcrossReset) {
   sample.mutable_sensor()->add_probe_temperatures_celsius(5);
   Packet checked, fresh, ack, unused, nack;
   ASSERT_TRUE(terminal.publishState(1, sample, Check::IfDue, checked));
+  EXPECT_EQ(terminal.nextPoll(), 551u);
   ASSERT_TRUE(hub.receive(2, checked, ack));
   ASSERT_TRUE(terminal.publishState(3, sample, Check::IfDue, fresh));
   EXPECT_FALSE(hub.receive(4, fresh, unused));
@@ -103,15 +104,18 @@ TEST(Endpoint, RelayAndLoss) {
   cmd.mutable_relay()->set_outputs(1);
   Packet first, retry, late, ack, none;
   ASSERT_TRUE(hub.command(0, cmd, first));
+  EXPECT_EQ(hub.nextPoll(), 160u);
   ASSERT_TRUE(relay.receive(1, first, late));
   EXPECT_EQ(b.writes, 1);
   EXPECT_FALSE(hub.poll(159, retry));
   ASSERT_TRUE(hub.poll(160, retry));
+  EXPECT_EQ(hub.nextPoll(), 340u);
   ASSERT_TRUE(relay.receive(161, retry, ack));
   EXPECT_EQ(b.writes, 1);
   EXPECT_FALSE(relay.receive(162, retry, none));
   EXPECT_FALSE(hub.receive(163, late, none));
   EXPECT_EQ(hub.status(), Status::CommandCompleted);
+  EXPECT_EQ(hub.nextPoll(), UINT64_MAX);
   EXPECT_FALSE(hub.receive(164, ack, none));
   EXPECT_EQ(a.samples, 2);
   Endpoint restarted(true, c, d, a.j, a, a);
@@ -127,6 +131,26 @@ TEST(Endpoint, RelayAndLoss) {
   EXPECT_EQ(relay.status(), Status::LocalError);
   EXPECT_EQ(b.writes, 1);
 }
+// Verifies a probe can run entirely from deadlines, including its timeout.
+TEST(Endpoint, ProbeDeadlines) {
+  Credentials c;
+  Descriptor d;
+  d.mutable_repeater();
+  Memory a;
+  Endpoint device(false, c, d, a.j, a, a);
+  Packet packet;
+  EXPECT_EQ(device.nextPoll(), UINT64_MAX);
+  ASSERT_TRUE(device.probe(10, packet));
+  EXPECT_EQ(device.nextPoll(), 170u);
+  ASSERT_TRUE(device.poll(device.nextPoll(), packet));
+  EXPECT_EQ(device.nextPoll(), 350u);
+  ASSERT_TRUE(device.poll(device.nextPoll(), packet));
+  EXPECT_EQ(device.nextPoll(), 560u);
+  EXPECT_FALSE(device.poll(device.nextPoll(), packet));
+  EXPECT_EQ(device.status(), Status::Unconfirmed);
+  EXPECT_EQ(device.nextPoll(), UINT64_MAX);
+}
+
 // Verifies an application wake budget ends the check before its first retry.
 TEST(Endpoint, ShortWakeBudget) {
   Credentials c;
@@ -136,9 +160,11 @@ TEST(Endpoint, ShortWakeBudget) {
   Endpoint terminal(false, c, d, a.j, a, a);
   Packet p;
   ASSERT_TRUE(terminal.probe(5, p, 50));
+  EXPECT_EQ(terminal.nextPoll(), 55u);
   EXPECT_FALSE(terminal.poll(54, p));
   EXPECT_EQ(terminal.status(), Status::Pending);
   EXPECT_FALSE(terminal.poll(55, p));
+  EXPECT_EQ(terminal.nextPoll(), UINT64_MAX);
   EXPECT_EQ(terminal.status(), Status::Unconfirmed);
 }
 // Verifies 1,000 checked reports per topology with independent repeater chains

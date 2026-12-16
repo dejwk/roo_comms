@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <deque>
 
 #include "radio_test_blobs.h"
@@ -48,6 +49,33 @@ struct Events : StationEvents {
     ++samples;
   }
 };
+// Verifies idle stations need no timer and discovery wakes only for channel
+// changes or expiration.
+TEST(Station, DiscoveryDeadlines) {
+  testing::MemoryBlobs db;
+  Registry registry(db);
+  ASSERT_EQ(registry.load(false, Registry::Source::CurrentInstallation),
+            Read::Ok);
+  std::deque<Air> bus;
+  TestLink link(2, bus);
+  Events events;
+  Station device(false, registry, link, events, 1, 3);
+  ASSERT_TRUE(device.begin());
+  EXPECT_EQ(device.nextPoll(), UINT64_MAX);
+  Descriptor role;
+  role.mutable_sensor()->set_temperature_probe_count(1);
+  ASSERT_TRUE(device.openDevice(1, role, "0000000042", 10));
+  EXPECT_EQ(device.nextPoll(), 101u);
+  device.poll(device.nextPoll());
+  EXPECT_EQ(link.channel, 2);
+  EXPECT_EQ(device.nextPoll(), 201u);
+  device.poll(120000);
+  EXPECT_EQ(device.nextPoll(), 120001u);
+  device.poll(device.nextPoll());
+  EXPECT_FALSE(device.pairing());
+  EXPECT_EQ(device.nextPoll(), UINT64_MAX);
+}
+
 // Verifies nonce-only restarts preserve input, changes invalidate stale
 // approval, and a competing advertisement cannot restart an approved PAKE.
 TEST(Station, ExactApproval) {
@@ -185,9 +213,13 @@ TEST(Station, PacketLossAtEachCommissioningFlight) {
     ASSERT_TRUE(hub.openHub(0));
     ASSERT_TRUE(dev.openDevice(1, role, "0000000042", 10));
     bool lost = false, approved = false;
-    for (unsigned time = 1; time < 25001 && !de.pairs; time += 50) {
-      hub.poll(time);
-      dev.poll(time);
+    // Advance only to requested deadlines, including immediate work after
+    // approval. Bound the number of wakes to catch an overdue timer spinning.
+    uint64_t time = 1;
+    for (int wakes = 0; time < 25001 && de.pairs == 0; ++wakes) {
+      ASSERT_LT(wakes, 100);
+      if (hub.nextPoll() <= time) hub.poll(time);
+      if (dev.nextPoll() <= time) dev.poll(time);
       while (!bus.empty()) {
         auto a = bus.front();
         bus.pop_front();
@@ -211,6 +243,7 @@ TEST(Station, PacketLossAtEachCommissioningFlight) {
         ASSERT_TRUE(hub.approve(time, dl.mac, he.selection, "0000000042", 10));
         approved = true;
       }
+      time = std::max(time, std::min(hub.nextPoll(), dev.nextPoll()));
     }
     EXPECT_TRUE(lost);
     EXPECT_EQ(he.candidates, 1);

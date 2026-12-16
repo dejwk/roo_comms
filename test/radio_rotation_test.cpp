@@ -8,6 +8,7 @@ namespace {
 struct Store : JournalStore, Delivery {
   Journal saved;
   bool writable = true;
+  bool can_apply = true;
   uint64_t elapsed = 0;
   uint64_t time = 0;
   unsigned samples = 0;
@@ -16,7 +17,7 @@ struct Store : JournalStore, Delivery {
     saved = state;
     return true;
   }
-  bool apply(uint32_t) override { return true; }
+  bool apply(uint32_t) override { return can_apply; }
   void hubTime(uint64_t utc, uint64_t now, uint64_t duration) override {
     ++samples;
     time = utc;
@@ -71,6 +72,35 @@ TEST(Rotation, LostOfferAndRestart) {
   }
 }
 
+// Verifies an unavailable relay after rotation does not spin the scheduler
+// or delay the confirmation retry.
+TEST(Rotation, OutputRetryDeadline) {
+  Credentials c;
+  Descriptor d;
+  d.mutable_relay()->set_port_count(2);
+  Store a;
+  Store b;
+  a.saved.reserved = 0xfffeffff;
+  Endpoint device(false, c, d, a.saved, a, a, 0);
+  Endpoint hub(true, c, d, b.saved, b, b, 0);
+  Packet packet;
+  Packet offer;
+  ASSERT_TRUE(device.poll(0, packet));
+  ASSERT_TRUE(hub.receive(1, packet, offer));
+  device.receive(2, offer, packet);
+  ASSERT_TRUE(device.poll(3, packet));
+  a.can_apply = false;
+  ASSERT_LE(device.nextPoll(), 3u);
+  EXPECT_FALSE(device.poll(3, packet));
+  EXPECT_EQ(device.nextPoll(), 163u);
+  ASSERT_TRUE(hub.receive(4, packet, offer));
+  device.receive(5, offer, packet);
+  EXPECT_EQ(device.nextPoll(), 1003u);
+  a.can_apply = true;
+  EXPECT_TRUE(device.poll(1003, packet));
+  EXPECT_EQ(device.nextPoll(), UINT64_MAX);
+}
+
 // Verifies that a reboot cannot spend a reserve ID on the same check twice.
 TEST(Rotation, EmergencyReplayFloor) {
   Credentials c;
@@ -116,6 +146,7 @@ TEST(Rotation, LastIdAndFailedCommit) {
   EXPECT_EQ(device.rotationStatus(), RotationStatus::Exhausted);
   device.receive(2, answer, unused);
   ASSERT_TRUE(device.poll(3, p));
+  EXPECT_EQ(device.nextPoll(), 163u);
   ASSERT_TRUE(hub.receive(4, p, answer));
   EXPECT_EQ(hub.generation(), 1u);
   EXPECT_EQ(b.saved.last_probe, 1u);

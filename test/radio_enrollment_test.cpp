@@ -41,6 +41,7 @@ TEST(Enrollment, LossAndConfirmation) {
     EXPECT_TRUE(device.poll(30000, again));
     ASSERT_TRUE(hub.approve(31000, 120000, a, 6, discover, entered, c));
     ASSERT_TRUE(hub.poll(31000, invite));
+    EXPECT_EQ(hub.nextPoll(), 32000u);
     ASSERT_TRUE(hub.poll(32000, again));
     EXPECT_EQ(invite.bytes, again.bytes);
     EXPECT_FALSE(device.receive(32001, b, invite, device_store, again));

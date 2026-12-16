@@ -113,6 +113,11 @@ class Station {
   /// milliseconds.
   void poll(uint64_t now);
 
+  /// Earliest monotonic millisecond requiring poll(), or UINT64_MAX when idle.
+  /// Recompute after each operation, including receives and local requests.
+  /// A time at or before now means more work is ready immediately.
+  uint64_t nextPoll() const;
+
   /// Supplies exact radio metadata. UTC milliseconds may be zero when
   /// unavailable.
   void receive(uint64_t now, uint64_t utc, const Address& source,

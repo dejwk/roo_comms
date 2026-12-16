@@ -51,6 +51,9 @@ class Enrollment {
   /// while waiting.
   bool poll(uint64_t now, Packet& wire);
 
+  /// Earliest monotonic millisecond requiring poll(), or UINT64_MAX when idle.
+  uint64_t nextPoll() const;
+
   /// Processes unicast from the selected peer, returning a reply if ready.
   /// Commit must outlive the call.
   bool receive(uint64_t now, const Address& from, const Packet& wire,

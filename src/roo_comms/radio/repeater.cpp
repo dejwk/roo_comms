@@ -1,5 +1,7 @@
 #include "repeater.h"
 
+#include <algorithm>
+
 #include "frame_internal.h"
 #include "spake.h"
 namespace roo_comms {
@@ -42,6 +44,14 @@ bool Repeater::receive(uint64_t now, const Packet& p) {
     return true;
   }
   return false;
+}
+
+uint64_t Repeater::nextPoll() const {
+  uint64_t due = UINT64_MAX;
+  for (const auto& q : queued_) {
+    if (q.packet.size != 0) due = std::min(due, q.due);
+  }
+  return due;
 }
 
 bool Repeater::poll(uint64_t now, Packet& out) {

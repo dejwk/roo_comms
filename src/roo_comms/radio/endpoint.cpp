@@ -19,8 +19,10 @@ unsigned Ports(const Profile& p) {
   return p.descriptor.has_smart_plug() ? 1 : p.descriptor.relay().port_count();
 }
 
-bool Retry(uint64_t elapsed, uint8_t attempts) {
-  return (attempts == 1 && elapsed >= 160) || (attempts == 2 && elapsed >= 340);
+uint64_t RetryAt(uint64_t start, uint8_t attempts) {
+  if (attempts == 1) return start + 160;
+  if (attempts == 2) return start + 340;
+  return UINT64_MAX;
 }
 }  // namespace
 
@@ -96,7 +98,8 @@ bool Endpoint::persist(const Journal& state) {
     can_resume_ = false;
     maintenance_at_ = 0;
     status_ = Status::Idle;
-    publish_outputs_ = !hub_ && (profile_.flags & kActuator) != 0;
+    publish_outputs_at_ =
+        !hub_ && (profile_.flags & kActuator) != 0 ? 0 : UINT64_MAX;
   }
   journal_ = state;
   return true;
@@ -355,25 +358,55 @@ void Endpoint::resolve(const Snapshot& sample) {
   }
 }
 
+uint64_t Endpoint::nextPoll() const {
+  if (failed_ || journal_.lost != 0) return UINT64_MAX;
+  uint64_t due = UINT64_MAX;
+  for (size_t i = 0; i < capacity_; ++i) {
+    const auto& g = goals_[i];
+    if (g.id == 0) continue;
+    due = std::min(due, g.start + g.budget);
+    due = std::min(due, RetryAt(g.start, g.attempts));
+  }
+  if (hub_) return due;
+
+  // Scheduled report checks are driven by publishState(), not poll().
+  if (status_ == Status::Pending) {
+    due = start_ + budget_ms_;
+    if (pending_ == Kind::MembershipProbe) {
+      due = std::min(due, RetryAt(start_, attempts_));
+    }
+  } else if (maintenance() && cursor_ != UINT32_MAX) {
+    due = maintenance_at_;
+  }
+  if (cursor_ < kReserve - 1) due = std::min(due, publish_outputs_at_);
+  return due;
+}
+
 bool Endpoint::poll(uint64_t now, Packet& out) {
   expire(now);
   if (failed_ || journal_.lost != 0) return false;
   for (size_t i = 0; i < capacity_; ++i) {
     auto& g = goals_[i];
-    if (g.id != 0 && Retry(now - g.start, g.attempts)) {
+    if (g.id != 0 && now >= RetryAt(g.start, g.attempts)) {
       return sendCommand(g, out);
     }
   }
+  // A local failure must not keep an automatic transmission due immediately.
   if (maintenance() && status_ != Status::Pending && now >= maintenance_at_) {
-    return probe(now, out);
+    if (probe(now, out)) return true;
+    maintenance_at_ = now + 1000;
+    return false;
   }
-  if (publish_outputs_ && publishState(now, {}, Check::None, out)) {
-    publish_outputs_ = false;
-    return true;
+  if (now >= publish_outputs_at_) {
+    if (publishState(now, {}, Check::None, out)) {
+      publish_outputs_at_ = UINT64_MAX;
+      return true;
+    }
+    publish_outputs_at_ = now + 1000;
   }
   return !hub_ && status_ == Status::Pending &&
-         pending_ == Kind::MembershipProbe && Retry(now - start_, attempts_) &&
-         check(now, out);
+         pending_ == Kind::MembershipProbe &&
+         now >= RetryAt(start_, attempts_) && check(now, out);
 }
 
 SleepSchedule Endpoint::sleepSchedule(uint64_t now) const {

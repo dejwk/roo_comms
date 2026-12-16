@@ -14,6 +14,9 @@ class Repeater {
   /// Emits one due broadcast. Poll until false to drain ready transmissions.
   bool poll(uint64_t now, Packet& out);
 
+  /// Earliest monotonic millisecond requiring poll(), or UINT64_MAX when idle.
+  uint64_t nextPoll() const;
+
  private:
   struct Seen {
     Bytes<16> digest{};

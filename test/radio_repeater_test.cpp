@@ -14,9 +14,12 @@ TEST(Repeater, BranchAndChain) {
   ASSERT_TRUE(Seal(n, m, h, nullptr, 0, nullptr, p));
   Repeater left(n), right(n), shed(n), door(n);
   ASSERT_TRUE(left.receive(0, p));
+  EXPECT_GE(left.nextPoll(), 3u);
+  EXPECT_LE(left.nextPoll(), 15u);
   ASSERT_TRUE(right.receive(0, p));
   EXPECT_FALSE(left.poll(2, a));
   ASSERT_TRUE(left.poll(15, a));
+  EXPECT_EQ(left.nextPoll(), UINT64_MAX);
   ASSERT_TRUE(right.poll(15, b));
   ASSERT_TRUE(shed.receive(15, a));
   EXPECT_FALSE(shed.receive(16, b));

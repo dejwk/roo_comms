@@ -464,6 +464,24 @@ void Station::receive(uint64_t now, uint64_t utc, const Address& from,
   if (peer->endpoint.status() == Status::PairingLost) repeater_.reset();
 }
 
+uint64_t Station::nextPoll() const {
+  if (!registry_.ready()) return UINT64_MAX;
+  uint64_t due = UINT64_MAX;
+  if (window_ != 0) {
+    due = window_;
+    if (!hub_ && !selected_) due = std::min(due, scan_due_);
+    if (local_ != nullptr) due = std::min(due, local_->session.nextPoll());
+    for (const auto& c : candidates_) {
+      if (c->attempt != nullptr) {
+        due = std::min(due, c->attempt->session.nextPoll());
+      }
+    }
+  }
+  for (const auto& p : peers_) due = std::min(due, p->endpoint.nextPoll());
+  if (repeater_ != nullptr) due = std::min(due, repeater_->nextPoll());
+  return due;
+}
+
 void Station::poll(uint64_t now) {
   if (!registry_.ready()) return;
   Packet out;

@@ -105,6 +105,10 @@ bool Enrollment::approve(uint64_t now, uint64_t end, const Address& hub,
   return true;
 }
 
+uint64_t Enrollment::nextPoll() const {
+  return active_ ? std::min(deadline_, next_send_) : UINT64_MAX;
+}
+
 bool Enrollment::poll(uint64_t now, Packet& wire) {
   if (!active_) return false;
   if (now >= deadline_) {

@@ -158,6 +158,9 @@ class Endpoint {
   /// Services retry times and deadlines. True supplies a packet to broadcast.
   bool poll(uint64_t now, Packet& out);
 
+  /// Earliest monotonic millisecond requiring poll(), or UINT64_MAX when idle.
+  uint64_t nextPoll() const;
+
   /// Authenticates incoming data, commits accepted state, and optionally emits
   /// a reply.
   bool receive(uint64_t now, const Packet& packet, Packet& reply,
@@ -229,7 +232,7 @@ class Endpoint {
   uint64_t installed_at_ = 0;
   uint64_t rotation_ms_;
   uint64_t maintenance_at_ = 0;
-  bool publish_outputs_ = false;
+  uint64_t publish_outputs_at_ = UINT64_MAX;
   uint32_t check_interval_ms_;
   uint64_t next_check_ = 0;
   uint8_t signature_checks_ = 0;
