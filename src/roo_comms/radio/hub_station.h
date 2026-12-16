@@ -133,6 +133,13 @@ class HubStation final : public Station {
   bool attach(const Entry& entry);
   void retire(const Address& device);
 
+  bool recoverEnrollment(uint64_t now, uint64_t utc, const Address& from,
+                         const Packet& p, Packet& out);
+
+  void sendReady(const Commission& m, uint8_t channel);
+
+  void discover(Candidate* cand, const Packet& p, const Commission& m);
+
   void commission(uint64_t now, uint64_t utc, const Address& from,
                   const Address& dest, uint8_t channel, const Packet& packet,
                   const Commission& message) override;

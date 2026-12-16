@@ -5,6 +5,7 @@
 namespace roo_comms {
 namespace radio {
 namespace {
+
 Selection SelectionOf(const Commission& d, const Registry& registry) {
   Selection out;
   out.device = d.device;
@@ -15,6 +16,7 @@ Selection SelectionOf(const Commission& d, const Registry& registry) {
   std::copy_n(d.fields.begin() + 2, out.size, out.descriptor.begin());
   return out;
 }
+
 }  // namespace
 
 struct HubStation::Peer : JournalStore, Delivery {
@@ -24,6 +26,7 @@ struct HubStation::Peer : JournalStore, Delivery {
   Bytes<8> pairing;
   Endpoint endpoint;
   uint64_t cache_until = 0;
+
   Peer(HubStation& station, const Entry& entry, const Profile& role,
        const Journal& j)
       : registry(station.registry_),
@@ -32,18 +35,23 @@ struct HubStation::Peer : JournalStore, Delivery {
         pairing(entry.credentials.member.id),
         endpoint(true, entry.credentials, role, j, *this, *this, 0,
                  station.options_.rotation_days, station.link_.now()) {}
+
   bool save(const Journal& j) override { return registry.save(pairing, j); }
+
   void deliver(uint32_t id, const Snapshot& s) override {
     events.state(mac, id, s);
   }
+
   void powerStateReceived(uint32_t gen, uint32_t id,
                           const PowerState& power) override {
     events.powerStateReceived(mac, gen, id, power);
   }
+
   void commandFinished(uint32_t id, Outcome result, uint32_t remaining,
                        uint32_t different) override {
     events.commandFinished(mac, commandId(id), result, remaining, different);
   }
+
   CommandId commandId(uint32_t sequence) const {
     return {pairing, endpoint.generation(), sequence};
   }
@@ -213,66 +221,48 @@ bool HubStation::approve(const Selection& displayed, const char* digits,
   return true;
 }
 
-void HubStation::commission(uint64_t now, uint64_t utc, const Address& from,
-                            const Address& dest, uint8_t channel,
-                            const Packet& p, const Commission& m) {
-  Packet out;
-  if (dest == own_ && channel == registry_.identity().channel &&
-      m.step == Step::DeviceProof && m.device == from) {
-    Peer* prior = lookup(from);
-    const Entry* e = registry_.device(from);
-    Bytes<32> digest;
-    if (prior != nullptr && now < prior->cache_until && e != nullptr &&
-        crypto::Hash(p.bytes.data(), p.size, digest) &&
-        digest == e->proof_hash) {
-      out.size = e->final.size();
-      std::copy(e->final.begin(), e->final.end(), out.bytes.begin());
-      link_.send(from, out);
-      return;
-    }
-    if (registry_.recover(from, p, utc, out)) {
-      link_.send(from, out);
-      return;
-    }
+// An exact retransmission can recover a lost final response outside the window.
+bool HubStation::recoverEnrollment(uint64_t now, uint64_t utc,
+                                   const Address& from, const Packet& p,
+                                   Packet& out) {
+  Peer* prior = lookup(from);
+  const Entry* e = registry_.device(from);
+  Bytes<32> digest;
+  if (prior != nullptr && now < prior->cache_until && e != nullptr &&
+      crypto::Hash(p.bytes.data(), p.size, digest) && digest == e->proof_hash) {
+    out.size = e->final.size();
+    std::copy(e->final.begin(), e->final.end(), out.bytes.begin());
+    link_.send(from, out);
+    return true;
   }
-  if (now >= window_) return;
-  if (m.device != from || channel != registry_.identity().channel) return;
-  if (m.step == Step::Discover && m.fields[0] < options_.minimum_pin) {
-    if (dest == own_) {
-      for (auto& c : candidates_) {
-        if (c->mac == from && c->attempt == nullptr) {
-          c->consumed = true;
-          c->request.size = 0;
-          events_.selectionCleared(from);
-        }
-      }
-    }
-    return;
+  if (registry_.recover(from, p, utc, out)) {
+    link_.send(from, out);
+    return true;
   }
-  if (dest == kBroadcast && m.step == Step::Discover) {
-    Profile role;
-    if (!DescriptorOf(m, role)) return;
-    Commission ready{Step::Ready, from, m.transaction};
-    ready.size = 15;
-    std::copy(own_.begin(), own_.end(), ready.fields.begin());
-    const auto& id = registry_.identity();
-    std::copy(id.network.id.begin(), id.network.id.end(),
-              ready.fields.begin() + 6);
-    ready.fields[14] = channel;
-    if (Encode(ready, out)) link_.send(from, out);
-    return;
-  }
-  if (dest != own_) return;
-  Candidate* cand = nullptr;
-  for (auto& c : candidates_) {
-    if (c->mac == from) {
-      cand = c.get();
-      break;
-    }
-  }
-  if (cand != nullptr && m.step == Step::Discover && cand->attempt == nullptr) {
-    // Approval freezes the exact transcript until that attempt terminates.
+  return false;
+}
 
+// A broadcast only solicits a direct exchange. It cannot change a selection.
+void HubStation::sendReady(const Commission& m, uint8_t channel) {
+  Packet out;
+  const Address& from = m.device;
+  Profile role;
+  if (!DescriptorOf(m, role)) return;
+  Commission ready{Step::Ready, from, m.transaction};
+  ready.size = 15;
+  std::copy(own_.begin(), own_.end(), ready.fields.begin());
+  const auto& id = registry_.identity();
+  std::copy(id.network.id.begin(), id.network.id.end(),
+            ready.fields.begin() + 6);
+  ready.fields[14] = channel;
+  if (Encode(ready, out)) link_.send(from, out);
+}
+
+// Only refresh a pending selection when its displayed fields change.
+void HubStation::discover(Candidate* cand, const Packet& p,
+                          const Commission& m) {
+  const Address& from = m.device;
+  if (cand != nullptr) {
     Commission previous;
     bool had = Decode(cand->request, previous);
     bool same = had && previous.size == m.size &&
@@ -293,14 +283,53 @@ void HubStation::commission(uint64_t now, uint64_t utc, const Address& from,
     }
     return;
   }
-  if (cand == nullptr) {
-    Profile role;
-    if (candidates_.size() >= 16 || !DescriptorOf(m, role)) return;
-    auto c = std::make_unique<Candidate>();
-    c->mac = from;
-    c->request = p;
-    candidates_.push_back(std::move(c));
-    events_.candidate(SelectionOf(m, registry_), role);
+  Profile role;
+  if (candidates_.size() >= 16 || !DescriptorOf(m, role)) return;
+  auto c = std::make_unique<Candidate>();
+  c->mac = from;
+  c->request = p;
+  candidates_.push_back(std::move(c));
+  events_.candidate(SelectionOf(m, registry_), role);
+}
+
+void HubStation::commission(uint64_t now, uint64_t utc, const Address& from,
+                            const Address& dest, uint8_t channel,
+                            const Packet& p, const Commission& m) {
+  Packet out;
+  if (dest == own_ && channel == registry_.identity().channel &&
+      m.step == Step::DeviceProof && m.device == from) {
+    if (recoverEnrollment(now, utc, from, p, out)) return;
+  }
+  if (now >= window_) return;
+  if (m.device != from || channel != registry_.identity().channel) return;
+  if (m.step == Step::Discover && m.fields[0] < options_.minimum_pin) {
+    if (dest == own_) {
+      for (auto& c : candidates_) {
+        if (c->mac == from && c->attempt == nullptr) {
+          c->consumed = true;
+          c->request.size = 0;
+          events_.selectionCleared(from);
+        }
+      }
+    }
+    return;
+  }
+  if (dest == kBroadcast && m.step == Step::Discover) {
+    sendReady(m, channel);
+    return;
+  }
+  if (dest != own_) return;
+  Candidate* cand = nullptr;
+  for (auto& c : candidates_) {
+    if (c->mac == from) {
+      cand = c.get();
+      break;
+    }
+  }
+  // Approval freezes the exact transcript until that attempt terminates.
+  if (cand == nullptr ||
+      (m.step == Step::Discover && cand->attempt == nullptr)) {
+    discover(cand, p, m);
     return;
   }
   if (cand->attempt == nullptr) return;
