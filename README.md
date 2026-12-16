@@ -41,7 +41,9 @@ if (!hub.station().begin()) return;
 server.begin();
 ```
 
-Include `roo_transceivers/remote/server.h` for the server. Devices retain the `roo` schema, MAC address and existing AHT20, BMP280 and relay port IDs. Remote clients can enumerate terminals, read authenticated snapshots and set relay or plug outputs. A successful write means the command was submitted. Readings change only on a device report. Refresh requests skip pending commands and sleeping sensors. Pairing approval and removal stay on `hub.station()`. Repeaters have no remote ports.
+Include `roo_transceivers/remote/server.h` for the server. Devices retain the `roo` schema, MAC address and existing AHT20, BMP280 and relay port IDs. Remote clients can enumerate terminals, read authenticated snapshots and set relay or plug outputs. A write waits up to 100 ms for the local ESP-NOW completion callback. A timeout leaves delivery uncertain. Use `station().command()` for asynchronous submission or `commandAndWait()` for the same bounded wait as a universe write. Readings change only on a device report. Refresh requests skip pending commands and sleeping sensors. Pairing approval and removal stay on `hub.station()`. Repeaters have no remote ports.
+
+Supply a `HubDeviceFactory` as the fifth constructor argument to map a custom role to ports. Delegate standard roles to `MakeHubDevice` and return `nullptr` to hide a device. A custom device can send up to 128 bytes per sample and use up to eight masked binary outputs. See the [terminal types](docs/secure_radio_protocol.md#terminal-types) and [factory test](test/radio_hub_universe_test.cpp).
 
 ## Reporting and sleep
 

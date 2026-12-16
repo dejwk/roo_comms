@@ -1,7 +1,7 @@
 #include "roo_comms/radio/hub_universe.h"
 
 #include <algorithm>
-#include <cmath>
+#include <utility>
 
 #include "roo_io/net/mac_address.h"
 #include "roo_time.h"
@@ -9,110 +9,13 @@
 namespace roo_comms {
 namespace radio {
 namespace tx = roo_transceivers;
-namespace {
-
-using tx::Quantity;
-
-constexpr const char* kProbes[] = {"probe_1", "probe_2", "probe_3",
-                                   "probe_4", "probe_5", "probe_6"};
-constexpr const char* kRelays[] = {"relay_1", "relay_2", "relay_3", "relay_4",
-                                   "relay_5", "relay_6", "relay_7", "relay_8"};
-
-}  // namespace
-
-struct HubUniverse::Device {
-  Address address;
-  Bytes<8> pairing;
-  Profile profile;
-  State sample;
-  PowerState power;
-  roo_time::Uptime received = roo_time::Uptime::Start();
-
-  // Project the same advertised ports for discovery, reads and writes.
-  // A nonzero mask identifies a writable switch and its command bit.
-  template <typename Visit>
-  void forEachPort(Visit visit) const {
-    const Descriptor& role = profile.descriptor;
-    if (role.has_sensor()) {
-      const auto& d = role.sensor();
-      const auto& s = sample.sensor();
-      if (d.has_aht20()) {
-        visit("aht20_temperature", Quantity::kTemperature,
-              s.has_aht20_temperature_celsius() ? s.aht20_temperature_celsius()
-                                                : NAN,
-              0);
-        visit("aht20_humidity", Quantity::kAirHumidity,
-              s.has_aht20_humidity_percent() ? s.aht20_humidity_percent() : NAN,
-              0);
-      }
-      if (d.has_bmp280()) {
-        visit("bmp280_temperature", Quantity::kTemperature,
-              s.has_bmp280_temperature_celsius()
-                  ? s.bmp280_temperature_celsius()
-                  : NAN,
-              0);
-        visit("bmp280_pressure", Quantity::kPressure,
-              s.has_bmp280_pressure_pa() ? s.bmp280_pressure_pa() : NAN, 0);
-      }
-      for (size_t i = 0; i < d.temperature_probe_count(); ++i) {
-        visit(kProbes[i], Quantity::kTemperature,
-              i < s.probe_temperatures_celsius_size()
-                  ? s.probe_temperatures_celsius(i)
-                  : NAN,
-              0);
-      }
-    } else if (role.has_relay()) {
-      const auto& s = sample.relay();
-      for (size_t i = 0; i < role.relay().port_count(); ++i) {
-        uint32_t mask = 1u << i;
-        visit(kRelays[i], Quantity::kBinaryState,
-              s.has_outputs() ? (s.outputs() & mask) != 0 : NAN, mask);
-      }
-    } else if (role.has_binary_sensor()) {
-      const auto& s = sample.binary_sensor();
-      visit("active", Quantity::kBinaryState, s.has_active() ? s.active() : NAN,
-            0);
-    } else if (role.has_smart_plug()) {
-      const auto& d = role.smart_plug();
-      const auto& s = sample.smart_plug();
-      visit("on", Quantity::kBinaryState, s.has_on() ? s.on() : NAN, 1);
-      if (d.measures_voltage()) {
-        visit("voltage", Quantity::kVoltage,
-              s.has_voltage_volts() ? s.voltage_volts() : NAN, 0);
-      }
-      if (d.measures_current()) {
-        visit("current", Quantity::kElectricCurrent,
-              s.has_current_amps() ? s.current_amps() : NAN, 0);
-      }
-      if (d.measures_power()) {
-        visit("power", Quantity::kPower,
-              s.has_power_watts() ? s.power_watts() : NAN, 0);
-      }
-      if (d.measures_energy()) {
-        // roo_transceivers measures energy in joules.
-        visit("energy", Quantity::kEnergy,
-              s.has_energy_wh() ? s.energy_wh() * 3600.0f : NAN, 0);
-      }
-    }
-    if ((profile.flags & kPower) != 0) {
-      visit("on_battery", Quantity::kBinaryState,
-            power.present ? power.on_battery : NAN, 0);
-      visit("battery_voltage", Quantity::kVoltage,
-            power.present && power.battery_mv != 0xffff
-                ? power.battery_mv / 1000.0f
-                : NAN,
-            0);
-    }
-  }
-};
 
 HubUniverse::HubUniverse(Registry& registry, Link& link, HubEvents& events,
-                         HubOptions options)
+                         HubOptions options, HubDeviceFactory factory)
     : registry_(registry),
       events_(events),
+      factory_(std::move(factory)),
       station_(registry, link, *this, options) {}
-
-HubUniverse::~HubUniverse() = default;
 
 size_t HubUniverse::deviceCount() const { return devices_.size(); }
 
@@ -149,50 +52,22 @@ bool HubUniverse::getDeviceDescriptor(const tx::DeviceLocator& locator,
   const Device* device = find(locator);
   if (device == nullptr) return false;
   descriptor.Clear();
-  device->forEachPort(
-      [&](const char* id, Quantity quantity, float, uint32_t mask) {
-        auto* sensor = descriptor.add_sensors();
-        sensor->set_id(id);
-        sensor->set_quantity(quantity);
-        if (mask != 0) {
-          auto* actuator = descriptor.add_actuators();
-          actuator->set_id(id);
-          actuator->set_quantity(quantity);
-        }
-      });
+  device->adapter->getDescriptor(descriptor);
   return true;
 }
 
 tx::Measurement HubUniverse::read(const tx::SensorLocator& locator) const {
   const Device* device = find(locator.device_locator());
   if (device == nullptr) return {};
-  tx::Measurement result;
-  device->forEachPort(
-      [&](const char* id, Quantity quantity, float value, uint32_t) {
-        if (locator.sensor_id() == id) {
-          result = tx::Measurement(quantity, device->received, value);
-        }
-      });
-  return result;
+  return device->adapter->read(locator.sensor_id());
 }
 
 bool HubUniverse::write(const tx::ActuatorLocator& locator, float value) {
-  if (value != 0.0f && value != 1.0f) return false;
   const Device* device = find(locator.device_locator());
-  if (device == nullptr) return false;
-  uint32_t mask = 0;
-  device->forEachPort([&](const char* id, Quantity, float, uint32_t bit) {
-    if (locator.actuator_id() == id) mask = bit;
-  });
-  if (mask == 0) return false;
   Command command;
-  if (device->profile.descriptor.has_relay()) {
-    command.mutable_relay()->set_mask(mask);
-    command.mutable_relay()->set_outputs(value == 1.0f ? mask : 0);
-  } else {
-    command.mutable_smart_plug()->set_on(value == 1.0f);
-  }
-  return station_.command(device->address, command) != 0;
+  return device != nullptr &&
+         device->adapter->makeWrite(locator.actuator_id(), value, command) &&
+         station_.commandAndWait(device->address, command) != 0;
 }
 
 void HubUniverse::requestUpdate() {
@@ -200,16 +75,9 @@ void HubUniverse::requestUpdate() {
     const Endpoint* endpoint = station_.endpoint(device.address);
     if (endpoint == nullptr || endpoint->status() == Status::Pending) continue;
     Command command;
-    const Descriptor& role = device.profile.descriptor;
-    if (role.has_relay()) {
-      command.mutable_relay()->set_mask(0);
-      command.mutable_relay()->set_outputs(0);
-    } else if (role.has_smart_plug()) {
-      command.mutable_smart_plug();
-    } else {
-      continue;
+    if (device.adapter->makeUpdate(command)) {
+      station_.command(device.address, command);
     }
-    station_.command(device.address, command);
   }
 }
 
@@ -255,10 +123,12 @@ void HubUniverse::refresh() {
         role.descriptor.has_repeater()) {
       continue;
     }
-    Device& device = devices_.emplace_back();
-    device.address = entry.device;
-    device.pairing = entry.credentials.member.id;
-    device.profile = role;
+    if (!factory_) continue;
+    std::unique_ptr<HubDevice> adapter = factory_(entry.device, role);
+    if (adapter != nullptr) {
+      devices_.push_back(
+          {entry.device, entry.credentials.member.id, std::move(adapter)});
+    }
   }
   if (retained == previous && retained == devices_.size()) return;
   std::sort(
@@ -280,10 +150,9 @@ void HubUniverse::state(const Address& device, uint32_t sequence,
                         const State& sample) {
   for (Device& current : devices_) {
     if (current.address != device) continue;
-    current.sample = sample;
-    current.power = power;
-    current.received = roo_time::Uptime::Now();
-    notify(&tx::EventListener::newReadingsAvailable);
+    if (current.adapter->update(power, sample, roo_time::Uptime::Now())) {
+      notify(&tx::EventListener::newReadingsAvailable);
+    }
     break;
   }
   events_.state(device, sequence, ack_id, power, sample);

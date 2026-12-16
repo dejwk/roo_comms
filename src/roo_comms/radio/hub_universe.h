@@ -2,6 +2,7 @@
 
 #include <vector>
 
+#include "roo_comms/radio/hub_device.h"
 #include "roo_comms/radio/hub_station.h"
 #include "roo_transceivers.h"
 
@@ -15,16 +16,16 @@ class HubUniverse final : public roo_transceivers::Universe, private HubEvents {
  public:
   /// Creates a hub on @p link using @p registry. Forwards all station events,
   /// including explicit pairing requests and command outcomes, to @p events.
-  /// All three references must outlive the universe.
+  /// All three references must outlive the universe. Supply @p factory to
+  /// customize the ports exposed by enrolled devices.
   HubUniverse(Registry& registry, Link& link, HubEvents& events,
-              HubOptions options = {});
-
-  ~HubUniverse() override;
+              HubOptions options = {},
+              HubDeviceFactory factory = MakeHubDevice);
 
   /// Provides local admission, removal and command control.
   HubStation& station() { return station_; }
 
-  /// Counts supported terminals, excluding repeaters and unknown roles.
+  /// Counts enrolled terminals exposed by the device factory.
   size_t deviceCount() const override;
 
   /// Enumerates devices in MAC order, stopping when @p callback returns false.
@@ -41,8 +42,8 @@ class HubUniverse final : public roo_transceivers::Universe, private HubEvents {
   roo_transceivers::Measurement read(
       const roo_transceivers::SensorLocator& locator) const override;
 
-  /// Submits a binary output command. Success means queued for transmission.
-  /// Only a confirmed snapshot updates the corresponding reading.
+  /// Returns true on local transmission success. The bounded wait only covers
+  /// the radio send. A confirmed snapshot updates the reading asynchronously.
   bool write(const roo_transceivers::ActuatorLocator& locator,
              float value) override;
 
@@ -56,7 +57,11 @@ class HubUniverse final : public roo_transceivers::Universe, private HubEvents {
   void removeEventListener(roo_transceivers::EventListener* listener) override;
 
  private:
-  struct Device;
+  struct Device {
+    Address address;
+    Bytes<8> pairing;
+    std::unique_ptr<HubDevice> adapter;
+  };
 
   const Device* find(const roo_transceivers::DeviceLocator& locator) const;
 
@@ -92,6 +97,7 @@ class HubUniverse final : public roo_transceivers::Universe, private HubEvents {
 
   const Registry& registry_;
   HubEvents& events_;
+  HubDeviceFactory factory_;
   std::vector<Device> devices_;
   std::vector<roo_transceivers::EventListener*> listeners_;
   HubStation station_;

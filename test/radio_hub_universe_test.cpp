@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <utility>
+
 #include "radio_test_blobs.h"
 #include "roo_comms/radio/hub_universe.h"
 #include "roo_transceivers/remote/server.h"
@@ -23,11 +25,21 @@ struct Radio : Link {
     return true;
   }
 
+  bool sendAndWait(const Address& target, const Packet& packet,
+                   uint16_t timeout_ms) override {
+    ++waits;
+    EXPECT_GT(timeout_ms, 0u);
+    EXPECT_LE(timeout_ms, 100u);
+    return send(target, packet) && transmit_ok;
+  }
+
   void deliver(const Packet& packet) {
     received(now(), 0, Address{2}, Address{255, 255, 255, 255, 255, 255}, 3,
              packet);
   }
 
+  int waits = 0;
+  bool transmit_ok = true;
   std::vector<Packet> sent;
 };
 
@@ -73,6 +85,9 @@ struct Channel : tx::UniverseServerChannel, tx::Executor {
 
 class HubUniverseTest : public ::testing::Test {
  protected:
+  explicit HubUniverseTest(HubDeviceFactory factory = MakeHubDevice)
+      : universe(registry, link, events, {}, std::move(factory)) {}
+
   void SetUp() override { ASSERT_TRUE(registry.createHub(3)); }
 
   // Provision an enrollment and retain its terminal-side key for the test.
@@ -121,7 +136,7 @@ class HubUniverseTest : public ::testing::Test {
   Registry registry{blobs};
   Radio link;
   Events events;
-  HubUniverse universe{registry, link, events};
+  HubUniverse universe;
   tx::DeviceLocator device{"roo", "02-00-00-00-00-00"};
   Credentials credentials{};
   Profile profile;
@@ -211,6 +226,7 @@ TEST_F(HubUniverseTest, RemoteRelay) {
   Command command;
   Header header{};
   lastCommand(command, header);
+  EXPECT_EQ(link.waits, 1);
   EXPECT_EQ(command.relay().mask(), 2u);
   EXPECT_EQ(command.relay().outputs(), 2u);
   const size_t before_refresh = link.sent.size();
@@ -231,10 +247,23 @@ TEST_F(HubUniverseTest, RemoteRelay) {
   message.mutable_request_update();
   channel.receive(message);
   lastCommand(command, header);
+  EXPECT_EQ(link.waits, 1);
   EXPECT_EQ(command.relay().mask(), 0u);
   EXPECT_EQ(command.relay().outputs(), 0u);
   ASSERT_TRUE(universe.station().reset());
   EXPECT_EQ(universe.deviceCount(), 0u);
+}
+
+// Verifies the public factory rejects out-of-range profiles even if the
+// caller constructs them directly.
+TEST(HubDeviceFactory, RejectsInvalidPortCounts) {
+  Profile profile;
+  profile.role = 2;
+  profile.descriptor.mutable_sensor()->set_temperature_probe_count(7);
+  EXPECT_EQ(MakeHubDevice({}, profile), nullptr);
+  profile.role = 3;
+  profile.descriptor.mutable_relay()->set_port_count(9);
+  EXPECT_EQ(MakeHubDevice({}, profile), nullptr);
 }
 
 // Verifies reads leave an outlet untouched and energy follows the Universe
@@ -261,6 +290,13 @@ TEST_F(HubUniverseTest, SmartPlug) {
   lastCommand(command, header);
   EXPECT_TRUE(command.smart_plug().has_on());
   EXPECT_FALSE(command.smart_plug().on());
+  auto adapter = MakeHubDevice({}, profile);
+  ASSERT_NE(adapter, nullptr);
+  ASSERT_TRUE(adapter->makeUpdate(command));
+  EXPECT_FALSE(command.smart_plug().has_on());
+  link.transmit_ok = false;
+  EXPECT_FALSE(universe.write({device, "on"}, 1));
+  EXPECT_EQ(events.outcome, Outcome::LocalError);
 }
 
 // Verifies a repeater never appears as a transceiver, even when it replaces
@@ -279,6 +315,122 @@ TEST_F(HubUniverseTest, BinarySensorReplacedByRepeater) {
   install(role, 0, 3);
   EXPECT_EQ(universe.deviceCount(), 0u);
   EXPECT_TRUE(universe.read({device, "active"}).isInitial());
+}
+
+// A one-byte temperature report and one remotely controlled switch.
+class Thermostat final : public HubDevice {
+ public:
+  void getDescriptor(tx::Descriptor& descriptor) const override {
+    auto* sensor = descriptor.add_sensors();
+    sensor->set_id("temperature");
+    sensor->set_quantity(tx::Quantity::kTemperature);
+    auto* actuator = descriptor.add_actuators();
+    actuator->set_id("heater");
+    actuator->set_quantity(tx::Quantity::kBinaryState);
+  }
+
+  tx::Measurement read(const tx::SensorId& id) const override {
+    return id == "temperature" ? reading_ : tx::Measurement{};
+  }
+
+  bool update(const PowerState&, const State& sample,
+              roo_time::Uptime time) override {
+    const auto& payload = sample.custom().payload();
+    if (payload.size() != 1) return false;
+    reading_ = tx::Measurement(tx::Quantity::kTemperature, time,
+                               static_cast<uint8_t>(payload.data()[0]));
+    return true;
+  }
+
+  bool makeWrite(const tx::ActuatorId& id, float value,
+                 Command& out) const override {
+    if (id != "heater" || (value != 0 && value != 1)) return false;
+    out.mutable_custom()->set_mask(1);
+    out.mutable_custom()->set_outputs(value == 1 ? 1 : 0);
+    return true;
+  }
+
+ private:
+  tx::Measurement reading_;
+};
+
+Descriptor ThermostatRole() {
+  Descriptor role;
+  auto* custom = role.mutable_custom();
+  custom->set_type(1024);
+  custom->set_config("C");
+  custom->set_port_count(1);
+  return role;
+}
+
+// Verifies the standard factory leaves application-defined payloads private
+// while the station continues to deliver authenticated events.
+TEST_F(HubUniverseTest, CustomRoleRequiresAdapter) {
+  install(ThermostatRole(), kActuator);
+  EXPECT_EQ(universe.deviceCount(), 0u);
+  Snapshot sample;
+  sample.has_ack = true;
+  sample.state.mutable_custom()->set_outputs(0);
+  Packet packet;
+  report(sample, 1, packet);
+  EXPECT_EQ(events.samples, 1);
+}
+
+std::unique_ptr<HubDevice> MakeTestDevice(const Address& address,
+                                          const Profile& profile) {
+  if (!profile.descriptor.has_custom()) return MakeHubDevice(address, profile);
+  const auto& custom = profile.descriptor.custom();
+  if (custom.type() != 1024 || custom.port_count() != 1 ||
+      custom.config().size() != 1 || custom.config().data()[0] != 'C') {
+    return nullptr;
+  }
+  return std::make_unique<Thermostat>();
+}
+
+class CustomDeviceTest : public HubUniverseTest {
+ protected:
+  CustomDeviceTest() : HubUniverseTest(MakeTestDevice) {}
+};
+
+// Verifies custom adapters can validate application data, build secure
+// commands and delegate built-in roles to the standard factory.
+TEST_F(CustomDeviceTest, CustomSensorAndActuator) {
+  install(ThermostatRole(), kActuator);
+  tx::Descriptor descriptor;
+  ASSERT_TRUE(universe.getDeviceDescriptor(device, descriptor));
+  EXPECT_EQ(descriptor.sensors_size(), 1u);
+  EXPECT_EQ(descriptor.actuators_size(), 1u);
+
+  Listener listener;
+  universe.addEventListener(&listener);
+  Snapshot sample;
+  sample.has_ack = true;
+  sample.state.mutable_custom()->set_outputs(0);
+  sample.state.mutable_custom()->set_payload("\x15", 1);
+  Packet packet;
+  report(sample, 1, packet);
+  EXPECT_EQ(universe.read({device, "temperature"}).value(), 21);
+  sample.state.mutable_custom()->set_payload("bad");
+  report(sample, 2, packet);
+  EXPECT_EQ(listener.samples, 1);
+  EXPECT_EQ(events.samples, 2);
+  EXPECT_EQ(universe.read({device, "temperature"}).value(), 21);
+  universe.removeEventListener(&listener);
+
+  ASSERT_TRUE(universe.write({device, "heater"}, 1));
+  Command command;
+  Header header{};
+  lastCommand(command, header);
+  ASSERT_TRUE(command.has_custom());
+  EXPECT_EQ(command.custom().mask(), 1u);
+  EXPECT_EQ(command.custom().outputs(), 1u);
+
+  Descriptor standard;
+  standard.mutable_binary_sensor();
+  install(standard, 0, 3);
+  ASSERT_TRUE(universe.getDeviceDescriptor(device, descriptor));
+  EXPECT_EQ(descriptor.actuators_size(), 0u);
+  EXPECT_TRUE(universe.read({device, "temperature"}).isInitial());
 }
 
 }  // namespace
