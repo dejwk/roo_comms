@@ -105,6 +105,45 @@ TEST(Station, ForwardingRequiresRepeaterStation) {
   EXPECT_TRUE(bus.empty());
 }
 
+// Verifies an idle powered device probes on its alarm and pauses routine
+// checks during local pairing. The interval starts at the initial send.
+TEST(Station, PeriodicProbes) {
+  testing::MemoryBlobs db;
+  PairingStore store(db);
+  ASSERT_EQ(store.load(StorageSource::CurrentInstallation), Read::Ok);
+  std::deque<Air> bus;
+  TestLink link(2, bus);
+  Events events;
+  Pairing entry;
+  entry.device = link.mac;
+  entry.channel = 1;
+  Descriptor role;
+  role.mutable_repeater();
+  size_t size;
+  ASSERT_EQ(roo_pb::Serialize(role, entry.descriptor.data(), 64, size),
+            roo_pb::Status::kOk);
+  entry.descriptor_size = size;
+  ASSERT_TRUE(store.install(entry));
+  RepeaterStation device(store, link, events, TerminalOptions{5000, true});
+  ASSERT_TRUE(device.begin());
+  EXPECT_EQ(link.due, 0u);
+  link.advance(1);
+  EXPECT_EQ(events.status, Status::Pending);
+  ASSERT_EQ(bus.size(), 1u);
+  link.advance(551);
+  EXPECT_EQ(events.status, Status::Unconfirmed);
+  EXPECT_EQ(link.due, 5001u);
+  link.time = 5000;
+  ASSERT_TRUE(device.openPairing(role, "123456", 6));
+  EXPECT_EQ(link.due, 5100u);
+  link.advance(5001);
+  device.cancel();
+  EXPECT_EQ(link.due, 5001u);
+  link.advance(5001);
+  EXPECT_EQ(events.status, Status::Pending);
+  EXPECT_GT(link.due, 5001u);
+}
+
 // Verifies idle stations need no timer and discovery wakes only for channel
 // changes or expiration.
 TEST(Station, DiscoveryDeadlines) {
@@ -241,7 +280,7 @@ TEST(Station, CommissionAndRecover) {
   TestLink hl(1, bus), dl(2, bus);
   Events he, de;
   HubStation hub(hr, hl, he);
-  TerminalStation dev(dr, dl, de, 12500);
+  TerminalStation dev(dr, dl, de, TerminalOptions{12500});
   ASSERT_TRUE(hub.begin());
   ASSERT_TRUE(dev.begin());
   Descriptor role;

@@ -37,15 +37,23 @@ class TerminalEvents {
   virtual void enrolled(const Address&) {}
 };
 
+/// Membership check policy for a terminal or repeater.
+struct TerminalOptions {
+  /// Zero disables routine checks. Explicit checks and key maintenance remain.
+  uint32_t check_interval_ms = kDefaultCheckIntervalMs;
+
+  /// Powered devices can probe even when they have no readings to publish.
+  bool periodic_probes = false;
+};
+
 /// Drives discovery, local reporting and commands for one paired terminal.
 class TerminalStation : public Station, private JournalStore, private Delivery {
  public:
   /// Uses the loaded local pairing @p store and legal channel range on @p link.
-  /// @p events supplies local device actions. @p check_interval_ms sets the
-  /// cadence for Check::IfDue and Endpoint::checkDue(). Zero allows only
-  /// manual checks and automatic key maintenance.
+  /// @p events supplies local device actions. By default routine checks
+  /// accompany reports and never wake the station on their own.
   TerminalStation(PairingStore& store, Link& link, TerminalEvents& events,
-                  uint32_t check_interval_ms = kDefaultCheckIntervalMs);
+                  TerminalOptions options = {});
   ~TerminalStation() override;
 
   bool begin() override;
@@ -112,7 +120,7 @@ class TerminalStation : public Station, private JournalStore, private Delivery {
   PairingStore& store_;
   Bytes<8> pairing_id_{};
   TerminalEvents& events_;
-  uint32_t check_interval_ms_;
+  TerminalOptions options_;
   uint64_t scan_due_ = 0;
   uint8_t scanned_ = 0;
   uint8_t tuned_ = 0;

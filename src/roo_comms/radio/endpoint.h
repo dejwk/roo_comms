@@ -135,7 +135,6 @@ class Endpoint {
   bool restoreOutputs();
 
   /// Reports whether a terminal is due for a scheduled report check or probe.
-  /// Poll the endpoint first to expire any pending exchange.
   bool checkDue(uint64_t now) const;
 
   /// Publishes a fresh sample immediately, optionally requesting membership
@@ -212,6 +211,7 @@ class Endpoint {
     uint32_t wire = 0;
   };
   bool next(uint32_t& number, bool maintenance = false);
+  uint64_t scheduledCheck() const;
   bool maintenance() const;
   bool successor(const uint8_t* secret, Journal& state) const;
   bool recognize(uint64_t now, uint64_t utc, const Header& h, const Packet& p,

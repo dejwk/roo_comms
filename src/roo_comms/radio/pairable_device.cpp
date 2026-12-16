@@ -87,7 +87,8 @@ bool PairableDevice::startRadio() {
   if (station_ != nullptr) return true;
   if (!link_.begin()) return false;
   auto station = std::make_unique<TerminalStation>(
-      store_, link_, static_cast<TerminalEvents&>(*this), check_interval_ms_);
+      store_, link_, static_cast<TerminalEvents&>(*this),
+      TerminalOptions{check_interval_ms_});
   if (!station->begin()) return false;
   if (IsTimerWake()) {
     const int64_t elapsed = WallUs() - memory_.sleep_start_us;

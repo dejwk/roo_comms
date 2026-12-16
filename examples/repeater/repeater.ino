@@ -1,8 +1,4 @@
 #include <Arduino.h>
-#include <esp_timer.h>
-
-#include <cstring>
-#include <memory>
 
 #include "roo_comms/radio/esp_now_link.h"
 #include "roo_comms/radio/local_pairing.h"
@@ -30,11 +26,21 @@ PreferenceBlobs heads("roo-v1-device-h");
 WitnessedBlobs blobs(primary, alternate, heads);
 PairingStore store(blobs);
 class Events : public TerminalEvents {
+  void statusChanged(Status status) override {
+    if (status == Status::PairingLost) {
+      Serial.println("Hub has removed this pairing. Pair again.");
+    } else if (status == Status::Unconfirmed) {
+      Serial.println("No membership reply.");
+    }
+  }
+
   void enrolled(const Address&) override {
     Serial.println("Enrolled with hub.");
   }
 } events;
-std::unique_ptr<RepeaterStation> device;
+constexpr TerminalOptions kOptions{kDefaultCheckIntervalMs,
+                                   /*periodic_probes=*/true};
+RepeaterStation device(store, radio_link, events, kOptions);
 Descriptor descriptor;
 LocalPairing pairing(scheduler, ROO_PAIRING_BUTTON, pairing_memory);
 }  // namespace
@@ -46,12 +52,8 @@ void setup() {
     return;
   }
   descriptor.mutable_repeater();
-  device = std::make_unique<RepeaterStation>(store, radio_link, events);
-  if (!device->begin()) {
-    device.reset();
-    return;
-  }
-  pairing.listen(*device, descriptor);
+  if (!device.begin()) return;
+  pairing.listen(device, descriptor);
   Serial.printf("Station MAC: %02X:%02X:%02X:%02X:%02X:%02X\n",
                 radio_link.address()[0], radio_link.address()[1],
                 radio_link.address()[2], radio_link.address()[3],
@@ -62,26 +64,4 @@ void setup() {
       "cancel.");
 }
 
-void loop() {
-  if (device == nullptr) {
-    delay(10);
-    return;
-  }
-  uint64_t now = esp_timer_get_time() / 1000;
-  scheduler.executeEligibleTasks();
-  static Status previous = Status::Idle;
-  const Endpoint* endpoint = device->endpoint();
-  if (!device->pairing() && endpoint != nullptr && endpoint->checkDue(now)) {
-    device->probe();
-  }
-  if (endpoint != nullptr && endpoint->status() != previous) {
-    previous = endpoint->status();
-    if (previous == Status::PairingLost) {
-      Serial.println("Hub has removed this pairing. Pair again.");
-    }
-    if (previous == Status::Unconfirmed) {
-      Serial.println("No membership reply this wake.");
-    }
-  }
-  scheduler.delay(roo_time::Millis(1));
-}
+void loop() { scheduler.run(); }

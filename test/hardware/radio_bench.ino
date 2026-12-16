@@ -152,7 +152,7 @@ bool command(char* cmd, uint64_t now) {
       role.mutable_sensor()->set_has_bmp280(true);
     }
     // Fit two checks into the 14-wake bench run.
-    constexpr uint32_t kBenchCheckIntervalMs = 60000;
+    constexpr TerminalOptions kBenchOptions{60000};
     controller.reset();
     terminal.reset();
     if (hub) {
@@ -161,10 +161,10 @@ bool command(char* cmd, uint64_t now) {
     } else {
       if (role.has_repeater()) {
         terminal = std::make_unique<RepeaterStation>(store, bench_link, events,
-                                                     kBenchCheckIntervalMs);
+                                                     kBenchOptions);
       } else {
         terminal = std::make_unique<TerminalStation>(store, bench_link, events,
-                                                     kBenchCheckIntervalMs);
+                                                     kBenchOptions);
       }
       station = terminal.get();
     }

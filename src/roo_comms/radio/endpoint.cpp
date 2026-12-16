@@ -152,11 +152,18 @@ bool Endpoint::next(uint32_t& number, bool maintenance) {
   return true;
 }
 
+uint64_t Endpoint::scheduledCheck() const {
+  if (hub_ || failed_ || journal_.lost != 0 || cursor_ == UINT32_MAX ||
+      status_ == Status::Pending) {
+    return UINT64_MAX;
+  }
+  const uint64_t due = check_interval_ms_ == 0 ? UINT64_MAX : next_check_;
+  return maintenance() ? std::min(due, maintenance_at_) : due;
+}
+
 bool Endpoint::checkDue(uint64_t now) const {
-  return !hub_ && !failed_ && journal_.lost == 0 &&
-         status_ != Status::Pending &&
-         ((check_interval_ms_ != 0 && now >= next_check_) ||
-          (maintenance() && now >= maintenance_at_));
+  const uint64_t due = scheduledCheck();
+  return due != UINT64_MAX && now >= due;
 }
 
 bool Endpoint::publishState(uint64_t now, const State& message, Check mode,
@@ -267,6 +274,8 @@ bool Endpoint::probe(uint64_t now, Packet& out, uint16_t budget) {
   pending_ = Kind::MembershipProbe;
   attempts_ = 0;
   budget_ms_ = budget;
+  // A local encoding failure must not immediately rearm a periodic probe.
+  next_check_ = now + check_interval_ms_;
   return check(now, out);
 }
 

@@ -24,11 +24,8 @@ struct TerminalStation::Join : Attempt {
 
 TerminalStation::TerminalStation(PairingStore& store, Link& link,
                                  TerminalEvents& events,
-                                 uint32_t check_interval_ms)
-    : Station(link),
-      store_(store),
-      events_(events),
-      check_interval_ms_(check_interval_ms) {}
+                                 TerminalOptions options)
+    : Station(link), store_(store), events_(events), options_(options) {}
 
 TerminalStation::~TerminalStation() = default;
 
@@ -71,7 +68,7 @@ bool TerminalStation::bind(const Pairing& entry, const Profile& role,
   endpoint_ = std::make_unique<Endpoint>(
       false, entry.credentials, role, journal,
       static_cast<JournalStore&>(*this), static_cast<Delivery&>(*this),
-      check_interval_ms_);
+      options_.check_interval_ms);
   if (endpoint_->restoreOutputs()) return true;
   endpoint_.reset();
   return false;
@@ -193,7 +190,12 @@ void TerminalStation::data(uint64_t now, uint64_t utc, const Packet& packet) {
 uint64_t TerminalStation::deadline() const {
   if (!active()) return UINT64_MAX;
   uint64_t due = endpoint_ == nullptr ? UINT64_MAX : endpoint_->nextPoll();
-  if (window_ == 0) return due;
+  if (!pairing()) {
+    if (options_.periodic_probes && endpoint_ != nullptr) {
+      due = std::min(due, endpoint_->scheduledCheck());
+    }
+    return due;
+  }
   return std::min({due, window_,
                    local_ == nullptr ? scan_due_ : local_->session.nextPoll()});
 }
@@ -209,7 +211,11 @@ void TerminalStation::onTimer(uint64_t now) {
     }
     if (local_ != nullptr && !local_->session.active()) cancel();
   }
-  if (endpoint_ != nullptr && endpoint_->pollFor<false>(now, out)) {
+  if (endpoint_ == nullptr) return;
+  if (endpoint_->pollFor<false>(now, out)) {
+    sendEndpoint(*endpoint_, out);
+  } else if (options_.periodic_probes && !pairing() &&
+             endpoint_->checkDue(now) && endpoint_->probe(now, out)) {
     sendEndpoint(*endpoint_, out);
   }
 }
