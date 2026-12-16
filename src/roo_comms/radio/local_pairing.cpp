@@ -100,16 +100,18 @@ void LocalPairing::begin(Blobs& storage) {
 #if defined(CONFIG_IDF_TARGET_ESP32)
   if (gpio_ == 0) {
     Serial.println("Tap BOOT within two seconds for local key recovery.");
-    uint64_t start = Now();
-    while (!down() && Now() - start < 2000) delay(5);
-    if (!down()) return;
-    button_.consume();
-    start = Now();
-    while (down() && Now() - start < 2000) delay(5);
-    if (Now() - start >= 2000) {
-      requested_ = true;
-    } else {
-      show(mac);
+    const uint64_t until = Now() + 2000;
+    while (Now() < until || button_.holding()) {
+      const Press action = button_.update(Now(), down(), false);
+      if (action == Press::Pair) {
+        requested_ = true;
+        break;
+      }
+      if (action == Press::Tap) {
+        show(mac);
+        break;
+      }
+      delay(5);
     }
     return;
   }

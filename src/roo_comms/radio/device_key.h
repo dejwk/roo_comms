@@ -27,8 +27,9 @@ bool ReplacePin(Blobs& storage, const Address& device, PinCache& cache,
                 Pin& pin, uint8_t width = ROO_COMMS_PIN_DIGITS,
                 Entropy random = detail::Random);
 
-/// Button actions emitted once per press.
-enum class Press { None, Pair, Cancel };
+/// Button actions emitted once per press. Only a deliberate short press
+/// during the classic ESP32 BOOT prompt uses Tap.
+enum class Press { None, Tap, Pair, Cancel };
 
 /// Application-level hold timer. Sample on the station task.
 class PairingButton {

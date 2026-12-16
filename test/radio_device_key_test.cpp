@@ -75,7 +75,7 @@ TEST(DeviceKey, ButtonWake) {
   EXPECT_EQ(button.deadline(), 2010u);
   EXPECT_EQ(button.update(100, false, false), Press::None);
   EXPECT_EQ(button.deadline(), 120u);
-  EXPECT_EQ(button.update(120, false, false), Press::None);
+  EXPECT_EQ(button.update(120, false, false), Press::Tap);
   EXPECT_EQ(button.deadline(), UINT64_MAX);
   EXPECT_EQ(button.update(200, true, false), Press::None);
   EXPECT_EQ(button.update(2200, true, false), Press::Pair);
@@ -151,6 +151,26 @@ TEST(DeviceKey, Button) {
   EXPECT_EQ(b.update(5140, true, true), Press::None);
 }
 
+// Verifies the BOOT prompt only sees a tap after a stable short press.
+// Neither a contact glitch nor a late observation of a hold can print a PIN.
+TEST(DeviceKey, RecoveryTap) {
+  PairingButton button;
+  button.update(0, true, false);
+  EXPECT_EQ(button.update(5, false, false), Press::None);
+  EXPECT_EQ(button.update(50, false, false), Press::None);
+  button.update(100, true, false);
+  button.update(120, true, false);
+  EXPECT_EQ(button.update(150, false, false), Press::None);
+  EXPECT_EQ(button.update(155, true, false), Press::None);
+  EXPECT_EQ(button.update(2100, false, false), Press::None);
+  EXPECT_EQ(button.update(2120, false, false), Press::None);
+  button.update(3000, true, false);
+  button.update(3020, true, false);
+  EXPECT_EQ(button.update(3200, false, false), Press::None);
+  EXPECT_EQ(button.update(3220, false, false), Press::Tap);
+  EXPECT_EQ(button.update(3240, false, false), Press::None);
+}
+
 // Verifies a release wake cannot turn contact bounce into a fresh press.
 TEST(DeviceKey, ConsumedWake) {
   PairingButton restored;
@@ -178,7 +198,7 @@ TEST(DeviceKey, UnstableEdges) {
   button.update(2099, false, false);
   EXPECT_EQ(button.update(2100, false, false), Press::None);
   EXPECT_EQ(button.deadline(), 2119u);
-  EXPECT_EQ(button.update(2119, false, false), Press::None);
+  EXPECT_EQ(button.update(2119, false, false), Press::Tap);
   EXPECT_FALSE(button.holding());
 }
 }  // namespace

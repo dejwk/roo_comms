@@ -109,9 +109,11 @@ Press PairingButton::update(uint64_t now, bool down, bool pairing) {
     if (now - changed_at_ < kDebounceMs) return Press::None;
     pressed_ = raw_;
     if (!pressed_) {
+      // A late sample of an already released hold must never reveal a PIN.
+      const bool tap = !consumed_ && changed_at_ < hold_at_;
       consumed_ = false;
       hold_at_ = UINT64_MAX;
-      return Press::None;
+      return tap ? Press::Tap : Press::None;
     }
     if (pairing) {
       consume();
