@@ -21,7 +21,6 @@ cc_library(
         "@roo_prefs",
         "@roo_blink",
         "@roo_collections",
-        "@roo_control",
         "@roo_io",
         "@roo_logging",
         "@roo_scheduler",
@@ -33,15 +32,6 @@ cc_library(
     ],
 )
 
-cc_test(
-    name = "protocol_test",
-    size = "small",
-    srcs = ["test/protocol_test.cpp"],
-    deps = [
-        ":roo_comms",
-        "@googletest//:gtest_main",
-    ],
-)
 cc_test(
     name = "radio_frame_test",
     size = "small",

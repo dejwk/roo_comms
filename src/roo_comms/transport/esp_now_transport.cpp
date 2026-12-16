@@ -33,8 +33,6 @@ void EspNowTransport::end() {
     ++session_;
     pending_.clear();
     pending_emptied_.notify_all();
-    for (auto& peer : auto_peers_) delete peer.second;
-    auto_peers_.clear();
   }
   // The SDK drops all peers, including those from abandoned sends.
   esp_now_deinit();
@@ -46,49 +44,7 @@ void EspNowTransport::setReceiverFn(ReceiverFn receiver_fn) {
 }
 
 void EspNowTransport::setChannel(uint8_t channel) {
-  channel_ = channel;
   ESP_ERROR_CHECK(esp_wifi_set_channel(channel, WIFI_SECOND_CHAN_NONE));
-}
-
-EspNowPeer::EspNowPeer(EspNowTransport& transport,
-                       const roo_io::MacAddress& addr)
-    : transport_(transport), peer_{} {
-  addr.writeTo(peer_.peer_addr);
-  peer_.channel = transport.channel_;
-  peer_.encrypt = 0;  // no encryption
-  ESP_ERROR_CHECK(esp_now_add_peer(&peer_));
-}
-
-EspNowPeer::~EspNowPeer() {
-  ESP_ERROR_CHECK(esp_now_del_peer(peer_.peer_addr));
-}
-
-bool EspNowPeer::send(const void* data, size_t len) {
-  return transport_.send(*this, data, len);
-}
-
-bool EspNowPeer::sendAsync(const void* data, size_t len) {
-  return transport_.sendAsync(*this, data, len);
-}
-
-bool EspNowTransport::send(const EspNowPeer& peer, const void* data,
-                           size_t len) {
-  return sendImpl(peer.peer_.peer_addr, &peer.peer_, data, len);
-}
-
-bool EspNowTransport::sendAsync(const EspNowPeer& peer, const void* data,
-                                size_t len) {
-  return sendAsyncImpl(peer.peer_.peer_addr, &peer.peer_, data, len);
-}
-
-bool EspNowTransport::sendOnce(const roo_io::MacAddress& addr, const void* data,
-                               size_t len, uint16_t timeout_ms) {
-  return sendImpl(addr, nullptr, data, len, timeout_ms);
-}
-
-bool EspNowTransport::sendOnceAsync(const roo_io::MacAddress& addr,
-                                    const void* data, size_t len) {
-  return sendAsyncImpl(addr, nullptr, data, len);
 }
 
 bool EspNowTransport::idle() {
@@ -106,49 +62,25 @@ void EspNowTransport::setAsyncIdleFn(std::function<void()> fn) {
   async_idle_fn_ = std::move(fn);
 }
 
-void EspNowTransport::broadcastAsync(const void* data, size_t len) {
-  sendAsyncImpl(roo_io::MacAddress::Broadcast(), nullptr, data, len);
+namespace {
+
+// A channel of zero follows the current channel during discovery.
+bool AddPeer(const roo_io::MacAddress& addr) {
+  esp_now_peer_info_t peer{};
+  addr.writeTo(peer.peer_addr);
+  return esp_now_add_peer(&peer) == ESP_OK;
 }
 
-esp_now_peer_info_t* EspNowTransport::getOrCreateAutoPeer(
-    const roo_io::MacAddress& addr) {
-  auto itr = auto_peers_.find(addr);
-  if (itr != auto_peers_.end()) {
-    itr->second->refcount++;
-    return &itr->second->peer;
-  }
-  AutoPeer* auto_peer = new AutoPeer();
-  auto_peer->refcount = 1;
-  addr.writeTo(auto_peer->peer.peer_addr);
-  auto_peer->peer.channel = 0;  // Follow the current channel during discovery.
-  auto_peer->peer.encrypt = 0;  // no encryption
-  if (esp_now_add_peer(&auto_peer->peer) != ESP_OK) {
-    delete auto_peer;
-    return nullptr;
-  }
-  auto_peers_[addr] = auto_peer;
-  return &auto_peer->peer;
+void ReleasePeer(const roo_io::MacAddress& addr) {
+  uint8_t bytes[6];
+  addr.writeTo(bytes);
+  ESP_ERROR_CHECK(esp_now_del_peer(bytes));
 }
 
-void EspNowTransport::releaseAutoPeer(const roo_io::MacAddress& addr) {
-  auto itr = auto_peers_.find(addr);
-  if (itr == auto_peers_.end()) {
-    LOG(ERROR) << "Releasing non-existing auto peer: " << addr;
-    return;
-  }
-  AutoPeer* auto_peer = itr->second;
-  auto_peer->refcount--;
-  if (auto_peer->refcount == 0) {
-    ESP_ERROR_CHECK(esp_now_del_peer(auto_peer->peer.peer_addr));
-    auto_peers_.erase(addr);
-    delete auto_peer;
-  }
-}
+}  // namespace
 
-bool EspNowTransport::sendImpl(const roo_io::MacAddress& addr,
-                               const esp_now_peer_info_t* peer,
-                               const void* data, size_t len,
-                               uint16_t timeout_ms) {
+bool EspNowTransport::sendOnce(const roo_io::MacAddress& addr, const void* data,
+                               size_t len, uint16_t timeout_ms) {
   const auto deadline = roo_time::Uptime::Now() + roo_time::Millis(timeout_ms);
   roo::unique_lock<roo::mutex> lock(pending_send_mutex_);
   const auto session = session_;
@@ -162,10 +94,8 @@ bool EspNowTransport::sendImpl(const roo_io::MacAddress& addr,
       session != session_ || roo_time::Uptime::Now() >= deadline) {
     return false;
   }
-  const bool autopeer = peer == nullptr;
-  if (autopeer && getOrCreateAutoPeer(addr) == nullptr) return false;
+  if (!AddPeer(addr)) return false;
   pending_[addr] = Outbox(Outbox::kSyncPending);
-  pending_[addr].auto_refs = autopeer ? 1 : 0;
 
   // The Wi-Fi callback can run before esp_now_send returns.
   lock.unlock();
@@ -191,28 +121,25 @@ bool EspNowTransport::sendImpl(const roo_io::MacAddress& addr,
   const bool success =
       pending_.find(addr)->second.status == Outbox::kSyncSuccessful;
   pending_.erase(addr);
-  if (autopeer) releaseAutoPeer(addr);
+  ReleasePeer(addr);
   pending_emptied_.notify_all();
   return success;
 }
 
-bool EspNowTransport::sendAsyncImpl(const roo_io::MacAddress& addr,
-                                    const esp_now_peer_info_t* peer,
+bool EspNowTransport::sendOnceAsync(const roo_io::MacAddress& addr,
                                     const void* data, size_t len) {
-  const bool autopeer = peer == nullptr;
   roo::unique_lock<roo::mutex> lock(pending_send_mutex_);
   auto it = pending_.find(addr);
   // Never block a scheduler or Wi-Fi callback behind a synchronous writer.
   if (it != pending_.end() && it->second.status != Outbox::kAsyncPending) {
     return false;
   }
-  if (autopeer && getOrCreateAutoPeer(addr) == nullptr) return false;
   if (it == pending_.end()) {
+    if (!AddPeer(addr)) return false;
     pending_[addr] = Outbox(Outbox::kAsyncPending);
   } else {
     ++it->second.count;
   }
-  if (autopeer) ++pending_[addr].auto_refs;
   const auto session = session_;
   lock.unlock();
 
@@ -228,13 +155,11 @@ bool EspNowTransport::sendAsyncImpl(const roo_io::MacAddress& addr,
     Outbox& pending = pending_[addr];
     CHECK_EQ(Outbox::kAsyncPending, pending.status);
     pending.count--;
-    if (autopeer) --pending.auto_refs;
     if (pending.count == 0) {
-      for (int i = 0; i < pending.auto_refs; ++i) releaseAutoPeer(addr);
+      ReleasePeer(addr);
       pending_.erase(addr);
       pending_emptied_.notify_all();
     }
-    if (autopeer) releaseAutoPeer(addr);
     return false;
   }
   MLOG(roo_esp_now_transport)
@@ -257,7 +182,7 @@ void EspNowTransport::ackSent(const roo_io::MacAddress& addr, bool success) {
   if (--pending.count == 0) {
     switch (pending.status) {
       case Outbox::kAsyncPending: {
-        for (int i = 0; i < pending.auto_refs; ++i) releaseAutoPeer(addr);
+        ReleasePeer(addr);
         pending_.erase(addr);
         break;
       }

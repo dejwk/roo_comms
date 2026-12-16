@@ -59,10 +59,14 @@ TEST(SecureTransport, PeerLifetime) {
   transport.ackSent(dest, false);
   EXPECT_TRUE(transport.idle());
   EXPECT_FALSE(esp_now_is_peer_exist(raw));
-  EspNowPeer explicit_peer(transport, dest);
+  EXPECT_EQ(transport.broadcastFailures(), 1u);
+  esp_now_peer_info_t external{};
+  dest.writeTo(external.peer_addr);
+  ASSERT_EQ(esp_now_add_peer(&external), ESP_OK);
   EXPECT_FALSE(transport.sendOnceAsync(dest, &body, 1));
   EXPECT_TRUE(transport.idle());
   EXPECT_TRUE(esp_now_is_peer_exist(raw));
+  EXPECT_EQ(esp_now_del_peer(raw), ESP_OK);
 }
 
 // The host radio delivers a successful broadcast callback inline. A queued

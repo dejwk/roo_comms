@@ -2,7 +2,7 @@
 
 #include <array>
 
-#include "roo_comms.h"
+#include "roo_comms/mode.h"
 #include "roo_scheduler.h"
 #include "roo_threads/mutex.h"
 #include "station.h"

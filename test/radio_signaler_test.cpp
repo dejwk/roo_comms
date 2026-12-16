@@ -1,6 +1,5 @@
 #include <gtest/gtest.h>
 
-#include "roo_comms/device/pairable_device.h"
 #include "roo_comms/device/state_signaler.h"
 namespace roo_comms {
 namespace {
@@ -27,13 +26,13 @@ TEST(RadioSignaler, PoweredIdle) {
   EXPECT_EQ(led.level, 0);
 }
 
-// Verifies both device APIs can share the same RGB signaler and that a report
-// replaces a repeating animation without a stale transition.
+// Verifies an RGB report replaces a repeating animation without a stale
+// transition.
 TEST(RadioSignaler, ReportOverridesPairing) {
   roo_scheduler::SchedulingService scheduler;
   Pixel led;
   RgbLedSignaler signaler(led, scheduler);
-  PairableDevice::StateSignaler& shared = signaler;
+  StateSignaler& shared = signaler;
   EXPECT_EQ(shared.pairedDuration().inMillis(), 1200);
   shared.signalPairing();
   EXPECT_EQ(shared.signalReport(true).inMillis(), 2);

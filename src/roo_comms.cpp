@@ -1,5 +1,3 @@
-#include "roo_comms.h"
-
 #include "roo_comms/transport/esp_now_transport.h"
 
 namespace roo_comms {
@@ -49,30 +47,10 @@ void Begin(Mode mode) {
   esp_now_register_recv_cb(OnDataRecv);
 }
 
-void SetReceiverFn(ReceiverFn receiver_fn) {
-  Transport().setReceiverFn(std::move(receiver_fn));
-}
-
 void End() {
   esp_now_unregister_send_cb();
   esp_now_unregister_recv_cb();
   Transport().end();
 }
-
-bool Send(const roo_io::MacAddress& addr, const void* data, size_t len) {
-  return Transport().sendOnce(addr, data, len);
-}
-
-bool SendAsync(const roo_io::MacAddress& addr, const void* data, size_t len) {
-  return Transport().sendOnceAsync(addr, data, len);
-}
-
-void BroadcastAsync(const void* data, size_t len) {
-  return Transport().broadcastAsync(data, len);
-}
-
-uint8_t GetWiFiChannel() { return Transport().channel(); }
-
-void SetWiFiChannel(uint8_t channel) { Transport().setChannel(channel); }
 
 }  // namespace roo_comms

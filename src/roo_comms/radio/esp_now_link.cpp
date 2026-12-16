@@ -5,7 +5,6 @@
 #include <algorithm>
 #include <atomic>
 
-#include "roo_comms.h"
 #include "roo_comms/transport/esp_now_transport.h"
 
 namespace roo_comms {
@@ -51,21 +50,22 @@ bool EspNowLink::begin(Mode mode) {
   Transport().setAsyncIdleFn([this] {
     if (!drained_.is_scheduled()) drained_.scheduleNow();
   });
-  SetReceiverFn([this](const Source& from, const void* bytes, size_t size) {
-    if (size < 28 || size > 250 || from.channel == 0) return;
-    roo::unique_lock<roo::mutex> lock(mutex_);
-    if (queued_ == queue_.size()) return;
-    Received& q = queue_[(head_ + queued_) % queue_.size()];
-    from.addr.writeTo(q.source.data());
-    from.destination.writeTo(q.dest.data());
-    q.channel = from.channel;
-    q.packet.size = size;
-    std::copy_n(static_cast<const uint8_t*>(bytes), size,
-                q.packet.bytes.begin());
-    ++queued_;
-    lock.unlock();
-    if (!incoming_.is_scheduled()) incoming_.scheduleNow();
-  });
+  Transport().setReceiverFn(
+      [this](const Source& from, const void* bytes, size_t size) {
+        if (size < 28 || size > 250 || from.channel == 0) return;
+        roo::unique_lock<roo::mutex> lock(mutex_);
+        if (queued_ == queue_.size()) return;
+        Received& q = queue_[(head_ + queued_) % queue_.size()];
+        from.addr.writeTo(q.source.data());
+        from.destination.writeTo(q.dest.data());
+        q.channel = from.channel;
+        q.packet.size = size;
+        std::copy_n(static_cast<const uint8_t*>(bytes), size,
+                    q.packet.bytes.begin());
+        ++queued_;
+        lock.unlock();
+        if (!incoming_.is_scheduled()) incoming_.scheduleNow();
+      });
   return true;
 }
 
@@ -73,13 +73,14 @@ uint64_t EspNowLink::now() const { return roo_time::Uptime::Now().inMillis(); }
 
 bool EspNowLink::tune(uint8_t ch) {
   if (ch < first_ || ch >= first_ + count_) return false;
-  SetWiFiChannel(ch);
+  Transport().setChannel(ch);
   return true;
 }
 
 bool EspNowLink::send(const Address& dest, const Packet& p) {
   return count_ != 0 && p.size <= 250 && p.size > 0 &&
-         SendAsync(roo_io::MacAddress(dest.data()), p.bytes.data(), p.size);
+         Transport().sendOnceAsync(roo_io::MacAddress(dest.data()),
+                                   p.bytes.data(), p.size);
 }
 
 bool EspNowLink::sendAndWait(const Address& dest, const Packet& p,
