@@ -1,0 +1,354 @@
+#include "hub_station.h"
+
+#include <algorithm>
+
+namespace roo_comms {
+namespace radio {
+namespace {
+Selection SelectionOf(const Commission& d) {
+  Selection out;
+  out.pin_profile = d.fields[0];
+  out.capabilities = d.fields[1];
+  out.size = d.size - 2;
+  std::copy_n(d.fields.begin() + 2, out.size, out.descriptor.begin());
+  return out;
+}
+}  // namespace
+
+struct HubStation::Peer : JournalStore, Delivery {
+  Registry& registry;
+  HubEvents& events;
+  Address mac;
+  Bytes<8> pairing;
+  Endpoint endpoint;
+  uint64_t cache_until = 0;
+  Peer(HubStation& station, const Entry& entry, const Profile& role,
+       const Journal& j)
+      : registry(station.registry_),
+        events(station.events_),
+        mac(entry.device),
+        pairing(entry.credentials.member.id),
+        endpoint(true, entry.credentials, role, j, *this, *this, 0,
+                 station.rotation_days_) {}
+  bool save(const Journal& j) override { return registry.save(pairing, j); }
+  void deliver(uint32_t id, const Snapshot& s) override {
+    events.state(mac, id, s.has_ack ? &s.ack_id : nullptr, s.power, s.state);
+  }
+  void powerStateReceived(uint32_t gen, uint32_t id,
+                          const PowerState& power) override {
+    events.powerStateReceived(mac, gen, id, power);
+  }
+  void commandFinished(uint32_t id, Outcome result, uint32_t remaining,
+                       uint32_t different) override {
+    events.commandFinished(mac, id, result, remaining, different);
+  }
+  bool apply(uint32_t) override { return false; }
+};
+
+struct HubStation::Approval : Attempt {
+  using Attempt::Attempt;
+  uint64_t expiry = 0;
+  uint64_t installed_utc = 0;
+
+  bool commit(const Credentials& c, const Packet& proof,
+              const Packet& final) override {
+    return Registry::Cache(entry, proof, final, expiry) &&
+           install(c, installed_utc);
+  }
+};
+
+struct HubStation::Candidate {
+  Address mac;
+  Packet request;
+  bool consumed = false;
+  std::unique_ptr<Approval> attempt;
+};
+
+HubStation::HubStation(Registry& registry, Link& link, HubEvents& events,
+                       uint8_t first, uint8_t count, uint8_t minimum_pin,
+                       uint32_t rotation_days)
+    : Station(registry, link, first, count),
+      events_(events),
+      minimum_pin_(minimum_pin),
+      rotation_days_(rotation_days) {}
+
+HubStation::~HubStation() = default;
+
+HubStation::Peer* HubStation::lookup(const Address& d) const {
+  for (const auto& p : peers_) {
+    if (p->mac == d) return p.get();
+  }
+  return nullptr;
+}
+
+const Endpoint* HubStation::endpoint(const Address& d) const {
+  auto* p = lookup(d);
+  return p == nullptr ? nullptr : &p->endpoint;
+}
+
+bool HubStation::bind(const Entry& entry, const Profile& role,
+                      const Journal& journal) {
+  auto p = std::make_unique<Peer>(*this, entry, role, journal);
+  peers_.erase(std::remove_if(peers_.begin(), peers_.end(),
+                              [&](const std::unique_ptr<Peer>& other) {
+                                return other->mac == entry.device;
+                              }),
+               peers_.end());
+  peers_.push_back(std::move(p));
+  return true;
+}
+
+bool HubStation::begin() {
+  if (!initialize()) return false;
+  peers_.clear();
+  for (const Entry& entry : registry_.entries()) {
+    if (entry.hub != own_ || !legal(entry.channel) || !attach(entry))
+      return false;
+  }
+  return legal(channel()) && link_.tune(channel());
+}
+
+void HubStation::cancel() {
+  window_ = 0;
+  for (const auto& c : candidates_) events_.selectionCleared(c->mac);
+  candidates_.clear();
+}
+
+bool HubStation::openHub(uint64_t now) {
+  if (!registry_.ready() || minimum_pin_ < 4 || minimum_pin_ > 10) {
+    return false;
+  }
+  cancel();
+  window_ = now + 120000;
+  return true;
+}
+
+bool HubStation::approve(uint64_t now, const Address& mac,
+                         const Selection& displayed, const char* digits,
+                         size_t length, bool replace) {
+  if (now >= window_ || !registry_.ready() ||
+      (registry_.device(mac) != nullptr && !replace)) {
+    return false;
+  }
+  size_t active = 0;
+  Candidate* chosen = nullptr;
+  for (auto& c : candidates_) {
+    if (c->attempt != nullptr) ++active;
+    if (c->mac == mac) chosen = c.get();
+  }
+  Pin pin;
+  if (chosen == nullptr || chosen->consumed || active >= 4 ||
+      !ParseCode(digits, length, pin)) {
+    return false;
+  }
+  Commission d;
+  if (!Decode(chosen->request, d) || d.fields[0] != length ||
+      length < minimum_pin_) {
+    return false;
+  }
+  auto current = SelectionOf(d);
+  if (displayed.pin_profile != current.pin_profile ||
+      displayed.capabilities != current.capabilities ||
+      displayed.size != current.size ||
+      displayed.descriptor != current.descriptor) {
+    return false;
+  }
+  const auto& id = registry_.identity();
+  Credentials c;
+  c.network = id.network;
+  bool ok = crypto::PublicKey(id.seed, c.signing_key) &&
+            detail::Random(c.member.root.data(), 32);
+  do {
+    ok = ok && detail::Random(c.member.id.data(), 8);
+  } while (ok && registry_.find(c.member.id) != nullptr);
+  chosen->consumed = true;
+  auto attempt =
+      std::make_unique<Approval>(*this, d, own_, id.channel, replace);
+  ok = ok && attempt->session.approve(now, window_, own_, id.channel,
+                                      chosen->request, pin, c);
+
+  crypto::Wipe(&c, sizeof(c));
+  if (!ok) return false;
+  chosen->attempt = std::move(attempt);
+  return true;
+}
+
+void HubStation::commission(uint64_t now, uint64_t utc, const Address& from,
+                            const Address& dest, uint8_t channel,
+                            const Packet& p, const Commission& m) {
+  Packet out;
+  if (dest == own_ && channel == registry_.identity().channel &&
+      m.step == Step::DeviceProof && m.device == from) {
+    Peer* prior = lookup(from);
+    const Entry* e = registry_.device(from);
+    Bytes<32> digest;
+    if (prior != nullptr && now < prior->cache_until && e != nullptr &&
+        crypto::Hash(p.bytes.data(), p.size, digest) &&
+        digest == e->proof_hash) {
+      out.size = e->final.size();
+      std::copy(e->final.begin(), e->final.end(), out.bytes.begin());
+      link_.send(from, out);
+      return;
+    }
+    if (registry_.recover(from, p, utc, out)) {
+      link_.send(from, out);
+      return;
+    }
+  }
+  if (now >= window_) return;
+  if (m.device != from || channel != registry_.identity().channel) return;
+  if (m.step == Step::Discover && m.fields[0] < minimum_pin_) {
+    if (dest == own_) {
+      for (auto& c : candidates_) {
+        if (c->mac == from && c->attempt == nullptr) {
+          c->consumed = true;
+          c->request.size = 0;
+          events_.selectionCleared(from);
+        }
+      }
+    }
+    return;
+  }
+  if (dest == kBroadcast && m.step == Step::Discover) {
+    Profile role;
+    if (!DescriptorOf(m, role)) return;
+    Commission ready{Step::Ready, from, m.transaction};
+    ready.size = 15;
+    std::copy(own_.begin(), own_.end(), ready.fields.begin());
+    const auto& id = registry_.identity();
+    std::copy(id.network.id.begin(), id.network.id.end(),
+              ready.fields.begin() + 6);
+    ready.fields[14] = channel;
+    if (Encode(ready, out)) link_.send(from, out);
+    return;
+  }
+  if (dest != own_) return;
+  Candidate* cand = nullptr;
+  for (auto& c : candidates_) {
+    if (c->mac == from) {
+      cand = c.get();
+      break;
+    }
+  }
+  if (cand != nullptr && m.step == Step::Discover && cand->attempt == nullptr) {
+    // Approval freezes the exact transcript until that attempt terminates.
+
+    Commission previous;
+    bool had = Decode(cand->request, previous);
+    bool same = had && previous.size == m.size &&
+                std::equal(m.fields.begin(), m.fields.begin() + m.size,
+                           previous.fields.begin());
+    if (had && previous.transaction == m.transaction &&
+        (same || cand->consumed)) {
+      return;
+    }
+    bool pending = had && !cand->consumed;
+    cand->request = p;
+    cand->consumed = false;
+    if (pending && same) return;
+    events_.selectionCleared(from);
+    Profile role;
+    if (DescriptorOf(m, role)) {
+      events_.candidate(from, role, SelectionOf(m),
+                        registry_.device(from) != nullptr);
+    }
+    return;
+  }
+  if (cand == nullptr) {
+    Profile role;
+    if (candidates_.size() >= 16 || !DescriptorOf(m, role)) return;
+    auto c = std::make_unique<Candidate>();
+    c->mac = from;
+    c->request = p;
+    candidates_.push_back(std::move(c));
+    events_.candidate(from, role, SelectionOf(m),
+                      registry_.device(from) != nullptr);
+    return;
+  }
+  if (cand->attempt == nullptr) return;
+  auto& a = *cand->attempt;
+  a.installed_utc = utc;
+  a.expiry = utc == 0 ? 0 : utc + (window_ - now);
+  if (a.session.receiveFor<true>(now, from, p, a, out)) link_.send(from, out);
+  if (a.installed) {
+    lookup(from)->cache_until = window_;
+    events_.enrolled(from);
+    cand->attempt.reset();
+  } else if (!a.session.active()) {
+    cand->attempt.reset();
+  }
+}
+
+void HubStation::data(uint64_t now, uint64_t utc, const Packet& p) {
+  Bytes<8> id;
+  std::copy_n(p.bytes.begin() + 4, 8, id.begin());
+  const Entry* e = registry_.find(id);
+  Packet out;
+  if (e == nullptr) {
+    if (absence_.answer(now, registry_.identity().network,
+                        registry_.identity().seed, p, out)) {
+      link_.send(kBroadcast, out);
+    }
+    return;
+  }
+  auto* peer = lookup(e->device);
+  if (peer == nullptr) return;
+  if (peer->endpoint.receiveFor<true>(now, p, out, utc))
+    sendEndpoint(peer->endpoint, out);
+}
+
+uint64_t HubStation::nextPoll() const {
+  if (!registry_.ready()) return UINT64_MAX;
+  uint64_t due = UINT64_MAX;
+  if (window_ != 0) {
+    due = window_;
+    for (const auto& c : candidates_) {
+      if (c->attempt != nullptr) {
+        due = std::min(due, c->attempt->session.nextPoll());
+      }
+    }
+  }
+  for (const auto& p : peers_) due = std::min(due, p->endpoint.nextPoll());
+  return due;
+}
+
+void HubStation::poll(uint64_t now) {
+  if (!registry_.ready()) return;
+  Packet out;
+  if (window_ != 0 && now >= window_) cancel();
+  if (window_ != 0) {
+    for (auto& c : candidates_) {
+      if (c->attempt != nullptr) {
+        if (c->attempt->session.poll(now, out)) link_.send(c->mac, out);
+        if (!c->attempt->session.active()) c->attempt.reset();
+      }
+    }
+  }
+  for (auto& p : peers_) {
+    if (p->endpoint.pollFor<true>(now, out)) sendEndpoint(p->endpoint, out);
+  }
+}
+
+uint32_t HubStation::command(uint64_t now, const Address& device,
+                             const Command& msg, uint16_t budget_ms) {
+  auto* p = lookup(device);
+  Packet out;
+  if (!registry_.ready() || p == nullptr) return 0;
+  uint32_t id = p->endpoint.command(now, msg, out, budget_ms);
+  return id != 0 && sendEndpoint(p->endpoint, out) ? id : 0;
+}
+
+bool HubStation::remove(const Address& mac) {
+  cancel();
+  if (!registry_.remove(mac)) return false;
+  return begin();
+}
+
+bool HubStation::reset() {
+  cancel();
+  if (!registry_.reset()) return false;
+  return begin();
+}
+
+}  // namespace radio
+}  // namespace roo_comms

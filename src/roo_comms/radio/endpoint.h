@@ -190,6 +190,17 @@ class Endpoint {
   void sendFailed(const Packet& packet);
 
  private:
+  friend class HubStation;
+  friend class TerminalStation;
+
+  // Typed stations instantiate only their own side of the protocol.
+  template <bool Hub>
+  bool pollFor(uint64_t now, Packet& out);
+
+  template <bool Hub>
+  bool receiveFor(uint64_t now, const Packet& packet, Packet& reply,
+                  uint64_t utc);
+
   bool persist(const Journal& next);
   struct Goal {
     uint64_t start = 0;

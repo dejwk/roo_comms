@@ -4,7 +4,8 @@
 #include <deque>
 
 #include "radio_test_blobs.h"
-#include "roo_comms/radio/station.h"
+#include "roo_comms/radio/hub_station.h"
+#include "roo_comms/radio/repeater_station.h"
 namespace roo_comms {
 namespace radio {
 namespace {
@@ -29,7 +30,7 @@ struct TestLink : Link {
     return true;
   }
 };
-struct Events : StationEvents {
+struct Events : HubEvents, TerminalEvents {
   int cleared = 0;
   void selectionCleared(const Address&) override { ++cleared; }
   int candidates = 0;
@@ -49,6 +50,41 @@ struct Events : StationEvents {
     ++samples;
   }
 };
+// Verifies an ordinary terminal never forwards other members' traffic, even
+// if the previous firmware on this board was a repeater.
+TEST(Station, ForwardingRequiresRepeaterStation) {
+  testing::MemoryBlobs db;
+  Registry registry(db);
+  ASSERT_EQ(registry.load(false, Registry::Source::CurrentInstallation),
+            Read::Ok);
+  std::deque<Air> bus;
+  TestLink link(2, bus);
+  Events events;
+  Entry entry;
+  entry.device = link.mac;
+  entry.channel = 1;
+  Descriptor role;
+  role.mutable_repeater();
+  size_t size;
+  ASSERT_EQ(roo_pb::Serialize(role, entry.descriptor.data(), 64, size),
+            roo_pb::Status::kOk);
+  entry.descriptor_size = size;
+  ASSERT_TRUE(registry.install(entry, false));
+  TerminalStation device(registry, link, events, 1, 3);
+  ASSERT_TRUE(device.begin());
+  Member other{};
+  other.id[0] = 5;
+  Packet packet;
+  Header header{Kind::MembershipProbe, 0, 0, false, other.id, 7};
+  ASSERT_TRUE(Seal(entry.credentials.network, other, header, nullptr, 0,
+                   nullptr, packet));
+  device.receive(0, 0, Address{4}, Address{255, 255, 255, 255, 255, 255}, 1,
+                 packet);
+  EXPECT_EQ(device.nextPoll(), UINT64_MAX);
+  device.poll(20);
+  EXPECT_TRUE(bus.empty());
+}
+
 // Verifies idle stations need no timer and discovery wakes only for channel
 // changes or expiration.
 TEST(Station, DiscoveryDeadlines) {
@@ -59,7 +95,7 @@ TEST(Station, DiscoveryDeadlines) {
   std::deque<Air> bus;
   TestLink link(2, bus);
   Events events;
-  Station device(false, registry, link, events, 1, 3);
+  TerminalStation device(registry, link, events, 1, 3);
   ASSERT_TRUE(device.begin());
   EXPECT_EQ(device.nextPoll(), UINT64_MAX);
   Descriptor role;
@@ -85,7 +121,7 @@ TEST(Station, ExactApproval) {
   std::deque<Air> bus;
   TestLink link(1, bus);
   Events events;
-  Station hub(true, registry, link, events, 1, 3);
+  HubStation hub(registry, link, events, 1, 3);
   ASSERT_TRUE(hub.begin());
   ASSERT_TRUE(hub.openHub(0));
   Address sender{2};
@@ -140,7 +176,8 @@ TEST(Station, CommissionAndRecover) {
   std::deque<Air> bus;
   TestLink hl(1, bus), dl(2, bus);
   Events he, de;
-  Station hub(true, hr, hl, he, 1, 3), dev(false, dr, dl, de, 1, 3, 12500);
+  HubStation hub(hr, hl, he, 1, 3);
+  TerminalStation dev(dr, dl, de, 1, 3, 12500);
   ASSERT_TRUE(hub.begin());
   ASSERT_TRUE(dev.begin());
   Descriptor role;
@@ -159,7 +196,7 @@ TEST(Station, CommissionAndRecover) {
         continue;
       }
       if (a.channel == (from_hub ? dl : hl).channel)
-        (from_hub ? dev : hub)
+        (from_hub ? static_cast<Station&>(dev) : hub)
             .receive(t, 0, a.source, a.dest, a.channel, a.packet);
     }
   };
@@ -189,7 +226,7 @@ TEST(Station, CommissionAndRecover) {
   ASSERT_TRUE(dev.probe(52500));
   drain(52501);
   EXPECT_EQ(dev.endpoint(dl.mac)->status(), Status::PairingLost);
-  Station boot(false, dr, dl, de, 1, 3);
+  TerminalStation boot(dr, dl, de, 1, 3);
   ASSERT_TRUE(boot.begin());
   EXPECT_EQ(boot.endpoint(dl.mac)->status(), Status::PairingLost);
 }
@@ -205,7 +242,8 @@ TEST(Station, PacketLossAtEachCommissioningFlight) {
     std::deque<Air> bus;
     TestLink hl(1, bus), dl(2, bus);
     Events he, de;
-    Station hub(true, hr, hl, he, 1, 3), dev(false, dr, dl, de, 1, 3);
+    HubStation hub(hr, hl, he, 1, 3);
+    TerminalStation dev(dr, dl, de, 1, 3);
     ASSERT_TRUE(hub.begin());
     ASSERT_TRUE(dev.begin());
     Descriptor role;
@@ -236,7 +274,7 @@ TEST(Station, PacketLossAtEachCommissioningFlight) {
           lost = true;
           continue;
         }
-        (from_hub ? dev : hub)
+        (from_hub ? static_cast<Station&>(dev) : hub)
             .receive(time, 0, a.source, a.dest, a.channel, a.packet);
       }
       if (he.candidates && !approved) {
@@ -262,15 +300,15 @@ TEST(Station, LostEnrollmentAcrossHubRestart) {
     std::deque<Air> bus;
     TestLink hl(1, bus), dl(2, bus);
     Events he, de;
-    std::unique_ptr<Station> hub;
+    std::unique_ptr<HubStation> hub;
     auto boot = [&] {
       hub.reset();
       EXPECT_EQ(hr.load(true, Registry::Source::CurrentInstallation), Read::Ok);
-      hub = std::make_unique<Station>(true, hr, hl, he, 1, 3);
+      hub = std::make_unique<HubStation>(hr, hl, he, 1, 3);
       EXPECT_TRUE(hub->begin());
     };
     boot();
-    Station device(false, dr, dl, de, 1, 3);
+    TerminalStation device(dr, dl, de, 1, 3);
     ASSERT_TRUE(device.begin());
     Descriptor role;
     role.mutable_sensor()->set_temperature_probe_count(1);
@@ -294,7 +332,7 @@ TEST(Station, LostEnrollmentAcrossHubRestart) {
             continue;
           }
           if (a.channel == (from_hub ? dl : hl).channel)
-            (from_hub ? device : *hub)
+            (from_hub ? static_cast<Station&>(device) : *hub)
                 .receive(t, clock ? 1000000 + t : 0, a.source, a.dest,
                          a.channel, a.packet);
         }
@@ -345,8 +383,9 @@ TEST(Station, TerminalResetPreservesItsOnlyRepeater) {
     ASSERT_TRUE(hr.install(entry, false));
     ASSERT_TRUE((repeater ? rr : sr).install(entry, false));
   }
-  Station hub(true, hr, hl, he, 1, 3), relay(false, rr, rl, re, 1, 3),
-      sensor(false, sr, sl, se, 1, 3);
+  HubStation hub(hr, hl, he, 1, 3);
+  RepeaterStation relay(rr, rl, re, 1, 3);
+  TerminalStation sensor(sr, sl, se, 1, 3);
   ASSERT_TRUE(hub.begin());
   ASSERT_TRUE(relay.begin());
   ASSERT_TRUE(sensor.begin());
@@ -383,7 +422,7 @@ TEST(Station, UntrustedRestoreSuppressesAbsenceFromAnAlreadyRunningHub) {
   std::deque<Air> bus;
   TestLink link(1, bus);
   Events events;
-  Station hub(true, hr, link, events, 1, 3);
+  HubStation hub(hr, link, events, 1, 3);
   ASSERT_TRUE(hub.begin());
   Packet check;
   Member unknown{};

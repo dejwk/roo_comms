@@ -10,6 +10,7 @@
 #include "roo_comms/radio/esp_now_link.h"
 #include "roo_comms/radio/local_pairing.h"
 #include "roo_comms/radio/sleep.h"
+#include "roo_comms/radio/terminal_station.h"
 #include "roo_prefs/retained_pref.h"
 #ifndef ROO_PAIRING_BUTTON
 #if defined(CONFIG_IDF_TARGET_ESP32C3) || defined(CONFIG_IDF_TARGET_ESP32S3)
@@ -36,12 +37,12 @@ PreferenceBlobs alternate("roo-v1-device-b");
 PreferenceBlobs heads("roo-v1-device-h");
 WitnessedBlobs blobs(primary, alternate, heads);
 Registry registry(blobs);
-class Events : public StationEvents {
+class Events : public TerminalEvents {
   void enrolled(const Address&) override {
     Serial.println("Enrolled with hub.");
   }
 } events;
-std::unique_ptr<Station> device;
+std::unique_ptr<TerminalStation> device;
 Descriptor descriptor;
 struct SleepState {
   SleepSchedule schedule{};
@@ -118,9 +119,9 @@ void setup() {
     return;
   }
   radio_started = true;
-  device = std::make_unique<Station>(false, registry, radio_link, events,
-                                     radio_link.first(), radio_link.count(),
-                                     interval);
+  device = std::make_unique<TerminalStation>(registry, radio_link, events,
+                                             radio_link.first(),
+                                             radio_link.count(), interval);
   if (!device->begin()) {
     device.reset();
     Sleep();

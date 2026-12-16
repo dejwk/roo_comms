@@ -1,0 +1,208 @@
+#include "terminal_station.h"
+
+#include <algorithm>
+
+namespace roo_comms {
+namespace radio {
+struct TerminalStation::Join : Attempt {
+  using Attempt::Attempt;
+
+  bool commit(const Credentials& c, const Packet&, const Packet&) override {
+    return install(c, 0);
+  }
+};
+
+TerminalStation::TerminalStation(Registry& registry, Link& link,
+                                 TerminalEvents& events, uint8_t first,
+                                 uint8_t count, uint32_t check_interval_ms)
+    : Station(registry, link, first, count),
+      events_(events),
+      check_interval_ms_(check_interval_ms) {}
+
+TerminalStation::~TerminalStation() = default;
+
+bool TerminalStation::save(const Journal& journal) {
+  return registry_.save(registry_.entries().front().credentials.member.id,
+                        journal);
+}
+
+const Endpoint* TerminalStation::endpoint(const Address& device) const {
+  return device == own_ ? endpoint() : nullptr;
+}
+
+bool TerminalStation::bind(const Entry& entry, const Profile& role,
+                           const Journal& journal) {
+  endpoint_ = std::make_unique<Endpoint>(
+      false, entry.credentials, role, journal,
+      static_cast<JournalStore&>(*this), static_cast<Delivery&>(*this),
+      check_interval_ms_);
+  if (endpoint_->restoreOutputs()) return true;
+  endpoint_.reset();
+  return false;
+}
+
+uint8_t TerminalStation::channel() const {
+  return registry_.entries().empty() ? 0 : registry_.entries().front().channel;
+}
+
+bool TerminalStation::begin() {
+  if (!initialize()) return false;
+  endpoint_.reset();
+  if (registry_.entries().empty()) return link_.tune(first_);
+  const Entry& entry = registry_.entries().front();
+  return registry_.entries().size() == 1 && entry.device == own_ &&
+         legal(channel()) && attach(entry) && link_.tune(channel());
+}
+
+void TerminalStation::cancel() {
+  window_ = 0;
+  local_.reset();
+  pin_ = {};
+  if (channel() != 0) link_.tune(channel());
+}
+
+bool TerminalStation::openDevice(uint64_t now, const Descriptor& role,
+                                 const char* digits, size_t length,
+                                 uint8_t capabilities) {
+  if (!registry_.ready()) return false;
+  cancel();
+  Commission d{Step::Discover, own_, {}};
+  size_t len;
+  if (roo_pb::Serialize(role, d.fields.data() + 2, 64, len) !=
+          roo_pb::Status::kOk ||
+      len == 0 || !detail::Random(d.transaction.data(), 16)) {
+    return false;
+  }
+  d.fields[0] = length;
+  d.fields[1] = capabilities;
+  d.size = len + 2;
+  Profile validated;
+  if (!DescriptorOf(d, validated) || !Encode(d, discover_) ||
+      !ParseCode(digits, length, pin_)) {
+    return false;
+  }
+  discovery_ = {};
+  window_ = now + 120000;
+  scanned_ = 0;
+  scan_due_ = now;
+  scan(now);
+  return window_ != 0;
+}
+
+void TerminalStation::scan(uint64_t now) {
+  if (scanned_ == count_) {
+    Address hub;
+    Bytes<8> network;
+    uint8_t ch;
+    if (discovery_.selected(hub, network, ch)) {
+      Commission d;
+      Decode(discover_, d);
+      local_ = std::make_unique<Join>(*this, d, hub, ch, true);
+      if (!link_.tune(ch) ||
+          !local_->session.select(now, window_, own_, hub, network, ch,
+                                  discover_, pin_)) {
+        cancel();
+        return;
+      }
+      pin_ = {};
+
+      tuned_ = ch;
+      return;
+    }
+    scanned_ = 0;
+  }
+  tuned_ = first_ + scanned_++;
+  if (!link_.tune(tuned_)) {
+    cancel();
+    return;
+  }
+  link_.send(kBroadcast, discover_);
+  scan_due_ = now + 100;
+}
+
+void TerminalStation::commission(uint64_t now, uint64_t, const Address& from,
+                                 const Address& dest, uint8_t channel,
+                                 const Packet& p, const Commission& m) {
+  Packet out;
+  if (now >= window_) return;
+  if (m.step == Step::Ready && dest == own_ && legal(channel)) {
+    Commission d;
+    Decode(discover_, d);
+    discovery_.observe(m, from, channel, own_, d.transaction);
+    if (discovery_.ambiguous()) cancel();
+    return;
+  }
+  if (dest == own_ && channel == tuned_ && local_ != nullptr) {
+    if (local_->session.receiveFor<false>(now, from, p, *local_, out)) {
+      link_.send(from, out);
+    }
+    if (local_->installed) {
+      cancel();
+      events_.enrolled(own_);
+    } else if (!local_->session.active()) {
+      cancel();
+    }
+  }
+}
+
+void TerminalStation::data(uint64_t now, uint64_t utc, const Packet& packet) {
+  Packet reply;
+  if (endpoint_ != nullptr &&
+      endpoint_->receiveFor<false>(now, packet, reply, utc)) {
+    sendEndpoint(*endpoint_, reply);
+  }
+}
+
+uint64_t TerminalStation::nextPoll() const {
+  if (!registry_.ready()) return UINT64_MAX;
+  uint64_t due = endpoint_ == nullptr ? UINT64_MAX : endpoint_->nextPoll();
+  if (window_ == 0) return due;
+  return std::min({due, window_,
+                   local_ == nullptr ? scan_due_ : local_->session.nextPoll()});
+}
+
+void TerminalStation::poll(uint64_t now) {
+  if (!registry_.ready()) return;
+  Packet out;
+  if (window_ != 0 && now >= window_) cancel();
+  if (window_ != 0) {
+    if (local_ == nullptr && now >= scan_due_) scan(now);
+    if (local_ != nullptr && local_->session.poll(now, out)) {
+      link_.send(local_->entry.hub, out);
+    }
+    if (local_ != nullptr && !local_->session.active()) cancel();
+  }
+  if (endpoint_ != nullptr && endpoint_->pollFor<false>(now, out)) {
+    sendEndpoint(*endpoint_, out);
+  }
+}
+
+bool TerminalStation::publishState(uint64_t now, const State& msg, Check check,
+                                   uint16_t budget_ms) {
+  Packet out;
+  return registry_.ready() && endpoint_ != nullptr &&
+         endpoint_->publishState(now, msg, check, out, budget_ms) &&
+         sendEndpoint(*endpoint_, out);
+}
+
+bool TerminalStation::setLocalOutputs(uint64_t now, uint32_t outputs,
+                                      Check mode) {
+  Packet out;
+  return registry_.ready() && endpoint_ != nullptr &&
+         endpoint_->setLocalOutputs(now, outputs, mode, out) &&
+         sendEndpoint(*endpoint_, out);
+}
+
+bool TerminalStation::probe(uint64_t now, uint16_t budget_ms) {
+  Packet out;
+  return registry_.ready() && endpoint_ != nullptr &&
+         endpoint_->probe(now, out, budget_ms) && sendEndpoint(*endpoint_, out);
+}
+
+void TerminalStation::resumeChecks(uint64_t now, uint64_t asleep_ms,
+                                   SleepSchedule& retained) {
+  if (endpoint_ != nullptr) endpoint_->resumeChecks(now, asleep_ms, retained);
+}
+
+}  // namespace radio
+}  // namespace roo_comms

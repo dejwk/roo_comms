@@ -1,6 +1,6 @@
 #pragma once
 #include "roo_comms/radio/device_key.h"
-#include "roo_comms/radio/station.h"
+#include "roo_comms/radio/terminal_station.h"
 
 namespace roo_comms {
 namespace radio {
@@ -25,8 +25,8 @@ class LocalPairing {
 
   /// Services cancellation and a two-second press. Returns true while a
   /// fresh press still needs a decision. Pass the exact advertised flags.
-  bool poll(uint64_t now, Station& station, const Descriptor& descriptor,
-            uint8_t flags = 0);
+  bool poll(uint64_t now, TerminalStation& station,
+            const Descriptor& descriptor, uint8_t flags = 0);
 
   /// Poll on button edges and at this monotonic millisecond, if any.
   uint64_t nextPoll() const { return button_.nextPoll(); }

@@ -6,6 +6,7 @@
 
 #include "roo_comms/radio/esp_now_link.h"
 #include "roo_comms/radio/local_pairing.h"
+#include "roo_comms/radio/repeater_station.h"
 #ifndef ROO_PAIRING_BUTTON
 #if defined(CONFIG_IDF_TARGET_ESP32C3) || defined(CONFIG_IDF_TARGET_ESP32S3)
 #define ROO_PAIRING_BUTTON 4
@@ -28,12 +29,12 @@ PreferenceBlobs alternate("roo-v1-device-b");
 PreferenceBlobs heads("roo-v1-device-h");
 WitnessedBlobs blobs(primary, alternate, heads);
 Registry registry(blobs);
-class Events : public StationEvents {
+class Events : public TerminalEvents {
   void enrolled(const Address&) override {
     Serial.println("Enrolled with hub.");
   }
 } events;
-std::unique_ptr<Station> device;
+std::unique_ptr<RepeaterStation> device;
 Descriptor descriptor;
 }  // namespace
 void setup() {
@@ -44,8 +45,8 @@ void setup() {
     return;
   }
   descriptor.mutable_repeater();
-  device = std::make_unique<Station>(false, registry, radio_link, events,
-                                     radio_link.first(), radio_link.count());
+  device = std::make_unique<RepeaterStation>(
+      registry, radio_link, events, radio_link.first(), radio_link.count());
   if (!device->begin()) {
     device.reset();
     return;

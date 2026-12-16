@@ -168,12 +168,20 @@ bool Enrollment::makeEnrollment(Packet& wire) {
 
 bool Enrollment::receive(uint64_t now, const Address& from, const Packet& wire,
                          EnrollmentStore& store, Packet& reply) {
+  return hub_role_ ? receiveFor<true>(now, from, wire, store, reply)
+                   : receiveFor<false>(now, from, wire, store, reply);
+}
+
+template <bool Hub>
+bool Enrollment::receiveFor(uint64_t now, const Address& from,
+                            const Packet& wire, EnrollmentStore& store,
+                            Packet& reply) {
   reply.size = 0;
   if (!active_ || now >= deadline_) {
     cancel();
     return false;
   }
-  if (from != (hub_role_ ? device_ : hub_)) return false;
+  if (from != (Hub ? device_ : hub_)) return false;
   Commission m;
   if (!Decode(wire, m) || m.device != device_ || m.transaction != nonce_) {
     return false;
@@ -189,7 +197,7 @@ bool Enrollment::receive(uint64_t now, const Address& from, const Packet& wire,
   }
   Commission next{Step::Ready, device_, nonce_};
   next.size = 48;
-  if (m.step == Step::Invite) {
+  if (!Hub && m.step == Step::Invite) {
     if (!std::equal(hub_.begin(), hub_.end(), m.fields.begin() + 16) ||
         !std::equal(credentials_.network.id.begin(),
                     credentials_.network.id.end(), m.fields.begin() + 22) ||
@@ -207,7 +215,7 @@ bool Enrollment::receive(uint64_t now, const Address& from, const Packet& wire,
       return false;
     }
     expected_ = Step::HubProof;
-  } else if (m.step == Step::Enroll) {
+  } else if (!Hub && m.step == Step::Enroll) {
     Bytes<16> tag;
     std::copy_n(m.fields.begin() + 120, 16, tag.begin());
     Bytes<104> plain;
@@ -221,7 +229,7 @@ bool Enrollment::receive(uint64_t now, const Address& from, const Packet& wire,
     crypto::Wipe(plain.data(), 104);
     cancel();
     return false;
-  } else if (m.step == Step::DeviceProof) {
+  } else if (Hub && m.step == Step::DeviceProof) {
     if (!crypto::Equal(proofs_.device.data(), m.fields.data() + 16, 32)) {
       cancel();
       return false;
@@ -232,7 +240,7 @@ bool Enrollment::receive(uint64_t now, const Address& from, const Packet& wire,
     if (ok) reply = final;
     return ok;
   } else {
-    if (m.step == Step::Request) {
+    if (Hub) {
       if (!exchangeKeys(wire)) {
         cancel();
         return false;
@@ -260,5 +268,14 @@ bool Enrollment::receive(uint64_t now, const Address& from, const Packet& wire,
   previous_ = wire;
   return poll(now, reply);
 }
+
+template bool Enrollment::receiveFor<false>(uint64_t now, const Address& from,
+                                            const Packet& wire,
+                                            EnrollmentStore& store,
+                                            Packet& reply);
+template bool Enrollment::receiveFor<true>(uint64_t now, const Address& from,
+                                           const Packet& wire,
+                                           EnrollmentStore& store,
+                                           Packet& reply);
 }  // namespace radio
 }  // namespace roo_comms

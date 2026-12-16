@@ -1,0 +1,108 @@
+#pragma once
+#include "station.h"
+
+namespace roo_comms {
+namespace radio {
+/// Local device callbacks on the station task. Defer reentrant mutations.
+class TerminalEvents {
+ public:
+  virtual ~TerminalEvents() = default;
+
+  /// Samples common power information for a local State.
+  virtual PowerState powerState() { return {}; }
+
+  /// Supplies available meter readings before the endpoint sets the switch.
+  virtual void plugMeasurements(roo::comms::SmartPlugState&) {}
+
+  /// Receives authenticated UTC, local monotonic receipt time and elapsed
+  /// milliseconds.
+  virtual void hubTime(uint64_t utc, uint64_t received_at, uint64_t elapsed) {}
+
+  /// Applies and, on restart, reconciles the local relay output state.
+  virtual bool apply(uint32_t) { return false; }
+
+  /// Reports that credentials were installed.
+  virtual void enrolled(const Address&) {}
+};
+
+/// Drives discovery, local reporting and commands for one paired terminal.
+class TerminalStation : public Station, private JournalStore, private Delivery {
+ public:
+  /// Uses the loaded device @p registry and legal channel range on @p link.
+  /// @p events supplies local device actions. @p check_interval_ms sets the
+  /// cadence for Check::IfDue and Endpoint::checkDue(). Zero allows only
+  /// manual checks and automatic key maintenance.
+  TerminalStation(Registry& registry, Link& link, TerminalEvents& events,
+                  uint8_t first, uint8_t count,
+                  uint32_t check_interval_ms = kDefaultCheckIntervalMs);
+  ~TerminalStation() override;
+
+  bool begin() override;
+  void cancel() override;
+  void poll(uint64_t now) override;
+  uint64_t nextPoll() const override;
+  const Endpoint* endpoint(const Address& device) const override;
+
+  /// Returns the local endpoint or nullptr before enrollment.
+  const Endpoint* endpoint() const { return endpoint_.get(); }
+
+  /// Begins discovery after a local button press. Supply the device's
+  /// saved digits and common capability flags.
+  bool openDevice(uint64_t now, const Descriptor& descriptor,
+                  const char* digits, size_t length, uint8_t capabilities = 0);
+
+  /// Publishes an enrolled device's fresh reading immediately.
+  bool publishState(uint64_t now, const State& data, Check check = Check::IfDue,
+                    uint16_t budget_ms = 550);
+
+  /// Persists an actuator target and sends fresh State.
+  bool setLocalOutputs(uint64_t now, uint32_t outputs,
+                       Check mode = Check::IfDue);
+
+  /// Initiates a standalone membership check.
+  bool probe(uint64_t now, uint16_t budget_ms = 550);
+
+  /// Consumes the retained checkpoint after a scheduled deep-sleep timer wake.
+  /// Call once after begin(), before any radio traffic from this terminal.
+  void resumeChecks(uint64_t now, uint64_t asleep_ms, SleepSchedule& retained);
+
+ protected:
+  bool bind(const Entry& entry, const Profile& role,
+            const Journal& journal) override;
+
+  void commission(uint64_t now, uint64_t utc, const Address& from,
+                  const Address& dest, uint8_t channel, const Packet& packet,
+                  const Commission& message) override;
+
+  void data(uint64_t now, uint64_t utc, const Packet& packet) override;
+
+ private:
+  struct Join;
+  void scan(uint64_t now);
+  uint8_t channel() const override;
+  bool save(const Journal& journal) override;
+  PowerState powerState() override { return events_.powerState(); }
+  void plugMeasurements(roo::comms::SmartPlugState& sample) override {
+    events_.plugMeasurements(sample);
+  }
+
+  void hubTime(uint64_t utc, uint64_t now, uint64_t elapsed) override {
+    events_.hubTime(utc, now, elapsed);
+  }
+
+  bool apply(uint32_t state) override { return events_.apply(state); }
+
+  TerminalEvents& events_;
+  uint32_t check_interval_ms_;
+  uint64_t scan_due_ = 0;
+  uint8_t scanned_ = 0;
+  uint8_t tuned_ = 0;
+  Pin pin_{};
+  Discovery discovery_;
+  Packet discover_;
+  std::unique_ptr<Endpoint> endpoint_;
+  std::unique_ptr<Join> local_;
+};
+
+}  // namespace radio
+}  // namespace roo_comms

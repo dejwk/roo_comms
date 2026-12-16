@@ -5,6 +5,8 @@
 #include <sys/time.h>
 
 #include "roo_comms/radio/esp_now_link.h"
+#include "roo_comms/radio/hub_station.h"
+#include "roo_comms/radio/repeater_station.h"
 #include "roo_comms/radio/sleep.h"
 #include "roo_comms/radio/spake.h"
 
@@ -28,7 +30,7 @@ struct BenchLink : Link {
     return ok;
   }
 } bench_link;
-struct Events : StationEvents {
+struct Events : HubEvents, TerminalEvents {
   Address pending{};
   Selection selection;
   unsigned delivered = 0;
@@ -73,7 +75,9 @@ int64_t wallUs() {
   return int64_t(t.tv_sec) * 1000000 + t.tv_usec;
 }
 
-std::unique_ptr<Station> station;
+std::unique_ptr<HubStation> controller;
+std::unique_ptr<TerminalStation> terminal;
+Station* station = nullptr;
 Descriptor role;
 bool via = false;
 bool measuring = false;
@@ -139,9 +143,24 @@ bool command(char* cmd, uint64_t now) {
     }
     // Fit two checks into the 14-wake bench run.
     constexpr uint32_t kBenchCheckIntervalMs = 60000;
-    station = std::make_unique<Station>(hub, members, bench_link, events,
-                                        radio.first(), radio.count(),
-                                        kBenchCheckIntervalMs);
+    controller.reset();
+    terminal.reset();
+    if (hub) {
+      controller = std::make_unique<HubStation>(members, bench_link, events,
+                                                radio.first(), radio.count());
+      station = controller.get();
+    } else {
+      if (role.has_repeater()) {
+        terminal = std::make_unique<RepeaterStation>(
+            members, bench_link, events, radio.first(), radio.count(),
+            kBenchCheckIntervalMs);
+      } else {
+        terminal = std::make_unique<TerminalStation>(
+            members, bench_link, events, radio.first(), radio.count(),
+            kBenchCheckIntervalMs);
+      }
+      station = terminal.get();
+    }
     return station->begin();
   }
   if (station == nullptr) return false;
@@ -152,13 +171,16 @@ bool command(char* cmd, uint64_t now) {
     sleep_sent = false;
     return true;
   }
-  if (!strcmp(cmd, "open")) return station->openHub(now);
+  if (!strcmp(cmd, "open"))
+    return controller != nullptr && controller->openHub(now);
   if (!strncmp(cmd, "join ", 5)) {
-    return station->openDevice(now, role, cmd + 5, strlen(cmd + 5));
+    return terminal != nullptr &&
+           terminal->openDevice(now, role, cmd + 5, strlen(cmd + 5));
   }
   if (!strncmp(cmd, "approve ", 8)) {
-    return station->approve(now, events.pending, events.selection, cmd + 8,
-                            strlen(cmd + 8), true);
+    return controller != nullptr &&
+           controller->approve(now, events.pending, events.selection, cmd + 8,
+                               strlen(cmd + 8), true);
   }
   if (!strcmp(cmd, "via") || !strcmp(cmd, "direct")) {
     via = !strcmp(cmd, "via");
@@ -179,8 +201,9 @@ bool command(char* cmd, uint64_t now) {
                   unsigned(ep->rotationStatus()));
     return true;
   }
-  if (!strcmp(cmd, "reset")) return station->reset();
-  if (!strcmp(cmd, "probe")) return station->probe(now);
+  if (!strcmp(cmd, "reset"))
+    return controller != nullptr && controller->reset();
+  if (!strcmp(cmd, "probe")) return terminal != nullptr && terminal->probe(now);
   if (!strcmp(cmd, "state")) {
     auto* ep = station->endpoint(radio.address());
     if (ep == nullptr) return false;
@@ -206,7 +229,7 @@ void setup() {
     uint64_t now = esp_timer_get_time() / 1000;
     if (command(name, now)) {
       auto elapsed = wallUs() - sleep_start_us;
-      if (elapsed >= 0) station->resumeChecks(now, elapsed / 1000, retained);
+      if (elapsed >= 0) terminal->resumeChecks(now, elapsed / 1000, retained);
       sleep_run = true;
     }
   } else {
@@ -243,8 +266,10 @@ void loop() {
     if (sleep_run && ep != nullptr) {
       if (!sleep_sent) {
         sent_at = now;
-        sleep_sent = station->publishState(
-            now, sample(), wakes_left == 14 ? Check::Now : Check::IfDue);
+        sleep_sent =
+            terminal != nullptr &&
+            terminal->publishState(
+                now, sample(), wakes_left == 14 ? Check::Now : Check::IfDue);
         if (!sleep_sent) {
           Serial.println("SLEEP_ERROR");
           sleep_run = false;
@@ -276,7 +301,8 @@ void loop() {
       --remaining;
       start_ms = now;
       next_ms = now + 120;
-      measuring = station->publishState(now, sample(), Check::Now);
+      measuring = terminal != nullptr &&
+                  terminal->publishState(now, sample(), Check::Now);
       if (!measuring) {
         Serial.println("ROW,5,0");
         if (remaining == 0) Serial.println("DONE");

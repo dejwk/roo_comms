@@ -9,7 +9,7 @@ roo_comms connects sleeping sensors, relay actuators and a home automation hub o
 
 For new pairings, update both peers to the [100-iteration PIN derivation](docs/secure_radio_protocol.md#key-derivation-and-confirmation). A peer using the earlier 10,000-iteration build cannot confirm a new pairing with this build. Existing pairings and printed PINs remain valid.
 
-Use `roo_comms::radio::Station` with Arduino-ESP32 3.3.x or 4.0.0, libsodium and ESP-NOW receive metadata. The radio selects the Mbed TLS 3 AES and PBKDF2 APIs on 3.3.x and PSA Crypto on 4.0.0. Both use the same v1 frames, PIN derivation and stored credentials. SPAKE2 still needs the P-256 point operations exposed by the ESP-IDF Mbed TLS port.
+Use the secure radio classes with Arduino-ESP32 3.3.x or 4.0.0, libsodium and ESP-NOW receive metadata. The radio selects the Mbed TLS 3 AES and PBKDF2 APIs on 3.3.x and PSA Crypto on 4.0.0. Both use the same v1 frames, PIN derivation and stored credentials. SPAKE2 still needs the P-256 point operations exposed by the ESP-IDF Mbed TLS port.
 
 The ESP32-C3 sensor firmware builds with PioArduino `55.03.313` (Arduino-ESP32 3.3.13) and `61.04.00` (4.0.0). Host tests compare PSA ciphertext and sequence masks with OpenSSL and check all 48 PIN derivation bytes against Mbed TLS 3. Mixed-version over-the-air testing remains outstanding.
 
@@ -30,7 +30,17 @@ A hub receives every committed snapshot through `state()` and common power throu
 
 ## Reporting and sleep
 
-Call `EspNowLink::service` from the application loop on one task. Supply monotonic milliseconds and, when available, trusted UTC milliseconds as the third argument. UTC lets a restarted hub recover a lost final enrollment reply within its original expiry. The device and hub use monotonic deadlines during a boot. Keep a single station and registry owner per radio and NVS namespace.
+For low-level applications, choose a role from `roo_comms::radio`. The abstract `Station` handles common framing, channel validation and enrollment storage. Replace the former `Station(bool hub, ...)` constructor with the appropriate type and omit the boolean.
+
+| Role header under `roo_comms/radio/` | Station | Callbacks |
+| --- | --- | --- |
+| `terminal_station.h` | `TerminalStation` | `TerminalEvents` |
+| `repeater_station.h` | `RepeaterStation` | `TerminalEvents` |
+| `hub_station.h` | `HubStation` | `HubEvents` |
+
+Only a `RepeaterStation` enrolled with a repeater descriptor forwards broadcasts. A hub owns admission, approval, report delivery and command tracking.
+
+Call `EspNowLink::service` on one task when the link wakes it and at `station.nextPoll()`. Recompute the deadline after local operations. A value of `UINT64_MAX` means no timer is needed. Supply monotonic milliseconds and, when available, trusted UTC milliseconds as the third argument. UTC lets a restarted hub recover a lost final enrollment reply within its original expiry. The device and hub use monotonic deadlines during a boot. Keep a single station and registry owner per radio and NVS namespace.
 
 ```cpp
 // Enroll with one independent temperature probe.
@@ -39,15 +49,15 @@ reading.mutable_sensor()->add_probe_temperatures_celsius(temperature);
 station.publishState(now_ms, reading);  // Checks on the first reporting wake and every five minutes by default.
 ```
 
-The first optional `Station` constructor argument sets the local check interval in milliseconds. For a one-minute cadence, pass `60000` after the channel count. Zero disables routine checks. The remaining options set the hub PIN minimum and rotation interval in days (default 90). Zero days disables calendar rotation. Counter maintenance and successor confirmation remain automatic. `Check::Now` and `probe()` explicitly request a receipt and restart the interval. Powered devices can call `endpoint->checkDue(now_ms)` after servicing the station to decide when to probe. A changed interval takes effect on the first eligible report after wake.
+The optional `TerminalStation` constructor argument sets the local check interval in milliseconds. For a one-minute cadence, pass `60000` after the channel count. Zero disables routine checks. The optional `HubStation` arguments set the hub PIN minimum and rotation interval in days (default 90). Zero days disables calendar rotation. Counter maintenance and successor confirmation remain automatic. `Check::Now` and `probe()` explicitly request a receipt and restart the interval. Powered devices can call `endpoint->checkDue(now_ms)` after servicing the station to decide when to probe. A changed interval takes effect on the first eligible report after wake.
 
 A later reading can go out immediately while the previous check is pending. Read `station.endpoint(link.address())->status()` after enrollment. `Recognized` means the hub received the checked frame under the current pairing. `Unconfirmed` means the deadline expired. Only a verified `PairingLost` disables the terminal’s enrolled traffic. The optional final argument to `publishState`, `probe` and `command` sets the wake budget in milliseconds. Use `Check::None` for transmit-only samples.
 
 The [sleeping sensor example](examples/sleeping_sensor/sleeping_sensor.ino) sends a synthetic temperature, waits for local ESP-NOW transmit completion and enters timer-driven deep sleep between notifications.
 
-For deep sleep, retain `endpoint->sleepSchedule(now_ms)` in RTC memory immediately before sleeping. Only after an ESP32 deep-sleep reset with the expected timer wake, call `station.resumeChecks(now_ms, actual_sleep_ms, retained)` after `begin()`. The call consumes the RTC checkpoint and resumes the unused shared sender reservation. Discard RTC state on every other reset. Cold boots start a new check schedule. Protect the NVS recovery and pairing records as device secrets. Restoring old counter images or copying active credentials to another board requires new enrollment. Use `Station::reset()` for an intentional terminal reset that preserves the signing identity and enrolled repeaters. Keep the two roo_prefs payload collections and their authoritative head collection private. A raw full-flash restore requires a fresh identity and new enrollment.
+For deep sleep, retain `endpoint->sleepSchedule(now_ms)` in RTC memory immediately before sleeping. Only after an ESP32 deep-sleep reset with the expected timer wake, call `station.resumeChecks(now_ms, actual_sleep_ms, retained)` after `begin()`. The call consumes the RTC checkpoint and resumes the unused shared sender reservation. Discard RTC state on every other reset. Cold boots start a new check schedule. Protect the NVS recovery and pairing records as device secrets. Restoring old counter images or copying active credentials to another board requires new enrollment. Use `HubStation::reset()` for an intentional terminal reset that preserves the signing identity and enrolled repeaters. Keep the two roo_prefs payload collections and their authoritative head collection private. A raw full-flash restore requires a fresh identity and new enrollment.
 
-Applications using the earlier `Hub`, `PairableDevice` or raw `WriteRelay` helpers still select the unauthenticated protocol. Migrate both endpoints to `Station` and enroll them with their pairing keys. The secure station accepts only its versioned radio frames.
+Applications using the earlier `Hub`, `PairableDevice` or raw `WriteRelay` helpers still select the unauthenticated protocol. Migrate both endpoints to the secure radio classes and enroll them with their pairing keys. The secure station accepts only its versioned radio frames.
 
 ## Coverage measurements
 

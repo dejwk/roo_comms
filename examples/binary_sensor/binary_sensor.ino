@@ -4,6 +4,7 @@
 #include "roo_comms/radio/binary_reports.h"
 #include "roo_comms/radio/esp_now_link.h"
 #include "roo_comms/radio/local_pairing.h"
+#include "roo_comms/radio/terminal_station.h"
 
 namespace {
 using namespace roo_comms::radio;
@@ -16,11 +17,11 @@ PreferenceBlobs backup("motion-b");
 PreferenceBlobs heads("motion-h");
 WitnessedBlobs records(primary, backup, heads);
 Registry members(records);
-StationEvents events;
+TerminalEvents events;
 Descriptor role;
 PairingMemory memory;
 LocalPairing pairing(4, memory);
-std::unique_ptr<Station> device;
+std::unique_ptr<TerminalStation> device;
 }  // namespace
 
 void setup() {
@@ -34,8 +35,8 @@ void setup() {
       members.load(false, Registry::Source::CurrentInstallation) != Read::Ok) {
     return;
   }
-  device = std::make_unique<Station>(false, members, radio_link, events,
-                                     radio_link.first(), radio_link.count());
+  device = std::make_unique<TerminalStation>(
+      members, radio_link, events, radio_link.first(), radio_link.count());
   if (!device->begin()) device.reset();
 }
 

@@ -60,6 +60,14 @@ class Enrollment {
                EnrollmentStore& store, Packet& reply);
 
  private:
+  friend class HubStation;
+  friend class TerminalStation;
+
+  // Typed stations instantiate only their own side of the protocol.
+  template <bool Hub>
+  bool receiveFor(uint64_t now, const Address& from, const Packet& wire,
+                  EnrollmentStore& store, Packet& reply);
+
   bool start(bool hub, uint64_t now, uint64_t end, const Address& addr,
              uint8_t channel, const Packet& discover, const Pin& pin);
   bool advance(uint64_t now, const Commission& message);

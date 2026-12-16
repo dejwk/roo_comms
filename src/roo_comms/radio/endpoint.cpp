@@ -383,13 +383,21 @@ uint64_t Endpoint::nextPoll() const {
 }
 
 bool Endpoint::poll(uint64_t now, Packet& out) {
+  return hub_ ? pollFor<true>(now, out) : pollFor<false>(now, out);
+}
+
+template <bool Hub>
+bool Endpoint::pollFor(uint64_t now, Packet& out) {
   expire(now);
   if (failed_ || journal_.lost != 0) return false;
-  for (size_t i = 0; i < capacity_; ++i) {
-    auto& g = goals_[i];
-    if (g.id != 0 && now >= RetryAt(g.start, g.attempts)) {
-      return sendCommand(g, out);
+  if (Hub) {
+    for (size_t i = 0; i < capacity_; ++i) {
+      auto& g = goals_[i];
+      if (g.id != 0 && now >= RetryAt(g.start, g.attempts)) {
+        return sendCommand(g, out);
+      }
     }
+    return false;
   }
   // A local failure must not keep an automatic transmission due immediately.
   if (maintenance() && status_ != Status::Pending && now >= maintenance_at_) {
@@ -404,10 +412,13 @@ bool Endpoint::poll(uint64_t now, Packet& out) {
     }
     publish_outputs_at_ = now + 1000;
   }
-  return !hub_ && status_ == Status::Pending &&
+  return !Hub && status_ == Status::Pending &&
          pending_ == Kind::MembershipProbe &&
          now >= RetryAt(start_, attempts_) && check(now, out);
 }
+
+template bool Endpoint::pollFor<false>(uint64_t now, Packet& out);
+template bool Endpoint::pollFor<true>(uint64_t now, Packet& out);
 
 SleepSchedule Endpoint::sleepSchedule(uint64_t now) const {
   uint64_t left = now >= next_check_ ? 0 : next_check_ - now;
@@ -675,6 +686,13 @@ bool Endpoint::recognize(uint64_t now, uint64_t utc, const Header& h,
 
 bool Endpoint::receive(uint64_t now, const Packet& p, Packet& reply,
                        uint64_t utc) {
+  return hub_ ? receiveFor<true>(now, p, reply, utc)
+              : receiveFor<false>(now, p, reply, utc);
+}
+
+template <bool Hub>
+bool Endpoint::receiveFor(uint64_t now, const Packet& p, Packet& reply,
+                          uint64_t utc) {
   reply.size = 0;
   expire(now);
   Header h;
@@ -685,10 +703,10 @@ bool Endpoint::receive(uint64_t now, const Packet& p, Packet& reply,
   if (h.kind == Kind::Recognized || h.kind == Kind::UnknownPairing) {
     return complete(now, p, h);
   }
-  if (hub_ == (h.kind == Kind::Command)) return false;
+  if (Hub == (h.kind == Kind::Command)) return false;
   Body body;
   Journal state = journal_;
-  if (hub_ && h.phase != ((generation() & 1) != 0)) {
+  if (Hub && h.phase != ((generation() & 1) != 0)) {
     if (journal_.staged == 0 || !successor(journal_.secret.data(), state)) {
       return false;
     }
@@ -700,9 +718,14 @@ bool Endpoint::receive(uint64_t now, const Packet& p, Packet& reply,
   } else if (!cipher_.openVerified(p, h, nullptr, body)) {
     return false;
   }
-  return hub_ ? acceptReport(now, h, body, p, reply, utc, state)
-              : acceptCommand(now, h, body, p.size - 40, reply);
+  return Hub ? acceptReport(now, h, body, p, reply, utc, state)
+             : acceptCommand(now, h, body, p.size - 40, reply);
 }
+
+template bool Endpoint::receiveFor<false>(uint64_t now, const Packet& p,
+                                          Packet& reply, uint64_t utc);
+template bool Endpoint::receiveFor<true>(uint64_t now, const Packet& p,
+                                         Packet& reply, uint64_t utc);
 
 bool AbsenceResponder::answer(uint64_t now, const Network& n,
                               const Bytes<32>& seed, const Packet& req,

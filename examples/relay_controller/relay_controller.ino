@@ -5,6 +5,7 @@
 #include <memory>
 
 #include "roo_comms/radio/esp_now_link.h"
+#include "roo_comms/radio/hub_station.h"
 #include "roo_io/net/mac_address.h"
 
 using namespace roo_comms::radio;
@@ -15,7 +16,7 @@ PreferenceBlobs alternate("roo-v1-hub-b");
 PreferenceBlobs heads("roo-v1-hub-h");
 WitnessedBlobs blobs(primary, alternate, heads);
 Registry registry(blobs);
-class Events : public StationEvents {
+class Events : public HubEvents {
  public:
   char line[80]{};
   size_t used = 0;
@@ -94,7 +95,7 @@ class Events : public StationEvents {
     }
   }
 } events;
-std::unique_ptr<Station> hub;
+std::unique_ptr<HubStation> hub;
 void command(char* line, uint64_t now) {
   char* state = nullptr;
   char* verb = strtok_r(line, " ", &state);
@@ -164,8 +165,8 @@ void setup() {
     Serial.println("Cannot load hub registry.");
     return;
   }
-  hub = std::make_unique<Station>(true, registry, radio_link, events,
-                                  radio_link.first(), radio_link.count());
+  hub = std::make_unique<HubStation>(registry, radio_link, events,
+                                     radio_link.first(), radio_link.count());
   if (!hub->begin()) {
     hub.reset();
     return;

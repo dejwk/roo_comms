@@ -103,7 +103,7 @@ bool LocalPairing::awaitPress() {
   return requested_;
 }
 
-bool LocalPairing::poll(uint64_t now, Station& station,
+bool LocalPairing::poll(uint64_t now, TerminalStation& station,
                         const Descriptor& descriptor, uint8_t flags) {
   Press action = button_.update(now, down(), station.pairing());
   if (action == Press::Cancel) {
