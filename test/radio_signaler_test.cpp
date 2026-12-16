@@ -2,6 +2,7 @@
 
 #include "roo_comms/device/state_signaler.h"
 #include "roo_comms/internal/pairing_state.h"
+#include "test/radio_test_signaler.h"
 #include "test/radio_test_time.h"
 
 namespace roo_comms {
@@ -10,27 +11,10 @@ namespace {
 using radio::At;
 using radio::detail::PairingState;
 
-struct Indicators : StateSignaler {
-  int ready = 0;
-  int paired = 0;
-  int pairing = 0;
-  int unpaired = 0;
-  int off = 0;
-
-  void signalReady() override { ++ready; }
-  void signalPaired() override { ++paired; }
-  void signalPairing() override { ++pairing; }
-  void signalUnpaired() override { ++unpaired; }
-  void turnOff() override { ++off; }
-
-  roo_time::Duration pairedDuration() const override {
-    return roo_time::Millis(400);
-  }
-};
-
 // Verifies ordinary status changes cannot truncate or restart the success LED.
 TEST(RadioSignaler, EnrollmentHold) {
-  Indicators led;
+  radio::testing::RecordingSignaler led;
+  led.hold = roo_time::Millis(400);
   PairingState state(&led);
   EXPECT_TRUE(state.transition(DeviceState::Pairing, At(10)));
   state.enrolled(At(20));
@@ -48,7 +32,8 @@ TEST(RadioSignaler, EnrollmentHold) {
 // Verifies a new pairing window, local removal and errors take priority over
 // a success indication, even when the previous window just closed.
 TEST(RadioSignaler, EnrollmentInterrupted) {
-  Indicators led;
+  radio::testing::RecordingSignaler led;
+  led.hold = roo_time::Millis(400);
   PairingState state(&led);
   ASSERT_TRUE(state.transition(DeviceState::Pairing, At(0)));
   state.enrolled(At(1));

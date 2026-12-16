@@ -6,37 +6,18 @@
 #include "roo_comms/device/pairable_device.h"
 #include "roo_comms/internal/esp_now_transport.h"
 #include "roo_threads/thread.h"
+#include "test/radio_test_signaler.h"
 
 namespace roo_comms {
 namespace radio {
 
 namespace {
 
-struct Indicators : StateSignaler {
-  int unpaired = 0;
-  int paired = 0;
-  int ready = 0;
-  int reports = 0;
-  bool success = false;
-
-  void turnOff() override {}
-  void signalReady() override { ++ready; }
-  void signalUnpaired() override { ++unpaired; }
-  void signalPaired() override { ++paired; }
-  void signalPairing() override {}
-
-  roo_time::Duration signalReport(bool ok) override {
-    success = ok;
-    ++reports;
-    return {};
-  }
-};
-
 struct Sensor : ::testing::Test {
   testing::MemoryBlobs storage;
   roo_scheduler::SchedulingService scheduler;
   PairableDevice::Memory memory;
-  Indicators indicators;
+  testing::RecordingSignaler indicators;
   Descriptor descriptor;
   PairableDevice device{scheduler, 5, memory, &indicators, &storage};
 

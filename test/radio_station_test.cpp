@@ -4,8 +4,10 @@
 #include <deque>
 
 #include "radio_test_blobs.h"
+#include "roo_comms/internal/repeater_indicator.h"
 #include "roo_comms/radio/hub_station.h"
 #include "roo_comms/radio/repeater_station.h"
+#include "test/radio_test_signaler.h"
 #include "test/radio_test_time.h"
 
 namespace roo_comms {
@@ -782,6 +784,101 @@ TEST(Station, RotationIntervalBounds) {
   options.rotation_interval = {};
   HubStation manual(registry, link, events, options);
   EXPECT_TRUE(manual.begin());
+}
+
+// Verifies the LED follows the actual pairing exchange, cancellation and
+// verified removal. Ordinary missed replies leave the ready indication alone.
+TEST(Station, RepeaterIndications) {
+  testing::MemoryBlobs hb;
+  testing::MemoryBlobs rb;
+  Registry registry(hb);
+  PairingStore store(rb);
+  ASSERT_TRUE(registry.createHub(3));
+  ASSERT_EQ(store.load(StorageSource::CurrentInstallation), Read::Ok);
+  std::deque<Air> bus;
+  TestLink hl(1, bus);
+  TestLink rl(2, bus);
+  Events he;
+  Events re;
+  testing::RecordingSignaler light;
+  light.hold = roo_time::Hours(1);
+  roo_scheduler::SchedulingService scheduler;
+  detail::RepeaterIndicator indicator(scheduler, store, re, light);
+  HubStation hub(registry, hl, he);
+  RepeaterStation repeater(store, rl, indicator);
+  Descriptor role;
+  role.mutable_repeater();
+  ASSERT_TRUE(hub.begin());
+  ASSERT_TRUE(repeater.begin(role));
+  indicator.start(repeater);
+  scheduler.executeEligibleTasks();
+  EXPECT_EQ(light.unpaired, 1);
+
+  ASSERT_TRUE(repeater.openPairing(role, "0000000042", 10));
+  scheduler.executeEligibleTasks();
+  EXPECT_TRUE(re.pairing);
+  EXPECT_EQ(light.pairing, 1);
+  repeater.cancel();
+  scheduler.executeEligibleTasks();
+  EXPECT_FALSE(re.pairing);
+  EXPECT_EQ(light.unpaired, 2);
+  bus.clear();
+
+  auto deliver = [&](roo_time::Uptime now) {
+    while (!bus.empty()) {
+      const Air a = bus.front();
+      bus.pop_front();
+      TestLink& target = a.source == hl.mac ? rl : hl;
+      if (a.channel == target.channel) {
+        target.received(now, roo_time::WallTime::Unset(), a.source, a.dest,
+                        a.channel, a.packet);
+      }
+    }
+  };
+  ASSERT_TRUE(hub.openPairing());
+  ASSERT_TRUE(repeater.openPairing(role, "0000000042", 10));
+  for (int t = 0; t <= 5000 && re.pairs == 0; t += 100) {
+    rl.advance(At(t));
+    hl.advance(At(t));
+    deliver(At(t));
+    if (t == 1000) {
+      ASSERT_EQ(he.candidates, 1);
+      ASSERT_TRUE(hub.approve(he.selection, "0000000042", 10));
+    }
+    scheduler.executeEligibleTasks();
+  }
+  ASSERT_EQ(re.pairs, 1);
+  EXPECT_FALSE(re.pairing);
+  EXPECT_EQ(light.pairing, 2);
+  EXPECT_EQ(light.paired, 1);
+  EXPECT_EQ(light.ready, 0);
+  EXPECT_NE(scheduler.getNearestExecutionTime(), roo_time::Uptime::Max());
+
+  // A new pairing attempt interrupts the long success animation.
+  ASSERT_TRUE(repeater.openPairing(role, "0000000042", 10));
+  scheduler.executeEligibleTasks();
+  EXPECT_EQ(light.pairing, 3);
+  EXPECT_EQ(scheduler.getNearestExecutionTime(), roo_time::Uptime::Max());
+  rl.advance(At(130000));
+  scheduler.executeEligibleTasks();
+  EXPECT_FALSE(re.pairing);
+  EXPECT_EQ(light.ready, 1);
+  bus.clear();
+  ASSERT_TRUE(repeater.probe());
+  bus.clear();
+  rl.advance(At(130550));
+  scheduler.executeEligibleTasks();
+  EXPECT_EQ(re.status, RadioStatus::Unconfirmed);
+  EXPECT_EQ(light.unpaired, 2);
+  EXPECT_EQ(light.ready, 1);
+
+  ASSERT_TRUE(hub.remove(rl.mac));
+  ASSERT_TRUE(repeater.probe());
+  deliver(At(130551));
+  scheduler.executeEligibleTasks();
+  EXPECT_EQ(re.status, RadioStatus::PairingLost);
+  EXPECT_EQ(light.unpaired, 3);
+  EXPECT_EQ(light.reports, 0);
 }
 
 }  // namespace

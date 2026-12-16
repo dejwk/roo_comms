@@ -38,6 +38,7 @@ cc_test(
     srcs = glob([
         "test/radio*_test.cpp",
         "test/radio_test_blobs.h",
+        "test/radio_test_signaler.h",
         "test/radio_test_time.h",
     ]),
     deps = [

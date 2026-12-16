@@ -10,6 +10,7 @@
 #include "roo_comms/radio/hub_station.h"
 #include "roo_comms/radio/terminal_station.h"
 #include "roo_threads/thread.h"
+#include "test/radio_test_signaler.h"
 
 namespace roo_comms {
 namespace {
@@ -33,6 +34,66 @@ TEST(SecureTransport, RepeaterStartup) {
     EXPECT_TRUE(repeater.forget());
   }
   EXPECT_TRUE(second.begin());
+}
+
+// Verifies the public repeater restores the ready LED without replaying
+// enrollment and forwards local removal to the application.
+TEST(SecureTransport, RepeaterLedStartupAndForget) {
+  radio::testing::RecordingSignaler light;
+  struct Events : DeviceEvents {
+    int removed = 0;
+
+    void unpaired() override { ++removed; }
+  } events;
+  radio::testing::MemoryBlobs storage;
+  radio::PairingStore store(storage);
+  ASSERT_EQ(store.load(radio::StorageSource::CurrentInstallation),
+            radio::Read::Ok);
+  radio::Pairing entry;
+  ASSERT_EQ(esp_wifi_get_mac(WIFI_IF_STA, entry.device.data()), ESP_OK);
+  entry.channel = 1;
+  Descriptor role;
+  role.mutable_repeater();
+  size_t size;
+  ASSERT_EQ(roo_pb::Serialize(role, entry.descriptor.data(), 64, size),
+            roo_pb::Status::kOk);
+  entry.descriptor_size = size;
+  ASSERT_TRUE(store.install(entry));
+
+  digitalWrite(5, HIGH);
+  roo_scheduler::SchedulingService scheduler;
+  {
+    Repeater repeater(scheduler, 5, events, &storage, &light);
+    ASSERT_TRUE(repeater.begin());
+    scheduler.executeEligibleTasks();
+    EXPECT_EQ(light.ready, 1);
+    EXPECT_EQ(light.paired, 0);
+    EXPECT_EQ(light.pairing, 0);
+    ASSERT_TRUE(repeater.forget());
+    scheduler.executeEligibleTasks();
+    EXPECT_EQ(events.removed, 1);
+    EXPECT_EQ(light.unpaired, 1);
+  }
+  EXPECT_EQ(light.off, 1);
+  EXPECT_EQ(scheduler.getNearestExecutionTime(), roo_time::Uptime::Max());
+}
+
+// Verifies a failed radio start clears the LED without leaving a pending task.
+TEST(SecureTransport, RepeaterLedStartupFailure) {
+  roo_scheduler::SchedulingService scheduler;
+  radio::EspNowLink busy(scheduler);
+  ASSERT_TRUE(busy.begin());
+  radio::testing::MemoryBlobs storage;
+  radio::testing::RecordingSignaler light;
+  DeviceEvents events;
+  digitalWrite(5, HIGH);
+  {
+    Repeater repeater(scheduler, 5, events, &storage, &light);
+    EXPECT_FALSE(repeater.begin());
+    EXPECT_EQ(light.off, 1);
+  }
+  EXPECT_EQ(light.off, 1);
+  EXPECT_EQ(scheduler.getNearestExecutionTime(), roo_time::Uptime::Max());
 }
 
 struct RecordingLink : radio::EspNowLink {
