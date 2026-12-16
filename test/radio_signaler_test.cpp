@@ -9,6 +9,24 @@ struct Pixel : roo_blink::RgbLed {
   roo_blink::Color color;
 };
 
+// Verifies canceling an animation restores the configured powered idle level.
+TEST(RadioSignaler, PoweredIdle) {
+  struct Light : roo_blink::Led {
+    uint16_t level = 0;
+    void setLevel(uint16_t value) override { level = value; }
+    bool fade(uint16_t, roo_time::Duration) override { return false; }
+  } led;
+  roo_scheduler::SchedulingService scheduler;
+  MonochromeLedSignaler signaler(led, scheduler, 0x8000);
+  signaler.signalPairing();
+  signaler.signalReady();
+  scheduler.executeEligibleTasks();
+  EXPECT_EQ(led.level, 0x8000);
+  EXPECT_EQ(scheduler.getNearestExecutionTime(), roo_time::Uptime::Max());
+  signaler.turnOff();
+  EXPECT_EQ(led.level, 0);
+}
+
 // Verifies both device APIs can share the same RGB signaler and that a report
 // replaces a repeating animation without a stale transition.
 TEST(RadioSignaler, ReportOverridesPairing) {

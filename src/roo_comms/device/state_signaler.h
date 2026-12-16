@@ -15,6 +15,9 @@ class StateSignaler {
   /// Stops ongoing indications and disables the output.
   virtual void turnOff() = 0;
 
+  /// Restores the normal indication between pairing and reports.
+  virtual void signalReady() { turnOff(); }
+
   /// Marks a newly completed enrollment.
   virtual void signalPaired() = 0;
 
@@ -63,6 +66,8 @@ class MonochromeLedSignaler : public StateSignaler {
                         uint16_t normal_mode_intensity = 0);
 
   void turnOff() override;
+
+  void signalReady() override;
 
   void signalPaired() override;
 

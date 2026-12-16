@@ -82,6 +82,8 @@ void PairableDevice::transition(DeviceState state) {
       signaler_->signalPairing();
     } else if (state == DeviceState::Unpaired) {
       signaler_->signalUnpaired();
+    } else if (state == DeviceState::Ready) {
+      signaler_->signalReady();
     } else {
       signaler_->turnOff();
     }
@@ -277,12 +279,12 @@ bool PairableDevice::publishState(const State& reading,
 void PairableDevice::serviceReport(uint64_t now, bool holding) {
   if (holding) {
     if (feedback_until_ != UINT64_MAX && signaler_ != nullptr) {
-      signaler_->turnOff();
+      signaler_->signalReady();
     }
     return;
   }
   if (feedback_until_ <= now) {
-    if (signaler_ != nullptr) signaler_->turnOff();
+    if (signaler_ != nullptr) signaler_->signalReady();
     feedback_until_ = UINT64_MAX;
   }
   if (report_deadline_ != UINT64_MAX) {
@@ -318,7 +320,7 @@ void PairableDevice::serviceReport(uint64_t now, bool holding) {
   }
   if (feedback_until_ != UINT64_MAX) {
     if (now < feedback_until_) return;
-    if (signaler_ != nullptr) signaler_->turnOff();
+    if (signaler_ != nullptr) signaler_->signalReady();
   }
   finish(result_);
 }

@@ -50,6 +50,10 @@ MonochromeLedSignaler::MonochromeLedSignaler(
 
 void MonochromeLedSignaler::turnOff() { blinker_.turnOff(); }
 
+void MonochromeLedSignaler::signalReady() {
+  blinker_.set(normal_mode_intensity_);
+}
+
 void MonochromeLedSignaler::signalPaired() {
   blinker_.repeat(roo_blink::Blink(kMonoPeriod, 50, 30, 30), kMonoPulses,
                   normal_mode_intensity_);
