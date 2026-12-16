@@ -144,6 +144,72 @@ TEST(Station, PeriodicProbes) {
   EXPECT_GT(link.due, 5001u);
 }
 
+// A local reset stops pending discovery, membership checks and repeater
+// forwarding. Only a durable removal should emit an unpaired event.
+TEST(Station, ForgetCancelsAllLocalWork) {
+  for (bool fail : {false, true}) {
+    SCOPED_TRACE(fail);
+    testing::MemoryBlobs db;
+    PairingStore store(db);
+    ASSERT_EQ(store.load(StorageSource::CurrentInstallation), Read::Ok);
+    std::deque<Air> bus;
+    TestLink link(2, bus);
+    struct Listener : Events {
+      int removals = 0;
+      void unpaired() override { ++removals; }
+    } events;
+    Pairing entry;
+    entry.device = link.mac;
+    entry.channel = 1;
+    Descriptor role;
+    role.mutable_repeater();
+    size_t size;
+    ASSERT_EQ(roo_pb::Serialize(role, entry.descriptor.data(), 64, size),
+              roo_pb::Status::kOk);
+    entry.descriptor_size = size;
+    ASSERT_TRUE(store.install(entry));
+    RepeaterStation device(store, link, events, TerminalOptions{5000, true});
+    EXPECT_FALSE(device.forget());
+    ASSERT_TRUE(device.begin());
+    link.advance(1);
+    ASSERT_EQ(events.status, Status::Pending);
+    ASSERT_TRUE(device.openPairing(role, "123456", 6));
+    ASSERT_TRUE(events.pairing);
+    Member other{};
+    other.id[0] = 5;
+    Header header{Kind::MembershipProbe, 0, 0, false, other.id, 7};
+    Packet packet;
+    ASSERT_TRUE(Seal(entry.credentials.network, other, header, nullptr, 0,
+                     nullptr, packet));
+    const Address broadcast{255, 255, 255, 255, 255, 255};
+    link.received(1, 0, Address{4}, broadcast, 1, packet);
+    ASSERT_LT(link.due, 20u);
+    bus.clear();
+
+    if (fail) db.fail = "members1";
+    EXPECT_EQ(device.forget(), !fail);
+    EXPECT_EQ(events.removals, fail ? 0 : 1);
+    EXPECT_FALSE(device.pairing());
+    EXPECT_FALSE(events.pairing);
+    EXPECT_EQ(events.status, fail ? Status::LocalError : Status::Idle);
+    EXPECT_EQ(device.endpoint(), nullptr);
+    EXPECT_EQ(link.due, UINT64_MAX);
+    EXPECT_FALSE(device.probe());
+    link.received(2, 0, Address{4}, broadcast, 1, packet);
+    link.advance(20);
+    link.advance(10000);
+    EXPECT_TRUE(bus.empty());
+
+    db.fail.clear();
+    ASSERT_EQ(store.load(StorageSource::CurrentInstallation), Read::Ok);
+    ASSERT_TRUE(device.begin());
+    EXPECT_EQ(device.endpoint() != nullptr, fail);
+    ASSERT_TRUE(device.forget());
+    EXPECT_EQ(events.removals, 1);
+    EXPECT_TRUE(device.openPairing(role, "123456", 6));
+  }
+}
+
 // Verifies idle stations need no timer and discovery wakes only for channel
 // changes or expiration.
 TEST(Station, DiscoveryDeadlines) {

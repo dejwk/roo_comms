@@ -18,7 +18,7 @@ class PairingStore {
   /// A failed load or write disables the store until a successful load.
   bool ready() const { return ready_; }
 
-  /// Returns null when disabled or unpaired. Reacquire after load or install.
+  /// Returns null when disabled or unpaired. Reacquire after changes.
   const Pairing* current() const {
     return ready_ && journal_.initialized == 1 ? &pairing_ : nullptr;
   }
@@ -28,6 +28,10 @@ class PairingStore {
 
   /// Atomically replaces the local pairing with fresh credentials and counters.
   bool install(Pairing pairing);
+
+  /// Retires the local pairing without changing the device PIN. Requires a
+  /// successful load. An already empty store needs no write.
+  bool forget();
 
   /// Rejects writes from an endpoint whose pairing was replaced.
   bool save(const Bytes<8>& id, const Journal& state);

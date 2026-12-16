@@ -34,8 +34,9 @@ void TerminalStation::notifyChanges() {
     pairing_active_ = pairing();
     events_.pairingChanged(pairing_active_);
   }
-  const Status status =
-      endpoint_ == nullptr ? Status::Idle : endpoint_->status();
+  const Status status = !store_.ready()        ? Status::LocalError
+                        : endpoint_ == nullptr ? Status::Idle
+                                               : endpoint_->status();
   if (last_status_ != status) {
     last_status_ = status;
     events_.statusChanged(status);
@@ -63,6 +64,11 @@ bool TerminalStation::attach() {
   return bind(entry, role, store_.journal());
 }
 
+void TerminalStation::unbind() {
+  endpoint_.reset();
+  pairing_id_ = {};
+}
+
 bool TerminalStation::bind(const Pairing& entry, const Profile& role,
                            const Journal& journal) {
   endpoint_ = std::make_unique<Endpoint>(
@@ -80,10 +86,20 @@ uint8_t TerminalStation::channel() const {
 }
 
 bool TerminalStation::begin() {
-  endpoint_.reset();
+  unbind();
   if (!initialize()) return false;
   if (store_.current() == nullptr) return activate(link_.first());
   return attach() && activate(channel());
+}
+
+bool TerminalStation::forget() {
+  if (!active()) return false;
+  const bool paired = store_.current() != nullptr;
+  const bool committed = store_.forget();
+  unbind();
+  cancel();
+  if (paired && committed) events_.unpaired();
+  return committed;
 }
 
 void TerminalStation::cancel() {

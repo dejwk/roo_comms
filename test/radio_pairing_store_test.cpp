@@ -120,6 +120,70 @@ TEST(PairingStore, ReplacementPreservesOldCountersUntilCatalogCommit) {
   EXPECT_FALSE(store.ready());
 }
 
+// A failed head commit preserves the active journal. A successful one retires
+// both slots, even when replacing an enrollment left an older slot behind.
+TEST(PairingStore, ForgetCommitsBeforeCleanupAndKeepsDevicePin) {
+  MemoryBlobs first, second, heads;
+  WitnessedBlobs blobs(first, second, heads);
+  const std::vector<uint8_t> pin{1, 2, 3};
+  ASSERT_TRUE(blobs.put("device-pin", pin.data(), pin.size()));
+  PairingStore store(blobs);
+  EXPECT_FALSE(store.forget());
+  ASSERT_EQ(store.load(kLocal), Read::Ok);
+  ASSERT_TRUE(store.install(Sensor(1)));
+  const Pairing active = Sensor(2);
+  ASSERT_TRUE(store.install(active));
+  Journal journal = store.journal();
+  journal.reserved = 512;
+  ASSERT_TRUE(store.save(active.credentials.member.id, journal));
+
+  heads.fail = "members1";
+  EXPECT_FALSE(store.forget());
+  EXPECT_FALSE(store.ready());
+  heads.fail.clear();
+  ASSERT_EQ(store.load(kLocal), Read::Ok);
+  ASSERT_NE(store.current(), nullptr);
+  EXPECT_EQ(store.current()->credentials.member.id,
+            active.credentials.member.id);
+  EXPECT_EQ(store.journal().reserved, 512u);
+
+  ASSERT_TRUE(store.forget());
+  EXPECT_TRUE(store.ready());
+  EXPECT_EQ(store.current(), nullptr);
+  EXPECT_FALSE(store.save(active.credentials.member.id, journal));
+  for (const char* key : {"a02abcdef0001", "b02abcdef0001"}) {
+    EXPECT_EQ(heads.values.count(key), 0u);
+    EXPECT_EQ(first.values.count(key), 0u);
+    EXPECT_EQ(second.values.count(key), 0u);
+  }
+  std::vector<uint8_t> data;
+  ASSERT_EQ(blobs.read("device-pin", data), Read::Ok);
+  EXPECT_EQ(data, pin);
+  ASSERT_EQ(blobs.read("members1", data), Read::Ok);
+  EXPECT_EQ(data, std::vector<uint8_t>{1});
+  ASSERT_EQ(store.load(kLocal), Read::Ok);
+  EXPECT_EQ(store.current(), nullptr);
+  heads.fail = "members1";
+  EXPECT_TRUE(store.forget());
+}
+
+// Simulate power loss immediately after the catalog commit.
+TEST(PairingStore, StaleJournalCannotReviveForgottenPairing) {
+  struct InterruptedCleanup : MemoryBlobs {
+    void erase(const char*) override {}
+  } blobs;
+  PairingStore store(blobs);
+  ASSERT_EQ(store.load(kLocal), Read::Ok);
+  ASSERT_TRUE(store.install(Sensor(1)));
+  ASSERT_TRUE(store.forget());
+  ASSERT_EQ(blobs.values.count("a02abcdef0001"), 1u);
+  PairingStore boot(blobs);
+  ASSERT_EQ(boot.load(kLocal), Read::Ok);
+  EXPECT_EQ(boot.current(), nullptr);
+  ASSERT_TRUE(boot.install(Sensor(2)));
+  EXPECT_EQ(boot.journal().root, Sensor(2).credentials.member.root);
+}
+
 // Verifies a damaged or untrusted pairing cannot be used.
 TEST(PairingStore, RejectsUntrustedOrInconsistentRecords) {
   MemoryBlobs blobs;

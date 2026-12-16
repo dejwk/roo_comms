@@ -55,6 +55,22 @@ bool PairingStore::install(Pairing pairing) {
   return true;
 }
 
+bool PairingStore::forget() {
+  if (!ready_) return false;
+  if (current() == nullptr) return true;
+  // Commit an empty catalog first. A reset during cleanup must never select
+  // an old journal, and a failed commit must leave both slots intact.
+  if (!blobs_.put(detail::kBook, &detail::kBookVersion, 1)) {
+    ready_ = false;
+    return false;
+  }
+  const Address device = pairing_.device;
+  pairing_ = {};
+  journal_ = {};
+  detail::EraseJournals(blobs_, device);
+  return true;
+}
+
 bool PairingStore::save(const Bytes<8>& id, const Journal& state) {
   if (current() == nullptr || pairing_.credentials.member.id != id) {
     return false;

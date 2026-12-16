@@ -35,6 +35,9 @@ class TerminalEvents {
 
   /// Reports that credentials were installed.
   virtual void enrolled(const Address&) {}
+
+  /// Reports a successful local removal of an existing pairing.
+  virtual void unpaired() {}
 };
 
 /// Membership check policy for a terminal or repeater.
@@ -59,7 +62,11 @@ class TerminalStation : public Station, private JournalStore, private Delivery {
   bool begin() override;
   void cancel() override;
 
-  /// Returns the local endpoint or nullptr before enrollment.
+  /// Cancels discovery and retires the local pairing, preserving the PIN.
+  /// Does not contact the hub. A failed commit stops traffic until recovery.
+  bool forget();
+
+  /// Returns the local endpoint or nullptr when unpaired.
   const Endpoint* endpoint() const { return endpoint_.get(); }
 
   /// Begins discovery after a local button press. Supply the device's
@@ -86,6 +93,7 @@ class TerminalStation : public Station, private JournalStore, private Delivery {
   uint64_t deadline() const override;
 
   bool storageReady() const override;
+  virtual void unbind();
   virtual bool bind(const Pairing& entry, const Profile& role,
                     const Journal& journal);
 

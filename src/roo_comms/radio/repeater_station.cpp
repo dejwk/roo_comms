@@ -4,9 +4,9 @@
 
 namespace roo_comms {
 namespace radio {
-bool RepeaterStation::begin() {
+void RepeaterStation::unbind() {
   repeater_.reset();
-  return TerminalStation::begin();
+  TerminalStation::unbind();
 }
 
 bool RepeaterStation::bind(const Pairing& entry, const Profile& role,
