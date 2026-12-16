@@ -6,6 +6,7 @@
 #include <sys/time.h>
 
 #include "roo_comms/radio/esp_now_link.h"
+#include "roo_comms/radio/sleep.h"
 #include "roo_comms/radio/spake.h"
 
 using namespace roo_comms::radio;
@@ -207,9 +208,7 @@ void setup() {
     Serial.println("RADIO_ERROR");
     return;
   }
-  if (esp_reset_reason() == ESP_RST_DEEPSLEEP &&
-      esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER &&
-      wakes_left > 0) {
+  if (IsTimerWake() && wakes_left > 0) {
     char name[] = "sensor";
     uint64_t now = esp_timer_get_time() / 1000;
     if (command(name, now)) {

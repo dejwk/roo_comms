@@ -1,13 +1,13 @@
 #include "local_pairing.h"
 
 #include <Arduino.h>
-#include <esp_sleep.h>
-#include <esp_system.h>
 #include <esp_timer.h>
 #ifndef ROO_TESTING
 #include <bootloader_random.h>
 #include <esp_mac.h>
 #endif
+
+#include "roo_comms/radio/sleep.h"
 
 namespace roo_comms {
 namespace radio {
@@ -37,7 +37,7 @@ void LocalPairing::begin(Blobs& storage) {
 #ifndef ROO_TESTING
   if (esp_read_mac(mac.data(), ESP_MAC_WIFI_STA) != ESP_OK) return;
 #endif
-  if (wake && esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER) {
+  if (IsTimerWake()) {
     // A routine report never needs a PIN, even after damage to its cache.
     deferred_ = &storage;
     return;
@@ -129,10 +129,15 @@ bool LocalPairing::armWake() {
 #if defined(ROO_TESTING)
   return true;
 #elif defined(CONFIG_IDF_TARGET_ESP32C3)
-  return esp_deep_sleep_enable_gpio_wakeup(
-             uint64_t{1} << gpio_, memory_.consumed
-                                       ? ESP_GPIO_WAKEUP_GPIO_HIGH
-                                       : ESP_GPIO_WAKEUP_GPIO_LOW) == ESP_OK;
+  const uint64_t mask = uint64_t{1} << gpio_;
+  const auto level =
+      memory_.consumed ? ESP_GPIO_WAKEUP_GPIO_HIGH : ESP_GPIO_WAKEUP_GPIO_LOW;
+#if ESP_IDF_VERSION_MAJOR >= 6
+  return esp_sleep_enable_gpio_wakeup_on_hp_periph_powerdown(mask, level) ==
+         ESP_OK;
+#else
+  return esp_deep_sleep_enable_gpio_wakeup(mask, level) == ESP_OK;
+#endif
 #elif SOC_PM_SUPPORT_EXT0_WAKEUP
   return esp_sleep_enable_ext0_wakeup(static_cast<gpio_num_t>(gpio_),
                                       memory_.consumed ? 1 : 0) == ESP_OK;

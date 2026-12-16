@@ -9,6 +9,7 @@
 
 #include "roo_comms/radio/esp_now_link.h"
 #include "roo_comms/radio/local_pairing.h"
+#include "roo_comms/radio/sleep.h"
 #include "roo_prefs/retained_pref.h"
 #ifndef ROO_PAIRING_BUTTON
 #if defined(CONFIG_IDF_TARGET_ESP32C3) || defined(CONFIG_IDF_TARGET_ESP32S3)
@@ -90,7 +91,7 @@ void Sleep() {
 void setup() {
   Serial.begin(115200);
   bool wake = esp_reset_reason() == ESP_RST_DEEPSLEEP;
-  bool timer = wake && esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER;
+  bool timer = IsTimerWake();
   if (!timer) {
     sleep_state.schedule = {};
     sleep_state.check = {};
