@@ -3,6 +3,7 @@
 #include <cstring>
 
 #include "roo_comms/radio/crypto_psa.h"
+#include "roo_comms/radio/spake.h"
 
 namespace roo_comms {
 namespace radio {
@@ -54,6 +55,21 @@ TEST(RadioPsa, DetachedTag) {
   }
   EXPECT_FALSE(crypto::psa::Gcm(true, key, nonce, aad.data(), aad.size(),
                                 body.data(), 209, ciphertext.data(), tag));
+}
+
+// Verifies both PBKDF2 blocks against the legacy backend with a leading-zero
+// PIN and the v1 salt (label, PIN length and station MAC).
+TEST(RadioPsa, PinDerivation) {
+  Pin pin;
+  ASSERT_TRUE(ParseCode("004271", 6, pin));
+  Bytes<48> expected;
+  ASSERT_TRUE(detail::DerivePin(pin, {2, 0, 0, 0, 0, 1}, expected));
+  constexpr char salt[] = "roo_comms/v1/pin\x06\x02\x00\x00\x00\x00\x01";
+  Bytes<48> actual;
+  ASSERT_TRUE(crypto::psa::Pbkdf2(
+      pin.digits.data(), pin.length, reinterpret_cast<const uint8_t*>(salt),
+      sizeof(salt) - 1, detail::kPinIterations, actual));
+  EXPECT_EQ(actual, expected);
 }
 
 }  // namespace

@@ -26,6 +26,9 @@ struct Proofs {
 /// Fills a buffer from the system cryptographic RNG while the radio is active.
 bool Random(uint8_t* out, size_t size);
 
+/// Derives the v1 PIN bytes before reduction. Wipe @p derived after use.
+bool DerivePin(const Pin& pin, const Address& device, Bytes<48>& derived);
+
 /// Derives the device-specific password scalar and generates an ephemeral
 /// scalar.
 bool Start(const Pin& pin, const Address& device, Scalars& scalars,

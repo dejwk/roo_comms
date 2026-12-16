@@ -1,5 +1,8 @@
 common --registry="https://raw.githubusercontent.com/dejwk/roo-registry/main/" --registry="https://bcr.bazel.build"
 
+# Enable PSA PBKDF2 in the host Mbed TLS build for the radio compatibility tests.
+build --copt=-DMBEDTLS_PSA_CRYPTO_CONFIG
+
 # AddressSanitizer: append --config=asan to bazel build, test, or run.
 import %workspace%/.roo_testing/bazelrc/common/asan.bazelrc
 import %workspace%/.roo_testing/bazelrc/esp32/base.bazelrc

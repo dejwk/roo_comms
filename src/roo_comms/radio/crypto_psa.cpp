@@ -78,6 +78,24 @@ bool Gcm(bool seal, const Bytes<16>& key, const Bytes<12>& nonce,
   return psa_destroy_key(id) == PSA_SUCCESS && ok;
 }
 
+bool Pbkdf2(const uint8_t* pin, size_t pin_size, const uint8_t* salt,
+            size_t salt_size, unsigned iterations, Bytes<48>& output) {
+  if (psa_crypto_init() != PSA_SUCCESS) return false;
+  psa_key_derivation_operation_t op = PSA_KEY_DERIVATION_OPERATION_INIT;
+  bool ok =
+      psa_key_derivation_setup(&op, PSA_ALG_PBKDF2_HMAC(PSA_ALG_SHA_256)) ==
+          PSA_SUCCESS &&
+      psa_key_derivation_input_integer(&op, PSA_KEY_DERIVATION_INPUT_COST,
+                                       iterations) == PSA_SUCCESS &&
+      psa_key_derivation_input_bytes(&op, PSA_KEY_DERIVATION_INPUT_SALT, salt,
+                                     salt_size) == PSA_SUCCESS &&
+      psa_key_derivation_input_bytes(&op, PSA_KEY_DERIVATION_INPUT_PASSWORD,
+                                     pin, pin_size) == PSA_SUCCESS &&
+      psa_key_derivation_output_bytes(&op, output.data(), output.size()) ==
+          PSA_SUCCESS;
+  return psa_key_derivation_abort(&op) == PSA_SUCCESS && ok;
+}
+
 }  // namespace psa
 }  // namespace crypto
 }  // namespace radio

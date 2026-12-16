@@ -2,8 +2,13 @@
 // See third_party/PION_LICENSE.md for the source revision and license.
 #include "spake.h"
 
+#include <mbedtls/build_info.h>
 #include <mbedtls/ecp.h>
+#if MBEDTLS_VERSION_MAJOR >= 4
+#include "crypto_psa.h"
+#else
 #include <mbedtls/pkcs5.h>
+#endif
 
 #include <algorithm>
 #if defined(ESP_PLATFORM) && !defined(ROO_TESTING)
@@ -113,8 +118,7 @@ bool Random(uint8_t* out, size_t n) {
 #endif
 }
 
-bool Start(const Pin& pin, const Address& device, Scalars& s, bool* zero) {
-  if (zero != nullptr) *zero = false;
+bool DerivePin(const Pin& pin, const Address& device, Bytes<48>& derived) {
   constexpr char label[] = "roo_comms/v1/pin";
   if (pin.length < 4 || pin.length > 10) return false;
   for (size_t i = 0; i < pin.length; ++i) {
@@ -124,14 +128,23 @@ bool Start(const Pin& pin, const Address& device, Scalars& s, bool* zero) {
   salt[sizeof(label) - 1] = pin.length;
   std::copy_n(label, sizeof(label) - 1, salt.begin());
   std::copy(device.begin(), device.end(), salt.end() - 6);
+#if MBEDTLS_VERSION_MAJOR >= 4
+  return crypto::psa::Pbkdf2(pin.digits.data(), pin.length, salt.data(),
+                             salt.size(), kPinIterations, derived);
+#else
+  return mbedtls_pkcs5_pbkdf2_hmac_ext(
+             MBEDTLS_MD_SHA256, pin.digits.data(), pin.length, salt.data(),
+             salt.size(), kPinIterations, derived.size(), derived.data()) == 0;
+#endif
+}
+
+bool Start(const Pin& pin, const Address& device, Scalars& s, bool* zero) {
+  if (zero != nullptr) *zero = false;
   Bytes<48> derived;
   Group g;
   Scalar w;
   Scalar x;
-  bool ok = mbedtls_pkcs5_pbkdf2_hmac_ext(MBEDTLS_MD_SHA256, pin.digits.data(),
-                                          pin.length, salt.data(), salt.size(),
-                                          kPinIterations, derived.size(),
-                                          derived.data()) == 0 &&
+  bool ok = DerivePin(pin, device, derived) &&
             mbedtls_ecp_group_load(&g.v, MBEDTLS_ECP_DP_SECP256R1) == 0 &&
             mbedtls_mpi_read_binary(&w.v, derived.data(), 48) == 0 &&
             mbedtls_mpi_mod_mpi(&w.v, &w.v, &g.v.N) == 0;
