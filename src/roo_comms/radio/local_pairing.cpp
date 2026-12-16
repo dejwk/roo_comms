@@ -93,13 +93,14 @@ void LocalPairing::begin(Blobs& storage) {
   }
 }
 
+bool LocalPairing::pollPress(uint64_t now) {
+  if (button_.update(now, down(), false) == Press::Pair) requested_ = true;
+  return requested_;
+}
+
 bool LocalPairing::awaitPress() {
-  while (true) {
-    Press action = button_.update(Now(), down(), false);
-    if (action == Press::Pair) requested_ = true;
-    if (!button_.holding()) return requested_;
-    delay(5);
-  }
+  while (!pollPress(Now()) && button_.holding()) delay(5);
+  return requested_;
 }
 
 bool LocalPairing::poll(uint64_t now, Station& station,

@@ -104,7 +104,7 @@ Press PairingButton::update(uint64_t now, bool down, bool pairing) {
       return Press::Cancel;
     }
   }
-  if (now - start_ < 2000) return Press::None;
+  if (now < nextPoll()) return Press::None;
   consume();
   return Press::Pair;
 }

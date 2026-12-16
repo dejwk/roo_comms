@@ -28,8 +28,16 @@ class LocalPairing {
   bool poll(uint64_t now, Station& station, const Descriptor& descriptor,
             uint8_t flags = 0);
 
+  /// Poll on button edges and at this monotonic millisecond, if any.
+  uint64_t nextPoll() const { return button_.nextPoll(); }
+
   /// Arms the next button edge before sleep. A consumed press wakes on release.
   bool armWake();
+
+  /// Samples a button wake before starting the radio. True latches a pairing
+  /// request for poll(). While nextPoll() is finite, wait for an edge or that
+  /// deadline before sampling again.
+  bool pollPress(uint64_t now);
 
   /// Waits for the initial press decision before enabling the radio on a
   /// button wake. Returns true if the user requested pairing.

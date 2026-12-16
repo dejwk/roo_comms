@@ -41,6 +41,9 @@ class PairingButton {
   /// True while the press may still trigger pairing and should inhibit sleep.
   bool holding() const { return held_ && !consumed_; }
 
+  /// Monotonic hold deadline in milliseconds, or UINT64_MAX until a new press.
+  uint64_t nextPoll() const { return holding() ? start_ + 2000 : UINT64_MAX; }
+
   /// While true, sleep should arm wake on release instead of another press.
   bool consumed() const { return consumed_; }
 

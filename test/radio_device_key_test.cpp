@@ -1,7 +1,9 @@
+#include <Arduino.h>
 #include <gtest/gtest.h>
 
 #include "radio_test_blobs.h"
 #include "roo_comms/radio/device_key.h"
+#include "roo_comms/radio/local_pairing.h"
 namespace roo_comms {
 namespace radio {
 namespace {
@@ -63,15 +65,39 @@ TEST(DeviceKey, Interrupted) {
   EXPECT_EQ(store.reads, 3u);
 }
 
+// Verifies an early release cancels the wake deadline and a full hold
+// latches the request until the radio starts.
+TEST(DeviceKey, ButtonWake) {
+  constexpr int kPin = 5;
+  PairingMemory memory;
+  LocalPairing pairing(kPin, memory);
+  pinMode(kPin, OUTPUT);
+  digitalWrite(kPin, LOW);
+  EXPECT_FALSE(pairing.pollPress(10));
+  EXPECT_EQ(pairing.nextPoll(), 2010u);
+  digitalWrite(kPin, HIGH);
+  EXPECT_FALSE(pairing.pollPress(100));
+  EXPECT_EQ(pairing.nextPoll(), UINT64_MAX);
+  digitalWrite(kPin, LOW);
+  EXPECT_FALSE(pairing.pollPress(200));
+  EXPECT_TRUE(pairing.pollPress(2200));
+  EXPECT_EQ(pairing.nextPoll(), UINT64_MAX);
+  digitalWrite(kPin, HIGH);
+  EXPECT_TRUE(pairing.pollPress(2210));
+  pinMode(kPin, INPUT);
+}
+
 // Verifies cancellation and consumed presses across scheduled wakeups.
 TEST(DeviceKey, Button) {
   PairingButton b;
   EXPECT_EQ(b.update(0, true, false), Press::None);
   EXPECT_TRUE(b.holding());
+  EXPECT_EQ(b.nextPoll(), 2000u);
   EXPECT_EQ(b.update(1999, true, false), Press::None);
   EXPECT_EQ(b.update(2000, true, false), Press::Pair);
   EXPECT_EQ(b.update(5000, true, true), Press::None);
   EXPECT_FALSE(b.holding());
+  EXPECT_EQ(b.nextPoll(), UINT64_MAX);
   b.update(5001, false, true);
   EXPECT_EQ(b.update(5002, true, true), Press::Cancel);
   PairingButton restored;
@@ -79,6 +105,7 @@ TEST(DeviceKey, Button) {
   EXPECT_EQ(restored.update(10000, true, false), Press::None);
   restored.update(10001, false, false);
   restored.update(10002, true, false);
+  EXPECT_EQ(restored.nextPoll(), 12002u);
   EXPECT_EQ(restored.update(12002, true, false), Press::Pair);
 }
 }  // namespace
