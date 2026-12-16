@@ -1,5 +1,4 @@
 #include <Arduino.h>
-#include <esp_timer.h>
 
 #include <cstring>
 #include <memory>
@@ -97,12 +96,12 @@ class Events : public HubEvents {
   }
 } events;
 std::unique_ptr<HubStation> hub;
-void command(char* line, uint64_t now) {
+void command(char* line) {
   char* state = nullptr;
   char* verb = strtok_r(line, " ", &state);
   if (verb == nullptr) return;
   if (strcmp(verb, "open") == 0) {
-    hub->openHub(now);
+    hub->openPairing();
     Serial.println("Pairing open for two minutes.");
     return;
   }
@@ -123,7 +122,7 @@ void command(char* line, uint64_t now) {
     char* digits = strtok_r(nullptr, " ", &state);
     if (digits != nullptr) {
       Serial.println(events.shown == addr &&
-                             hub->approve(now, addr, events.displayed, digits,
+                             hub->approve(addr, events.displayed, digits,
                                           strlen(digits),
                                           strcmp(verb, "replace") == 0)
                          ? "Approved."
@@ -151,8 +150,8 @@ void command(char* line, uint64_t now) {
   } else {
     return;
   }
-  Serial.println(hub->command(now, addr, msg) != 0 ? "Request sent."
-                                                   : "Cannot send request.");
+  Serial.println(hub->command(addr, msg) != 0 ? "Request sent."
+                                              : "Cannot send request.");
 }
 }  // namespace
 void setup() {
@@ -166,8 +165,7 @@ void setup() {
     Serial.println("Cannot load hub registry.");
     return;
   }
-  hub = std::make_unique<HubStation>(registry, radio_link, events,
-                                     radio_link.first(), radio_link.count());
+  hub = std::make_unique<HubStation>(registry, radio_link, events);
   if (!hub->begin()) {
     hub.reset();
     return;
@@ -182,7 +180,6 @@ void loop() {
     delay(10);
     return;
   }
-  uint64_t now = esp_timer_get_time() / 1000;
   // This standalone hub has no trusted UTC source. A restart during final
   // enrollment delivery requires opening a new replacement pairing.
   scheduler.executeEligibleTasks();
@@ -194,7 +191,7 @@ void loop() {
     if (c == '\r') continue;
     if (c == '\n') {
       line[used] = 0;
-      if (!overflow) command(line, now);
+      if (!overflow) command(line);
       crypto::Wipe(line, sizeof(line));
       used = 0;
       overflow = false;

@@ -43,9 +43,6 @@ bool Station::DescriptorOf(const Commission& d, Profile& role) {
          DecodeProfile(d.fields.data() + 2, d.size - 2, d.fields[1], role);
 }
 
-Station::Station(Link& link, uint8_t first, uint8_t count)
-    : link_(link), first_(first), count_(count) {}
-
 void Station::Attempt::Describe(Pairing& entry, const Commission& d,
                                 const Address& hub, uint8_t channel) {
   entry.device = d.device;
@@ -58,7 +55,7 @@ void Station::Attempt::Describe(Pairing& entry, const Commission& d,
 }
 
 bool Station::legal(uint8_t ch) const {
-  return ch >= first_ && ch < first_ + count_;
+  return ch >= link_.first() && ch < link_.first() + link_.count();
 }
 
 bool Station::initialize() {
@@ -66,7 +63,8 @@ bool Station::initialize() {
     link_.station_ = nullptr;
     link_.setTimer(UINT64_MAX);
   }
-  if (!ready() || first_ < 1 || count_ == 0 || first_ + count_ > 15) {
+  if (!ready() || link_.first() < 1 || link_.count() == 0 ||
+      link_.first() + link_.count() > 15) {
     return false;
   }
   own_ = link_.address();

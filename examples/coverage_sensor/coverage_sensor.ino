@@ -51,8 +51,7 @@ void setup() {
   descriptor.mutable_sensor()->set_temperature_probe_count(1);
   descriptor.mutable_sensor()->set_has_aht20(true);
   descriptor.mutable_sensor()->set_has_bmp280(true);
-  device = std::make_unique<TerminalStation>(
-      store, radio_link, events, radio_link.first(), radio_link.count());
+  device = std::make_unique<TerminalStation>(store, radio_link, events);
   if (!device->begin()) {
     device.reset();
     return;
@@ -124,7 +123,7 @@ void loop() {
     ++sent;
     started = now;
     next_send = now + 1000;
-    waiting = device->publishState(now, msg, Check::Now, ROO_CHECK_BUDGET_MS);
+    waiting = device->publishState(msg, Check::Now, ROO_CHECK_BUDGET_MS);
     if (!waiting) {
       Serial.printf("%u,local_error,0\n", sent);
       if (sent == 1000) running = false;

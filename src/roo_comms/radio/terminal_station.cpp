@@ -23,9 +23,9 @@ struct TerminalStation::Join : Attempt {
 };
 
 TerminalStation::TerminalStation(PairingStore& store, Link& link,
-                                 TerminalEvents& events, uint8_t first,
-                                 uint8_t count, uint32_t check_interval_ms)
-    : Station(link, first, count),
+                                 TerminalEvents& events,
+                                 uint32_t check_interval_ms)
+    : Station(link),
       store_(store),
       events_(events),
       check_interval_ms_(check_interval_ms) {}
@@ -85,7 +85,7 @@ uint8_t TerminalStation::channel() const {
 bool TerminalStation::begin() {
   endpoint_.reset();
   if (!initialize()) return false;
-  if (store_.current() == nullptr) return activate(first_);
+  if (store_.current() == nullptr) return activate(link_.first());
   return attach() && activate(channel());
 }
 
@@ -97,9 +97,9 @@ void TerminalStation::cancel() {
   update();
 }
 
-bool TerminalStation::openDevice(uint64_t now, const Descriptor& role,
-                                 const char* digits, size_t length,
-                                 uint8_t capabilities) {
+bool TerminalStation::openPairing(const Descriptor& role, const char* digits,
+                                  size_t length, uint8_t capabilities) {
+  const uint64_t now = link_.now();
   if (!ready()) return false;
   cancel();
   Commission d{Step::Discover, own_, {}};
@@ -127,7 +127,7 @@ bool TerminalStation::openDevice(uint64_t now, const Descriptor& role,
 }
 
 void TerminalStation::scan(uint64_t now) {
-  if (scanned_ == count_) {
+  if (scanned_ == link_.count()) {
     Address hub;
     Bytes<8> network;
     uint8_t ch;
@@ -148,7 +148,7 @@ void TerminalStation::scan(uint64_t now) {
     }
     scanned_ = 0;
   }
-  tuned_ = first_ + scanned_++;
+  tuned_ = link_.first() + scanned_++;
   if (!link_.tune(tuned_)) {
     cancel();
     return;
@@ -214,8 +214,9 @@ void TerminalStation::onTimer(uint64_t now) {
   }
 }
 
-bool TerminalStation::publishState(uint64_t now, const State& msg, Check check,
+bool TerminalStation::publishState(const State& msg, Check check,
                                    uint16_t budget_ms) {
+  const uint64_t now = link_.now();
   Packet out;
   const bool sent = ready() && endpoint_ != nullptr &&
                     endpoint_->publishState(now, msg, check, out, budget_ms) &&
@@ -224,8 +225,8 @@ bool TerminalStation::publishState(uint64_t now, const State& msg, Check check,
   return sent;
 }
 
-bool TerminalStation::setLocalOutputs(uint64_t now, uint32_t outputs,
-                                      Check mode) {
+bool TerminalStation::setLocalOutputs(uint32_t outputs, Check mode) {
+  const uint64_t now = link_.now();
   Packet out;
   const bool sent = ready() && endpoint_ != nullptr &&
                     endpoint_->setLocalOutputs(now, outputs, mode, out) &&
@@ -234,7 +235,8 @@ bool TerminalStation::setLocalOutputs(uint64_t now, uint32_t outputs,
   return sent;
 }
 
-bool TerminalStation::probe(uint64_t now, uint16_t budget_ms) {
+bool TerminalStation::probe(uint16_t budget_ms) {
+  const uint64_t now = link_.now();
   Packet out;
   const bool sent = ready() && endpoint_ != nullptr &&
                     endpoint_->probe(now, out, budget_ms) &&
@@ -243,8 +245,9 @@ bool TerminalStation::probe(uint64_t now, uint16_t budget_ms) {
   return sent;
 }
 
-void TerminalStation::resumeChecks(uint64_t now, uint64_t asleep_ms,
+void TerminalStation::resumeChecks(uint64_t asleep_ms,
                                    SleepSchedule& retained) {
+  const uint64_t now = link_.now();
   if (endpoint_ != nullptr) endpoint_->resumeChecks(now, asleep_ms, retained);
   update();
 }

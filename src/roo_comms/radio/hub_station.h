@@ -48,14 +48,19 @@ class HubEvents {
   virtual void enrolled(const Address&) {}
 };
 
+/// Admission and key maintenance settings for a hub.
+struct HubOptions {
+  uint8_t minimum_pin = ROO_COMMS_HUB_MIN_PIN_DIGITS;
+  uint32_t rotation_days = 90;
+};
+
 /// Manages admission, commands and report delivery for a hub.
 class HubStation final : public Station {
  public:
   /// Uses the loaded hub @p registry and legal channel range on @p link.
   /// @p events receives authenticated reports and admission requests.
-  HubStation(Registry& registry, Link& link, HubEvents& events, uint8_t first,
-             uint8_t count, uint8_t minimum_pin = ROO_COMMS_HUB_MIN_PIN_DIGITS,
-             uint32_t rotation_days = 90);
+  HubStation(Registry& registry, Link& link, HubEvents& events,
+             HubOptions options = {});
   ~HubStation() override;
 
   bool begin() override;
@@ -65,14 +70,14 @@ class HubStation final : public Station {
   const Endpoint* endpoint(const Address& device) const;
 
   /// Opens the hub admission window after user interaction.
-  bool openHub(uint64_t now);
+  bool openPairing();
 
   /// Approves the displayed candidate. Replacement needs explicit consent.
-  bool approve(uint64_t now, const Address& device, const Selection& displayed,
+  bool approve(const Address& device, const Selection& displayed,
                const char* digits, size_t length, bool replace = false);
 
   /// Returns the assigned Command ID for @p device or zero on local failure.
-  uint32_t command(uint64_t now, const Address& device, const Command& message,
+  uint32_t command(const Address& device, const Command& message,
                    uint16_t budget_ms = 550);
 
   /// Removes an enrollment and any active approval for it.
@@ -103,8 +108,7 @@ class HubStation final : public Station {
 
   Registry& registry_;
   HubEvents& events_;
-  uint8_t minimum_pin_;
-  uint32_t rotation_days_;
+  HubOptions options_;
   std::vector<std::unique_ptr<Peer>> peers_;
   std::vector<std::unique_ptr<Candidate>> candidates_;
   AbsenceResponder absence_;

@@ -116,9 +116,9 @@ bool LocalPairing::poll(uint64_t now, TerminalStation& station,
     }
     bool opened =
         pin_.length != 0 &&
-        station.openDevice(now, descriptor,
-                           reinterpret_cast<const char*>(pin_.digits.data()),
-                           pin_.length, flags);
+        station.openPairing(descriptor,
+                            reinterpret_cast<const char*>(pin_.digits.data()),
+                            pin_.length, flags);
     Serial.println(opened ? "Searching for ready hub."
                           : "Cannot start pairing.");
   }

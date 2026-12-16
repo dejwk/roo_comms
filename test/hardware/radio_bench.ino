@@ -156,18 +156,15 @@ bool command(char* cmd, uint64_t now) {
     controller.reset();
     terminal.reset();
     if (hub) {
-      controller = std::make_unique<HubStation>(
-          members, bench_link, events, bench_link.first(), bench_link.count());
+      controller = std::make_unique<HubStation>(members, bench_link, events);
       station = controller.get();
     } else {
       if (role.has_repeater()) {
-        terminal = std::make_unique<RepeaterStation>(
-            store, bench_link, events, bench_link.first(), bench_link.count(),
-            kBenchCheckIntervalMs);
+        terminal = std::make_unique<RepeaterStation>(store, bench_link, events,
+                                                     kBenchCheckIntervalMs);
       } else {
-        terminal = std::make_unique<TerminalStation>(
-            store, bench_link, events, bench_link.first(), bench_link.count(),
-            kBenchCheckIntervalMs);
+        terminal = std::make_unique<TerminalStation>(store, bench_link, events,
+                                                     kBenchCheckIntervalMs);
       }
       station = terminal.get();
     }
@@ -182,14 +179,14 @@ bool command(char* cmd, uint64_t now) {
     return true;
   }
   if (!strcmp(cmd, "open"))
-    return controller != nullptr && controller->openHub(now);
+    return controller != nullptr && controller->openPairing();
   if (!strncmp(cmd, "join ", 5)) {
     return terminal != nullptr &&
-           terminal->openDevice(now, role, cmd + 5, strlen(cmd + 5));
+           terminal->openPairing(role, cmd + 5, strlen(cmd + 5));
   }
   if (!strncmp(cmd, "approve ", 8)) {
     return controller != nullptr &&
-           controller->approve(now, events.pending, events.selection, cmd + 8,
+           controller->approve(events.pending, events.selection, cmd + 8,
                                strlen(cmd + 8), true);
   }
   if (!strcmp(cmd, "via") || !strcmp(cmd, "direct")) {
@@ -213,7 +210,7 @@ bool command(char* cmd, uint64_t now) {
   }
   if (!strcmp(cmd, "reset"))
     return controller != nullptr && controller->reset();
-  if (!strcmp(cmd, "probe")) return terminal != nullptr && terminal->probe(now);
+  if (!strcmp(cmd, "probe")) return terminal != nullptr && terminal->probe();
   if (!strcmp(cmd, "state")) {
     auto* ep = terminal == nullptr ? nullptr : terminal->endpoint();
     if (ep == nullptr) return false;
@@ -239,7 +236,7 @@ void setup() {
     uint64_t now = esp_timer_get_time() / 1000;
     if (command(name, now)) {
       auto elapsed = wallUs() - sleep_start_us;
-      if (elapsed >= 0) terminal->resumeChecks(now, elapsed / 1000, retained);
+      if (elapsed >= 0) terminal->resumeChecks(elapsed / 1000, retained);
       sleep_run = true;
     }
   } else {
@@ -271,7 +268,7 @@ void loop() {
         sleep_sent =
             terminal != nullptr &&
             terminal->publishState(
-                now, sample(), wakes_left == 14 ? Check::Now : Check::IfDue);
+                sample(), wakes_left == 14 ? Check::Now : Check::IfDue);
         if (!sleep_sent) {
           Serial.println("SLEEP_ERROR");
           sleep_run = false;
@@ -303,8 +300,8 @@ void loop() {
       --remaining;
       start_ms = now;
       next_ms = now + 120;
-      measuring = terminal != nullptr &&
-                  terminal->publishState(now, sample(), Check::Now);
+      measuring =
+          terminal != nullptr && terminal->publishState(sample(), Check::Now);
       if (!measuring) {
         Serial.println("ROW,5,0");
         if (remaining == 0) Serial.println("DONE");

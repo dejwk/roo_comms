@@ -116,13 +116,12 @@ bool PairableDevice::startRadio() {
   if (radio_started_ || !link_.begin()) return false;
   radio_started_ = true;
   auto station = std::make_unique<TerminalStation>(
-      store_, link_, static_cast<TerminalEvents&>(*this), link_.first(),
-      link_.count(), check_interval_ms_);
+      store_, link_, static_cast<TerminalEvents&>(*this), check_interval_ms_);
   if (!station->begin()) return false;
   if (IsTimerWake()) {
     const int64_t elapsed = WallUs() - memory_.sleep_start_us;
     if (elapsed >= 0) {
-      station->resumeChecks(NowMs(), elapsed / 1000, memory_.schedule);
+      station->resumeChecks(elapsed / 1000, memory_.schedule);
     }
   }
   memory_.schedule = {};
@@ -208,7 +207,7 @@ bool PairableDevice::publishState(const State& reading,
   done_ = std::move(done);
   const uint64_t now = NowMs();
   const bool pending = station_->endpoint()->status() == Status::Pending;
-  queued_ = station_->publishState(now, reading, check, budget_ms);
+  queued_ = station_->publishState(reading, check, budget_ms);
   checked_ = !pending && station_->endpoint()->status() == Status::Pending;
   report_deadline_ = now + budget_ms + 100;
   wake();

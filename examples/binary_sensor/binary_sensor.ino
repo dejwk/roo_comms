@@ -36,8 +36,7 @@ void setup() {
       store.load(StorageSource::CurrentInstallation) != Read::Ok) {
     return;
   }
-  device = std::make_unique<TerminalStation>(
-      store, radio_link, events, radio_link.first(), radio_link.count());
+  device = std::make_unique<TerminalStation>(store, radio_link, events);
   if (!device->begin()) device.reset();
 }
 
@@ -52,7 +51,7 @@ void loop() {
   State state;
   if (!device->pairing() && device->endpoint() != nullptr &&
       reports.sample(now, digitalRead(kInput) == LOW, state)) {
-    device->publishState(now, state);
+    device->publishState(state);
   }
   delay(5);
 }

@@ -17,10 +17,15 @@ struct Air {
 };
 struct TestLink : Link {
   using Link::received;
+  uint64_t time = 0;
+  uint64_t now() const override { return time; }
+  uint8_t first() const override { return 1; }
+  uint8_t count() const override { return 3; }
   uint64_t due = UINT64_MAX;
   void setTimer(uint64_t deadline) override { due = deadline; }
 
   void advance(uint64_t now) {
+    time = now;
     if (due > now) return;
     due = UINT64_MAX;
     timerExpired(now);
@@ -83,7 +88,7 @@ TEST(Station, ForwardingRequiresRepeaterStation) {
             roo_pb::Status::kOk);
   entry.descriptor_size = size;
   ASSERT_TRUE(store.install(entry));
-  TerminalStation device(store, link, events, 1, 3);
+  TerminalStation device(store, link, events);
   ASSERT_TRUE(device.begin());
   Member other{};
   other.id[0] = 5;
@@ -107,12 +112,13 @@ TEST(Station, DiscoveryDeadlines) {
   std::deque<Air> bus;
   TestLink link(2, bus);
   Events events;
-  TerminalStation device(store, link, events, 1, 3);
+  TerminalStation device(store, link, events);
   ASSERT_TRUE(device.begin());
   EXPECT_EQ(link.due, UINT64_MAX);
   Descriptor role;
   role.mutable_sensor()->set_temperature_probe_count(1);
-  ASSERT_TRUE(device.openDevice(1, role, "0000000042", 10));
+  link.time = 1;
+  ASSERT_TRUE(device.openPairing(role, "0000000042", 10));
   EXPECT_TRUE(events.pairing);
   EXPECT_EQ(link.due, 101u);
   link.advance(link.due);
@@ -135,9 +141,9 @@ TEST(Station, ExactApproval) {
   std::deque<Air> bus;
   TestLink link(1, bus);
   Events events;
-  HubStation hub(registry, link, events, 1, 3);
+  HubStation hub(registry, link, events);
   ASSERT_TRUE(hub.begin());
-  ASSERT_TRUE(hub.openHub(0));
+  ASSERT_TRUE(hub.openPairing());
   Address sender{2};
   Commission d{Step::Discover, sender, {}};
   d.size = 4;
@@ -157,13 +163,16 @@ TEST(Station, ExactApproval) {
   d.fields[1] = kPower;
   offer();
   EXPECT_EQ(events.candidates, 2);
-  EXPECT_FALSE(hub.approve(12, sender, old, "000001", 6));
+  link.time = 12;
+  EXPECT_FALSE(hub.approve(sender, old, "000001", 6));
   d.fields[0] = 4;
   offer();
-  EXPECT_FALSE(hub.approve(12, sender, events.selection, "000001", 6));
+  link.time = 12;
+  EXPECT_FALSE(hub.approve(sender, events.selection, "000001", 6));
   d.fields[0] = 6;
   offer();
-  ASSERT_TRUE(hub.approve(12, sender, events.selection, "000001", 6));
+  link.time = 12;
+  ASSERT_TRUE(hub.approve(sender, events.selection, "000001", 6));
   link.advance(12);
   ASSERT_FALSE(bus.empty());
   Packet invite = bus.back().packet;
@@ -176,7 +185,8 @@ TEST(Station, ExactApproval) {
   d.fields[1] = 0;
   offer();
   EXPECT_EQ(events.candidates, 3);
-  EXPECT_FALSE(hub.approve(13, sender, events.selection, "000001", 6));
+  link.time = 13;
+  EXPECT_FALSE(hub.approve(sender, events.selection, "000001", 6));
 }
 
 // Verifies the firmware entry points from a full channel sweep through
@@ -191,14 +201,15 @@ TEST(Station, CommissionAndRecover) {
   std::deque<Air> bus;
   TestLink hl(1, bus), dl(2, bus);
   Events he, de;
-  HubStation hub(hr, hl, he, 1, 3);
-  TerminalStation dev(dr, dl, de, 1, 3, 12500);
+  HubStation hub(hr, hl, he);
+  TerminalStation dev(dr, dl, de, 12500);
   ASSERT_TRUE(hub.begin());
   ASSERT_TRUE(dev.begin());
   Descriptor role;
   role.mutable_sensor()->set_temperature_probe_count(1);
-  ASSERT_TRUE(hub.openHub(0));
-  ASSERT_TRUE(dev.openDevice(1, role, "0000000042", 10));
+  ASSERT_TRUE(hub.openPairing());
+  dl.time = 1;
+  ASSERT_TRUE(dev.openPairing(role, "0000000042", 10));
   bool dropped = false;
   auto drain = [&](uint64_t t) {
     while (!bus.empty()) {
@@ -221,7 +232,7 @@ TEST(Station, CommissionAndRecover) {
     drain(t);
     if (t == 31001) {
       ASSERT_EQ(he.candidates, 1);
-      ASSERT_TRUE(hub.approve(t, dl.mac, he.selection, "0000000042", 10));
+      ASSERT_TRUE(hub.approve(dl.mac, he.selection, "0000000042", 10));
     }
   }
   EXPECT_TRUE(dropped);
@@ -230,8 +241,10 @@ TEST(Station, CommissionAndRecover) {
   ASSERT_NE(dev.endpoint(), nullptr);
   State sample;
   sample.mutable_sensor()->add_probe_temperatures_celsius(20);
-  ASSERT_TRUE(dev.publishState(40000, sample));
-  ASSERT_TRUE(dev.publishState(40001, sample));
+  dl.time = 40000;
+  ASSERT_TRUE(dev.publishState(sample));
+  dl.time = 40001;
+  ASSERT_TRUE(dev.publishState(sample));
   drain(40002);
   EXPECT_EQ(he.samples, 2);
   EXPECT_EQ(dev.endpoint()->status(), Status::Recognized);
@@ -240,10 +253,11 @@ TEST(Station, CommissionAndRecover) {
   EXPECT_FALSE(dev.endpoint()->checkDue(52499));
   EXPECT_TRUE(dev.endpoint()->checkDue(52500));
   ASSERT_TRUE(hub.reset());
-  ASSERT_TRUE(dev.probe(52500));
+  dl.time = 52500;
+  ASSERT_TRUE(dev.probe());
   drain(52501);
   EXPECT_EQ(dev.endpoint()->status(), Status::PairingLost);
-  TerminalStation boot(dr, dl, de, 1, 3);
+  TerminalStation boot(dr, dl, de);
   ASSERT_TRUE(boot.begin());
   EXPECT_EQ(boot.endpoint()->status(), Status::PairingLost);
 }
@@ -260,14 +274,15 @@ TEST(Station, PacketLossAtEachCommissioningFlight) {
     std::deque<Air> bus;
     TestLink hl(1, bus), dl(2, bus);
     Events he, de;
-    HubStation hub(hr, hl, he, 1, 3);
-    TerminalStation dev(dr, dl, de, 1, 3);
+    HubStation hub(hr, hl, he);
+    TerminalStation dev(dr, dl, de);
     ASSERT_TRUE(hub.begin());
     ASSERT_TRUE(dev.begin());
     Descriptor role;
     role.mutable_sensor()->set_temperature_probe_count(1);
-    ASSERT_TRUE(hub.openHub(0));
-    ASSERT_TRUE(dev.openDevice(1, role, "0000000042", 10));
+    ASSERT_TRUE(hub.openPairing());
+    dl.time = 1;
+    ASSERT_TRUE(dev.openPairing(role, "0000000042", 10));
     bool lost = false, approved = false;
     // Advance only to requested deadlines, including immediate work after
     // approval. Bound the number of wakes to catch an overdue timer spinning.
@@ -296,7 +311,7 @@ TEST(Station, PacketLossAtEachCommissioningFlight) {
             .received(time, 0, a.source, a.dest, a.channel, a.packet);
       }
       if (he.candidates && !approved) {
-        ASSERT_TRUE(hub.approve(time, dl.mac, he.selection, "0000000042", 10));
+        ASSERT_TRUE(hub.approve(dl.mac, he.selection, "0000000042", 10));
         approved = true;
       }
       time = std::max(time, std::min(hl.due, dl.due));
@@ -323,19 +338,21 @@ TEST(Station, LostEnrollmentAcrossHubRestart) {
     auto boot = [&] {
       hub.reset();
       EXPECT_EQ(hr.load(StorageSource::CurrentInstallation), Read::Ok);
-      hub = std::make_unique<HubStation>(hr, hl, he, 1, 3);
+      hub = std::make_unique<HubStation>(hr, hl, he);
       EXPECT_TRUE(hub->begin());
     };
     boot();
-    TerminalStation device(dr, dl, de, 1, 3);
+    TerminalStation device(dr, dl, de);
     ASSERT_TRUE(device.begin());
     Descriptor role;
     role.mutable_sensor()->set_temperature_probe_count(1);
     bool dropped = false;
     for (unsigned round = 0; round < (clock ? 2u : 3u); ++round) {
       unsigned start = round * 40000 + 1;
-      ASSERT_TRUE(hub->openHub(start));
-      ASSERT_TRUE(device.openDevice(start, role, "0000000042", 10));
+      hl.time = start;
+      ASSERT_TRUE(hub->openPairing());
+      dl.time = start;
+      ASSERT_TRUE(device.openPairing(role, "0000000042", 10));
       bool approved = false;
       for (unsigned t = start; t < start + 22000; t += 100) {
         dl.advance(t);
@@ -356,8 +373,8 @@ TEST(Station, LostEnrollmentAcrossHubRestart) {
                           a.channel, a.packet);
         }
         if (!approved && he.candidates == int(round + 1)) {
-          ASSERT_TRUE(hub->approve(t, dl.mac, he.selection, "0000000042", 10,
-                                   round > 0));
+          ASSERT_TRUE(
+              hub->approve(dl.mac, he.selection, "0000000042", 10, round > 0));
           approved = true;
         }
       }
@@ -404,9 +421,9 @@ TEST(Station, TerminalResetPreservesItsOnlyRepeater) {
     ASSERT_TRUE(hr.install(entry, false));
     ASSERT_TRUE((repeater ? rr : sr).install(entry));
   }
-  HubStation hub(hr, hl, he, 1, 3);
-  RepeaterStation relay(rr, rl, re, 1, 3);
-  TerminalStation sensor(sr, sl, se, 1, 3);
+  HubStation hub(hr, hl, he);
+  RepeaterStation relay(rr, rl, re);
+  TerminalStation sensor(sr, sl, se);
   ASSERT_TRUE(hub.begin());
   ASSERT_TRUE(relay.begin());
   ASSERT_TRUE(sensor.begin());
@@ -428,11 +445,13 @@ TEST(Station, TerminalResetPreservesItsOnlyRepeater) {
       }
     }
   };
-  ASSERT_TRUE(relay.probe(1));
+  rl.time = 1;
+  ASSERT_TRUE(relay.probe());
   advance(1);
   ASSERT_EQ(relay.endpoint()->status(), Status::Recognized);
   awake = true;
-  ASSERT_TRUE(sensor.probe(60000));
+  sl.time = 60000;
+  ASSERT_TRUE(sensor.probe());
   advance(60000);
   EXPECT_EQ(sensor.endpoint()->status(), Status::PairingLost);
 }
@@ -443,7 +462,7 @@ TEST(Station, UntrustedRestoreSuppressesAbsenceFromAnAlreadyRunningHub) {
   std::deque<Air> bus;
   TestLink link(1, bus);
   Events events;
-  HubStation hub(hr, link, events, 1, 3);
+  HubStation hub(hr, link, events);
   ASSERT_TRUE(hub.begin());
   Packet check;
   Member unknown{};
@@ -459,7 +478,8 @@ TEST(Station, UntrustedRestoreSuppressesAbsenceFromAnAlreadyRunningHub) {
   link.received(10000, 0, Address{2}, broadcast, 3, check);
   link.advance(10001);
   EXPECT_TRUE(bus.empty());
-  EXPECT_FALSE(hub.openHub(10002));
+  link.time = 10002;
+  EXPECT_FALSE(hub.openPairing());
 }
 }  // namespace
 }  // namespace radio

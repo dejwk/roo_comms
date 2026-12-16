@@ -28,14 +28,15 @@ class EspNowLink : public Link {
   /// Pops one packet with its physical metadata on the application task.
   bool receive(Received& packet);
   Address address() const override { return own_; }
+  uint64_t now() const override { return roo_time::Uptime::Now().inMillis(); }
   bool tune(uint8_t channel) override;
   bool send(const Address& target, const Packet& packet) override;
   /// True after all queued ESP-NOW transmissions have completed locally.
   bool idle();
   /// First legal Wi-Fi channel in the current country configuration.
-  uint8_t first() const { return first_; }
+  uint8_t first() const override { return first_; }
   /// Number of consecutive legal channels.
-  uint8_t count() const { return count_; }
+  uint8_t count() const override { return count_; }
 
  protected:
   /// Delivers a queued frame. Override for a trusted UTC source or a bench

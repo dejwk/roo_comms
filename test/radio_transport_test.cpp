@@ -77,9 +77,9 @@ TEST(SecureTransport, DispatchOnScheduler) {
   radio::Registry registry(storage);
   ASSERT_TRUE(registry.createHub(link.first()));
   {
-    radio::HubStation hub(registry, link, events, link.first(), link.count());
+    radio::HubStation hub(registry, link, events);
     ASSERT_TRUE(hub.begin());
-    ASSERT_TRUE(hub.openHub(roo_time::Uptime::Now().inMillis()));
+    ASSERT_TRUE(hub.openPairing());
     radio::Address sender{2};
     radio::Commission d{radio::Step::Discover, sender, {}};
     d.size = 4;

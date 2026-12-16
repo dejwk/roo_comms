@@ -46,8 +46,7 @@ void setup() {
     return;
   }
   descriptor.mutable_repeater();
-  device = std::make_unique<RepeaterStation>(
-      store, radio_link, events, radio_link.first(), radio_link.count());
+  device = std::make_unique<RepeaterStation>(store, radio_link, events);
   if (!device->begin()) {
     device.reset();
     return;
@@ -73,7 +72,7 @@ void loop() {
   static Status previous = Status::Idle;
   const Endpoint* endpoint = device->endpoint();
   if (!device->pairing() && endpoint != nullptr && endpoint->checkDue(now)) {
-    device->probe(now);
+    device->probe();
   }
   if (endpoint != nullptr && endpoint->status() != previous) {
     previous = endpoint->status();

@@ -45,7 +45,6 @@ class TerminalStation : public Station, private JournalStore, private Delivery {
   /// cadence for Check::IfDue and Endpoint::checkDue(). Zero allows only
   /// manual checks and automatic key maintenance.
   TerminalStation(PairingStore& store, Link& link, TerminalEvents& events,
-                  uint8_t first, uint8_t count,
                   uint32_t check_interval_ms = kDefaultCheckIntervalMs);
   ~TerminalStation() override;
 
@@ -57,23 +56,22 @@ class TerminalStation : public Station, private JournalStore, private Delivery {
 
   /// Begins discovery after a local button press. Supply the device's
   /// saved digits and common capability flags.
-  bool openDevice(uint64_t now, const Descriptor& descriptor,
-                  const char* digits, size_t length, uint8_t capabilities = 0);
+  bool openPairing(const Descriptor& descriptor, const char* digits,
+                   size_t length, uint8_t capabilities = 0);
 
   /// Publishes an enrolled device's fresh reading immediately.
-  bool publishState(uint64_t now, const State& data, Check check = Check::IfDue,
+  bool publishState(const State& data, Check check = Check::IfDue,
                     uint16_t budget_ms = 550);
 
   /// Persists an actuator target and sends fresh State.
-  bool setLocalOutputs(uint64_t now, uint32_t outputs,
-                       Check mode = Check::IfDue);
+  bool setLocalOutputs(uint32_t outputs, Check mode = Check::IfDue);
 
   /// Initiates a standalone membership check.
-  bool probe(uint64_t now, uint16_t budget_ms = 550);
+  bool probe(uint16_t budget_ms = 550);
 
   /// Consumes the retained checkpoint after a scheduled deep-sleep timer wake.
   /// Call once after begin(), before any radio traffic from this terminal.
-  void resumeChecks(uint64_t now, uint64_t asleep_ms, SleepSchedule& retained);
+  void resumeChecks(uint64_t asleep_ms, SleepSchedule& retained);
 
  protected:
   void onTimer(uint64_t now) override;

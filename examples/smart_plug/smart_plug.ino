@@ -49,8 +49,7 @@ void setup() {
       store.load(StorageSource::CurrentInstallation) != Read::Ok) {
     return;
   }
-  device = std::make_unique<TerminalStation>(
-      store, radio_link, events, radio_link.first(), radio_link.count());
+  device = std::make_unique<TerminalStation>(store, radio_link, events);
   if (!device->begin()) device.reset();
 }
 
@@ -73,9 +72,9 @@ void loop() {
       next = now;
     }
     if (key == 't') {
-      device->setLocalOutputs(now, events.on ? 0 : 1);
+      device->setLocalOutputs(events.on ? 0 : 1);
     } else if (now >= next) {
-      device->publishState(now, {});
+      device->publishState({});
       next = now + 60000;
     }
   }

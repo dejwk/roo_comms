@@ -15,6 +15,15 @@ class Link {
   /// Returns the active station MAC.
   virtual Address address() const = 0;
 
+  /// Monotonic milliseconds in the same time base as the alarm.
+  virtual uint64_t now() const = 0;
+
+  /// First permitted channel in the current country configuration.
+  virtual uint8_t first() const = 0;
+
+  /// Number of consecutive permitted channels.
+  virtual uint8_t count() const = 0;
+
   /// Selects one locally permitted channel.
   virtual bool tune(uint8_t channel) = 0;
 
@@ -68,7 +77,7 @@ class Station {
   virtual uint64_t deadline() const = 0;
   virtual void onTimer(uint64_t now) = 0;
 
-  Station(Link& link, uint8_t first, uint8_t count);
+  explicit Station(Link& link) : link_(link) {}
 
   struct Attempt : EnrollmentStore {
     static void Describe(Pairing& entry, const Commission& discovery,
@@ -91,8 +100,6 @@ class Station {
   virtual void data(uint64_t now, uint64_t utc, const Packet& packet) = 0;
 
   Link& link_;
-  uint8_t first_;
-  uint8_t count_;
   Address own_{};
   uint64_t window_ = 0;
 };

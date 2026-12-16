@@ -44,22 +44,22 @@ For low-level applications, choose a role from `roo_comms::radio`. The abstract 
 
 Only a `RepeaterStation` enrolled with a repeater descriptor forwards broadcasts. A hub owns admission, approval, report delivery and command tracking.
 
-Construct `EspNowLink` with a `roo_scheduler::SchedulingService`, call `link.begin()`, then `station.begin()`. Dispatch the scheduler with `scheduler.run()`. ESP-NOW receive and transmit callbacks queue work on that task. Each station arms its own one-shot alarm for discovery, retries, timeouts and forwarding. Terminal applications can handle `pairingChanged`, `statusChanged` and `transmitDrained` on `TerminalEvents`. For trusted UTC, override `EspNowLink::onFrame` and supply UTC milliseconds to `received`. UTC lets a restarted hub recover a lost final enrollment reply within its original expiry. The device and hub use monotonic deadlines during a boot. Keep a single station and storage owner per radio and NVS namespace.
+Construct `EspNowLink` with a `roo_scheduler::SchedulingService`, call `link.begin()`, then `station.begin()`. Dispatch the scheduler with `scheduler.run()`. ESP-NOW receive and transmit callbacks queue work on that task. Each station arms its own one-shot alarm for discovery, retries, timeouts and forwarding. Terminal applications can handle `pairingChanged`, `statusChanged` and `transmitDrained` on `TerminalEvents`. For trusted UTC, override `EspNowLink::onFrame` and supply UTC milliseconds to `received`. UTC lets a restarted hub recover a lost final enrollment reply within its original expiry. The link supplies the monotonic clock and legal channel range. Call `hub.openPairing()` on the hub or `terminal.openPairing(descriptor, digits, length)` on the device. Keep a single station and storage owner per radio and NVS namespace.
 
 ```cpp
 // Enroll with one independent temperature probe.
 roo_comms::radio::State reading;
 reading.mutable_sensor()->add_probe_temperatures_celsius(temperature);
-station.publishState(now_ms, reading);  // Checks on the first reporting wake and every five minutes by default.
+station.publishState(reading);  // Checks on the first reporting wake and every five minutes by default.
 ```
 
-The optional `TerminalStation` constructor argument sets the local check interval in milliseconds. For a one-minute cadence, pass `60000` after the channel count. Zero disables routine checks. The optional `HubStation` arguments set the hub PIN minimum and rotation interval in days (default 90). Zero days disables calendar rotation. Counter maintenance and successor confirmation remain automatic. `Check::Now` and `probe()` explicitly request a receipt and restart the interval. Powered devices can call `endpoint->checkDue(now_ms)` after servicing the station to decide when to probe. A changed interval takes effect on the first eligible report after wake.
+The optional `TerminalStation` constructor argument sets the local check interval in milliseconds. For a one-minute cadence, pass `60000` after the events object. Zero disables routine checks. The optional `HubOptions` argument to `HubStation` sets the hub PIN minimum and rotation interval in days (default 90). Zero days disables calendar rotation. Counter maintenance and successor confirmation remain automatic. `Check::Now` and `probe()` explicitly request a receipt and restart the interval. Powered devices can call `endpoint->checkDue(now_ms)` after servicing the station to decide when to probe. A changed interval takes effect on the first eligible report after wake.
 
 A later reading can go out immediately while the previous check is pending. Read `station.endpoint()->status()` after enrollment. `Recognized` means the hub received the checked frame under the current pairing. `Unconfirmed` means the deadline expired. Only a verified `PairingLost` disables the terminal’s enrolled traffic. The optional final argument to `publishState`, `probe` and `command` sets the wake budget in milliseconds. Use `Check::None` for transmit-only samples.
 
 The [sleeping sensor example](examples/sleeping_sensor/sleeping_sensor.ino) sends a synthetic temperature, waits for local ESP-NOW transmit completion and enters timer-driven deep sleep between notifications.
 
-For deep sleep, retain `endpoint->sleepSchedule(now_ms)` in RTC memory immediately before sleeping. Only after an ESP32 deep-sleep reset with the expected timer wake, call `station.resumeChecks(now_ms, actual_sleep_ms, retained)` after `begin()`. The call consumes the RTC checkpoint and resumes the unused shared sender reservation. Discard RTC state on every other reset. Cold boots start a new check schedule. Protect the NVS recovery and pairing records as device secrets. Restoring old counter images or copying active credentials to another board requires new enrollment. Use `HubStation::reset()` for an intentional terminal reset that preserves the signing identity and enrolled repeaters. Keep the two roo_prefs payload collections and their authoritative head collection private. A raw full-flash restore requires a fresh identity and new enrollment.
+For deep sleep, retain `endpoint->sleepSchedule(now_ms)` in RTC memory immediately before sleeping. Only after an ESP32 deep-sleep reset with the expected timer wake, call `station.resumeChecks(actual_sleep_ms, retained)` after `begin()`. The call consumes the RTC checkpoint and resumes the unused shared sender reservation. Discard RTC state on every other reset. Cold boots start a new check schedule. Protect the NVS recovery and pairing records as device secrets. Restoring old counter images or copying active credentials to another board requires new enrollment. Use `HubStation::reset()` for an intentional terminal reset that preserves the signing identity and enrolled repeaters. Keep the two roo_prefs payload collections and their authoritative head collection private. A raw full-flash restore requires a fresh identity and new enrollment.
 
 Applications using the earlier `roo_comms::Hub`, `roo_comms::PairableDevice` or raw `WriteRelay` helpers still select the unauthenticated protocol. Migrate both endpoints to the secure radio classes and enroll them with their pairing keys. The secure station accepts only its versioned radio frames.
 
@@ -106,7 +106,7 @@ submessages instead of nanopb fields and union discriminators:
 roo::comms::Command message;
 message.mutable_relay()->set_mask(1);
 message.mutable_relay()->set_outputs(1);
-station.command(now_ms, relay_mac, message);
+station.command(relay_mac, message);
 ```
 
 Read oneof selection with `contents_case()` and the generated `ContentsCase`

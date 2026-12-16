@@ -29,7 +29,7 @@ struct HubStation::Peer : JournalStore, Delivery {
         mac(entry.device),
         pairing(entry.credentials.member.id),
         endpoint(true, entry.credentials, role, j, *this, *this, 0,
-                 station.rotation_days_) {}
+                 station.options_.rotation_days) {}
   bool save(const Journal& j) override { return registry.save(pairing, j); }
   void deliver(uint32_t id, const Snapshot& s) override {
     events.state(mac, id, s.has_ack ? &s.ack_id : nullptr, s.power, s.state);
@@ -78,13 +78,8 @@ struct HubStation::Candidate {
 };
 
 HubStation::HubStation(Registry& registry, Link& link, HubEvents& events,
-                       uint8_t first, uint8_t count, uint8_t minimum_pin,
-                       uint32_t rotation_days)
-    : Station(link, first, count),
-      registry_(registry),
-      events_(events),
-      minimum_pin_(minimum_pin),
-      rotation_days_(rotation_days) {}
+                       HubOptions options)
+    : Station(link), registry_(registry), events_(events), options_(options) {}
 
 HubStation::~HubStation() = default;
 
@@ -135,8 +130,10 @@ void HubStation::cancel() {
   update();
 }
 
-bool HubStation::openHub(uint64_t now) {
-  if (!registry_.ready() || minimum_pin_ < 4 || minimum_pin_ > 10) {
+bool HubStation::openPairing() {
+  const uint64_t now = link_.now();
+  if (!registry_.ready() || options_.minimum_pin < 4 ||
+      options_.minimum_pin > 10) {
     return false;
   }
   cancel();
@@ -145,9 +142,9 @@ bool HubStation::openHub(uint64_t now) {
   return true;
 }
 
-bool HubStation::approve(uint64_t now, const Address& mac,
-                         const Selection& displayed, const char* digits,
-                         size_t length, bool replace) {
+bool HubStation::approve(const Address& mac, const Selection& displayed,
+                         const char* digits, size_t length, bool replace) {
+  const uint64_t now = link_.now();
   if (now >= window_ || !registry_.ready() ||
       (registry_.device(mac) != nullptr && !replace)) {
     return false;
@@ -165,7 +162,7 @@ bool HubStation::approve(uint64_t now, const Address& mac,
   }
   Commission d;
   if (!Decode(chosen->request, d) || d.fields[0] != length ||
-      length < minimum_pin_) {
+      length < options_.minimum_pin) {
     return false;
   }
   auto current = SelectionOf(d);
@@ -219,7 +216,7 @@ void HubStation::commission(uint64_t now, uint64_t utc, const Address& from,
   }
   if (now >= window_) return;
   if (m.device != from || channel != registry_.identity().channel) return;
-  if (m.step == Step::Discover && m.fields[0] < minimum_pin_) {
+  if (m.step == Step::Discover && m.fields[0] < options_.minimum_pin) {
     if (dest == own_) {
       for (auto& c : candidates_) {
         if (c->mac == from && c->attempt == nullptr) {
@@ -352,8 +349,9 @@ void HubStation::onTimer(uint64_t now) {
   }
 }
 
-uint32_t HubStation::command(uint64_t now, const Address& device,
-                             const Command& msg, uint16_t budget_ms) {
+uint32_t HubStation::command(const Address& device, const Command& msg,
+                             uint16_t budget_ms) {
+  const uint64_t now = link_.now();
   auto* p = lookup(device);
   Packet out;
   if (!registry_.ready() || p == nullptr) return 0;
