@@ -11,14 +11,6 @@
 namespace roo_comms {
 namespace {
 
-radio::Blobs& DefaultStorage() {
-  static radio::PreferenceBlobs primary("roo-v1-device");
-  static radio::PreferenceBlobs alternate("roo-v1-device-b");
-  static radio::PreferenceBlobs heads("roo-v1-device-h");
-  static radio::WitnessedBlobs storage(primary, alternate, heads);
-  return storage;
-}
-
 uint64_t NowMs() { return roo_time::Uptime::Now().inMillis(); }
 
 // This clock continues across deep sleep.
@@ -35,7 +27,7 @@ PairableDevice::PairableDevice(roo_scheduler::SchedulingService& scheduler,
                                StateSignaler* signaler, radio::Blobs* storage)
     : memory_(memory),
       signaler_(signaler),
-      storage_(storage == nullptr ? DefaultStorage() : *storage),
+      storage_(storage == nullptr ? radio::DefaultDeviceStorage() : *storage),
       store_(storage_),
       link_(scheduler),
       work_(scheduler, [this] { service(); }),

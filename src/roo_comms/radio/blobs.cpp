@@ -79,5 +79,13 @@ void WitnessedBlobs::erase(const char* key) {
   banks_[1]->erase(key);
 }
 
+Blobs& DefaultDeviceStorage() {
+  static PreferenceBlobs primary("roo-v1-device");
+  static PreferenceBlobs alternate("roo-v1-device-b");
+  static PreferenceBlobs heads("roo-v1-device-h");
+  static WitnessedBlobs storage(primary, alternate, heads);
+  return storage;
+}
+
 }  // namespace radio
 }  // namespace roo_comms

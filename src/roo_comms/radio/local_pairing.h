@@ -44,6 +44,7 @@ class LocalPairing {
             uint8_t flags = 0);
   bool holding() const { return button_.holding(); }
   bool armWake();
+  void recoverKey(bool pressed);
   void show(const Address& mac);
   bool down() const;
   roo_scheduler::SchedulingService& scheduler_;

@@ -96,7 +96,11 @@ void LocalPairing::begin(Blobs& storage) {
     Serial.println("Pairing key unavailable.");
     return;
   }
-  if (!power) return;
+  if (power) recoverKey(pressed);
+}
+
+// Keep the power-on recovery gesture distinct from ordinary pairing.
+void LocalPairing::recoverKey(bool pressed) {
 #if defined(CONFIG_IDF_TARGET_ESP32)
   if (gpio_ == 0) {
     Serial.println("Tap BOOT within two seconds for local key recovery.");
@@ -108,7 +112,7 @@ void LocalPairing::begin(Blobs& storage) {
         break;
       }
       if (action == Press::Tap) {
-        show(mac);
+        show(mac_);
         break;
       }
       delay(5);
@@ -120,14 +124,14 @@ void LocalPairing::begin(Blobs& storage) {
   while (Now() < 15000) {
 #if defined(ARDUINO_USB_CDC_ON_BOOT) && ARDUINO_USB_CDC_ON_BOOT
     if (Serial) {
-      show(mac);
+      show(mac_);
       return;
     }
 #else
     if (Serial.available() > 0) {
       int c = Serial.read();
       if (c == '\r' || c == '\n') {
-        show(mac);
+        show(mac_);
         return;
       }
     }

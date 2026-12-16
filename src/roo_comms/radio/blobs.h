@@ -56,5 +56,10 @@ class WitnessedBlobs final : public Blobs {
   Blobs* banks_[2];
   Blobs& heads_;
 };
+
+/// Returns the current installation's default witnessed terminal storage.
+/// Use it for exactly one terminal or repeater per board.
+Blobs& DefaultDeviceStorage();
+
 }  // namespace radio
 }  // namespace roo_comms

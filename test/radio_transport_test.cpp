@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "radio_test_blobs.h"
+#include "roo_comms.h"
 #include "roo_comms/internal/esp_now_transport.h"
 #include "roo_comms/radio/esp_now_link.h"
 #include "roo_comms/radio/hub_station.h"
@@ -12,6 +13,27 @@
 
 namespace roo_comms {
 namespace {
+
+// Verifies the public repeater starts with empty storage, owns the radio
+// exclusively and releases it on destruction.
+TEST(SecureTransport, RepeaterStartup) {
+  roo_scheduler::SchedulingService scheduler;
+  radio::testing::MemoryBlobs storage;
+  DeviceEvents events;
+  digitalWrite(5, HIGH);
+  radio::EspNowLink second(scheduler);
+  {
+    Repeater repeater(scheduler, 5, events, &storage);
+    ASSERT_TRUE(repeater.begin());
+    scheduler.executeEligibleTasks();
+    Address mac{};
+    ASSERT_EQ(esp_wifi_get_mac(WIFI_IF_STA, mac.data()), ESP_OK);
+    EXPECT_EQ(repeater.address(), mac);
+    EXPECT_FALSE(second.begin());
+    EXPECT_TRUE(repeater.forget());
+  }
+  EXPECT_TRUE(second.begin());
+}
 
 struct RecordingLink : radio::EspNowLink {
   using EspNowLink::EspNowLink;
