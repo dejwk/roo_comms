@@ -2,9 +2,12 @@
 
 #include <algorithm>
 #include <cstddef>
+
 namespace roo_comms {
 namespace radio {
+
 namespace {
+
 constexpr uint32_t kRenew = 0xc0000000;
 constexpr uint32_t kReserve = 0xffff0000;
 constexpr uint64_t kDay = 86400000;
@@ -41,6 +44,7 @@ uint64_t RetryAt(uint64_t start, uint8_t attempts) {
   if (attempts == 2) return start + 340;
   return UINT64_MAX;
 }
+
 }  // namespace
 
 Endpoint::Endpoint(bool hub, const Credentials& c, const Descriptor& d,
@@ -808,5 +812,6 @@ bool AbsenceResponder::answer(uint64_t now, const Network& n,
   *slot = {d, now, true};
   return true;
 }
+
 }  // namespace radio
 }  // namespace roo_comms

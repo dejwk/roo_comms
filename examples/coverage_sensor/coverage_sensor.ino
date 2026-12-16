@@ -17,6 +17,7 @@
 using namespace roo_comms;
 using namespace roo_comms::radio;
 namespace {
+
 #ifndef ROO_TESTING
 RTC_DATA_ATTR
 #endif

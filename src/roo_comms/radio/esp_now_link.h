@@ -15,6 +15,7 @@ namespace radio {
 /// the link, and the link must outlive the station.
 class EspNowLink : public Link {
  public:
+  /// Binds the radio callbacks and alarms to @p scheduler.
   explicit EspNowLink(roo_scheduler::Scheduler& scheduler);
   ~EspNowLink() override;
 
@@ -23,12 +24,25 @@ class EspNowLink : public Link {
   /// Use the same @p mode on all participants.
   bool begin(Mode mode = kLongRangeMode);
 
+  /// Returns the local station MAC after startup.
   Address address() const override { return own_; }
+
+  /// Returns milliseconds since boot.
   uint64_t now() const override;
+
+  /// Returns the lowest permitted channel.
   uint8_t first() const override { return first_; }
+
+  /// Returns the number of consecutive permitted channels.
   uint8_t count() const override { return count_; }
+
+  /// Selects a permitted channel. Rejects channels outside the local range.
   bool tune(uint8_t channel) override;
+
+  /// Enqueues a packet for @p target and returns immediately.
   bool send(const Address& target, const Packet& packet) override;
+
+  /// Waits for local completion for at most @p timeout_ms milliseconds.
   bool sendAndWait(const Address& target, const Packet& packet,
                    uint16_t timeout_ms) override;
 

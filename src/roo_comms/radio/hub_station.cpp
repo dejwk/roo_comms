@@ -4,6 +4,7 @@
 
 namespace roo_comms {
 namespace radio {
+
 namespace {
 
 PairingSelection SelectionOf(const Commission& d, const Registry& registry) {

@@ -91,8 +91,8 @@ TEST(SecureTransport, PeerLifetime) {
   EXPECT_EQ(esp_now_del_peer(raw), ESP_OK);
 }
 
-// The host radio delivers a successful broadcast callback inline. A queued
-// receive must remain untouched until the scheduler runs.
+// Verifies an inline transmit callback leaves incoming frames queued until
+// the scheduler runs.
 TEST(SecureTransport, LocalCompletionWithoutSchedulerDispatch) {
   roo_scheduler::SchedulingService scheduler;
   RecordingLink link(scheduler);
@@ -111,9 +111,8 @@ TEST(SecureTransport, LocalCompletionWithoutSchedulerDispatch) {
   EXPECT_EQ(link.frames.size(), 1u);
 }
 
-// A missing callback must bound both the initial send and a later attempt to
-// reserve the same destination. Its eventual callback cannot satisfy a new
-// synchronous write. Async sends can still share the peer.
+// Verifies a late callback cannot satisfy a new synchronous send. Async
+// sends can still share the peer.
 TEST(SecureTransport, TimeoutAndLateCompletion) {
   roo_scheduler::SchedulingService scheduler;
   radio::EspNowLink link(scheduler);
@@ -138,7 +137,7 @@ TEST(SecureTransport, TimeoutAndLateCompletion) {
   EXPECT_FALSE(esp_now_is_peer_exist(dest.data()));
 }
 
-// The SDK callback itself, including its failure flag, wakes the caller.
+// Verifies that a negative SDK callback wakes the waiting sender.
 TEST(SecureTransport, DelayedSendStatus) {
   radio::EspNowTransport transport;
   const auto addr = roo_io::MacAddress::Broadcast();
@@ -158,8 +157,7 @@ TEST(SecureTransport, DelayedSendStatus) {
   }
 }
 
-// A stopped radio cannot deliver the missing callback. The sender must
-// wake, report failure and leave the restarted transport alone.
+// Verifies shutdown wakes the sender without consuming a later completion.
 TEST(SecureTransport, ShutdownWakesWriter) {
   radio::EspNowTransport transport;
   const auto addr = roo_io::MacAddress::Broadcast();
@@ -312,5 +310,6 @@ TEST(SecureTransport, BoundedQueuePreservesPhysicalMetadata) {
   }
   EXPECT_EQ(scheduler.getNearestExecutionTime(), roo_time::Uptime::Max());
 }
+
 }  // namespace
 }  // namespace roo_comms

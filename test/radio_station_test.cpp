@@ -6,15 +6,19 @@
 #include "radio_test_blobs.h"
 #include "roo_comms/radio/hub_station.h"
 #include "roo_comms/radio/repeater_station.h"
+
 namespace roo_comms {
 namespace radio {
+
 namespace {
+
 struct Air {
   Address source;
   Address dest;
   uint8_t channel;
   Packet packet;
 };
+
 struct TestLink : Link {
   using Link::received;
   uint64_t time = 0;
@@ -45,6 +49,7 @@ struct TestLink : Link {
     return true;
   }
 };
+
 struct Events : HubEvents, DeviceEvents {
   RadioStatus status = RadioStatus::Idle;
   void statusChanged(RadioStatus current) override { status = current; }
@@ -67,6 +72,7 @@ struct Events : HubEvents, DeviceEvents {
   void enrolled(const Address&) override { ++pairs; }
   void state(const Address&, uint32_t, const Snapshot&) override { ++samples; }
 };
+
 // Verifies an ordinary terminal never forwards other members' traffic, even
 // if the previous firmware on this board was a repeater.
 TEST(Station, ForwardingRequiresRepeaterStation) {
@@ -140,8 +146,8 @@ TEST(Station, PeriodicProbes) {
   EXPECT_GT(link.due, 5001u);
 }
 
-// A local reset stops pending discovery, membership checks and repeater
-// forwarding. Only a durable removal should emit an unpaired event.
+// Verifies local removal stops discovery, probes and forwarding. Only a
+// durable removal can emit an unpaired event.
 TEST(Station, ForgetCancelsAllLocalWork) {
   for (bool fail : {false, true}) {
     SCOPED_TRACE(fail);
@@ -339,14 +345,17 @@ TEST(Station, ExactApproval) {
 // enrollment, loss recovery, fresh reports, authoritative reset and persistence
 // of pairing loss. Both clocks start unsynchronized.
 TEST(Station, CommissionAndRecover) {
-  testing::MemoryBlobs hb, db;
+  testing::MemoryBlobs hb;
+  testing::MemoryBlobs db;
   Registry hr(hb);
   PairingStore dr(db);
   ASSERT_TRUE(hr.createHub(3));
   ASSERT_EQ(dr.load(StorageSource::CurrentInstallation), Read::Ok);
   std::deque<Air> bus;
-  TestLink hl(1, bus), dl(2, bus);
-  Events he, de;
+  TestLink hl(1, bus);
+  TestLink dl(2, bus);
+  Events he;
+  Events de;
   HubStation hub(hr, hl, he);
   TerminalStation dev(dr, dl, de, TerminalOptions{12500});
   ASSERT_TRUE(hub.begin());
@@ -367,9 +376,10 @@ TEST(Station, CommissionAndRecover) {
         dropped = true;
         continue;
       }
-      if (a.channel == (from_hub ? dl : hl).channel)
+      if (a.channel == (from_hub ? dl : hl).channel) {
         (from_hub ? dl : hl)
             .received(t, 0, a.source, a.dest, a.channel, a.packet);
+      }
     }
   };
   for (unsigned t = 1; t <= 37000; t += 100) {
@@ -409,19 +419,23 @@ TEST(Station, CommissionAndRecover) {
   ASSERT_TRUE(boot.begin());
   EXPECT_EQ(boot.endpoint()->status(), RadioStatus::PairingLost);
 }
-// Drop each direct commissioning flight once, separately, including the
-// broadcast discovery and its ready response. Use a single approval per run.
+
+// Verifies recovery with one approval when any single commissioning packet
+// is lost, including discovery and its ready response.
 TEST(Station, PacketLossAtEachCommissioningFlight) {
   for (unsigned loss = 0; loss < 8; ++loss) {
     SCOPED_TRACE(loss);
-    testing::MemoryBlobs hb, db;
+    testing::MemoryBlobs hb;
+    testing::MemoryBlobs db;
     Registry hr(hb);
     PairingStore dr(db);
     ASSERT_TRUE(hr.createHub(3));
     ASSERT_EQ(dr.load(StorageSource::CurrentInstallation), Read::Ok);
     std::deque<Air> bus;
-    TestLink hl(1, bus), dl(2, bus);
-    Events he, de;
+    TestLink hl(1, bus);
+    TestLink dl(2, bus);
+    Events he;
+    Events de;
     HubStation hub(hr, hl, he);
     TerminalStation dev(dr, dl, de);
     ASSERT_TRUE(hub.begin());
@@ -431,7 +445,8 @@ TEST(Station, PacketLossAtEachCommissioningFlight) {
     ASSERT_TRUE(hub.openPairing());
     dl.time = 1;
     ASSERT_TRUE(dev.openPairing(role, "0000000042", 10));
-    bool lost = false, approved = false;
+    bool lost = false;
+    bool approved = false;
     // Advance only to requested deadlines, including immediate work after
     // approval. Bound the number of wakes to catch an overdue timer spinning.
     uint64_t time = 1;
@@ -470,18 +485,22 @@ TEST(Station, PacketLossAtEachCommissioningFlight) {
     EXPECT_EQ(de.pairs, 1);
   }
 }
-// Power fails after the hub commits a replacement but before the terminal
-// sees Enroll. Only an independently current clock can revive that receipt.
+
+// Verifies only a trusted clock can recover a lost enrollment response
+// after the hub commits a replacement and restarts.
 TEST(Station, LostEnrollmentAcrossHubRestart) {
   for (bool clock : {false, true}) {
-    testing::MemoryBlobs hb, db;
+    testing::MemoryBlobs hb;
+    testing::MemoryBlobs db;
     Registry hr(hb);
     PairingStore dr(db);
     ASSERT_TRUE(hr.createHub(3));
     ASSERT_EQ(dr.load(StorageSource::CurrentInstallation), Read::Ok);
     std::deque<Air> bus;
-    TestLink hl(1, bus), dl(2, bus);
-    Events he, de;
+    TestLink hl(1, bus);
+    TestLink dl(2, bus);
+    Events he;
+    Events de;
     std::unique_ptr<HubStation> hub;
     auto boot = [&] {
       hub.reset();
@@ -515,10 +534,11 @@ TEST(Station, LostEnrollmentAcrossHubRestart) {
             boot();
             continue;
           }
-          if (a.channel == (from_hub ? dl : hl).channel)
+          if (a.channel == (from_hub ? dl : hl).channel) {
             (from_hub ? dl : hl)
                 .received(t, clock ? 1000000 + t : 0, a.source, a.dest,
                           a.channel, a.packet);
+          }
         }
         if (!approved && he.candidates == int(round + 1)) {
           ASSERT_TRUE(hub->approve(he.selection, "0000000042", 10, round > 0));
@@ -535,9 +555,12 @@ TEST(Station, LostEnrollmentAcrossHubRestart) {
     EXPECT_TRUE(dropped);
   }
 }
-// The sleeping sensor has no direct route to the hub in either direction.
+
+// Verifies reset preserves the only route between the sensor and its hub.
 TEST(Station, TerminalResetPreservesItsOnlyRepeater) {
-  testing::MemoryBlobs hb, rb, sb;
+  testing::MemoryBlobs hb;
+  testing::MemoryBlobs rb;
+  testing::MemoryBlobs sb;
   Registry hr(hb);
   PairingStore rr(rb);
   PairingStore sr(sb);
@@ -545,8 +568,12 @@ TEST(Station, TerminalResetPreservesItsOnlyRepeater) {
   ASSERT_EQ(rr.load(StorageSource::CurrentInstallation), Read::Ok);
   ASSERT_EQ(sr.load(StorageSource::CurrentInstallation), Read::Ok);
   std::deque<Air> bus;
-  TestLink hl(1, bus), rl(2, bus), sl(3, bus);
-  Events he, re, se;
+  TestLink hl(1, bus);
+  TestLink rl(2, bus);
+  TestLink sl(3, bus);
+  Events he;
+  Events re;
+  Events se;
   for (bool repeater : {true, false}) {
     Entry entry{};
     entry.device = repeater ? rl.mac : sl.mac;
@@ -557,10 +584,11 @@ TEST(Station, TerminalResetPreservesItsOnlyRepeater) {
     ASSERT_TRUE(
         crypto::PublicKey(hr.identity().seed, entry.credentials.signing_key));
     Descriptor role;
-    if (repeater)
+    if (repeater) {
       role.mutable_repeater();
-    else
+    } else {
       role.mutable_sensor()->set_temperature_probe_count(1);
+    }
     size_t size;
     ASSERT_EQ(roo_pb::Serialize(role, entry.descriptor.data(), 64, size),
               roo_pb::Status::kOk);
@@ -602,6 +630,7 @@ TEST(Station, TerminalResetPreservesItsOnlyRepeater) {
   advance(60000);
   EXPECT_EQ(sensor.endpoint()->status(), RadioStatus::PairingLost);
 }
+
 // Verifies removing another device preserves an outstanding relay command,
 // its alarm and the active admission window.
 TEST(Station, RemoveOnePeer) {
@@ -701,6 +730,7 @@ TEST(Station, UntrustedRestoreSuppressesAbsenceFromAnAlreadyRunningHub) {
   link.time = 10002;
   EXPECT_FALSE(hub.openPairing());
 }
+
 }  // namespace
 }  // namespace radio
 }  // namespace roo_comms

@@ -6,6 +6,7 @@
 
 namespace roo_comms {
 namespace radio {
+
 namespace detail {
 
 // V1 stores a pairing followed by a fixed-size recovery receipt. Local

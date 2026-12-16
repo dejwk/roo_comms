@@ -8,7 +8,9 @@
 
 namespace roo_comms {
 namespace radio {
+
 namespace {
+
 static_assert(std::is_trivially_copyable<Entry>::value &&
                   sizeof(Entry) == detail::kEntrySize,
               "Preserve the v1 catalog layout");
@@ -19,6 +21,7 @@ bool Matches(const Identity& identity, const Entry& entry) {
          entry.credentials.network.forwarding == identity.network.forwarding &&
          entry.channel == identity.channel;
 }
+
 }  // namespace
 
 const Entry* Registry::find(const Bytes<8>& id) const {
@@ -209,5 +212,6 @@ bool Registry::recover(const Address& from, const Packet& proof, uint64_t utc,
   std::copy(e->final.begin(), e->final.end(), final.bytes.begin());
   return true;
 }
+
 }  // namespace radio
 }  // namespace roo_comms

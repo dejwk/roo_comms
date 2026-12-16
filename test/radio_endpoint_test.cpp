@@ -5,9 +5,12 @@
 
 #include "roo_comms/internal/endpoint.h"
 #include "roo_comms/internal/forwarding_queue.h"
+
 namespace roo_comms {
 namespace radio {
+
 namespace {
+
 bool Logical(const Credentials& c, const Packet& p, Header& h) {
   Body body;
   return Open(c.network, c.member, p, nullptr, h, body);
@@ -31,6 +34,7 @@ struct Memory : JournalStore, Delivery {
     return true;
   }
 };
+
 // Verifies newer readings leave the checked sample pending and signed absence
 // requires a live match.
 TEST(Endpoint, ReportsAcrossReset) {
@@ -39,11 +43,17 @@ TEST(Endpoint, ReportsAcrossReset) {
   ASSERT_TRUE(crypto::PublicKey(seed, c.signing_key));
   Descriptor role;
   role.mutable_sensor()->set_temperature_probe_count(1);
-  Memory a, b;
-  Endpoint terminal(false, c, role, a.j, a, a), hub(true, c, role, b.j, b, b);
+  Memory a;
+  Memory b;
+  Endpoint terminal(false, c, role, a.j, a, a);
+  Endpoint hub(true, c, role, b.j, b, b);
   State sample;
   sample.mutable_sensor()->add_probe_temperatures_celsius(5);
-  Packet checked, fresh, ack, unused, nack;
+  Packet checked;
+  Packet fresh;
+  Packet ack;
+  Packet unused;
+  Packet nack;
   ASSERT_TRUE(terminal.publishState(1, sample, Check::IfDue, checked));
   EXPECT_EQ(terminal.nextPoll(), 551u);
   ASSERT_TRUE(hub.receive(2, checked, ack));
@@ -63,19 +73,24 @@ TEST(Endpoint, ReportsAcrossReset) {
   Endpoint reboot(false, c, role, a.j, a, a);
   EXPECT_FALSE(reboot.publishState(1, sample, Check::None, unused));
 }
+
 // Verifies a delayed check never republishes an older reading.
 TEST(Endpoint, CheckedReadingCanArriveAfterNewerTelemetry) {
   Credentials c{};
   Descriptor d;
   d.mutable_sensor()->set_temperature_probe_count(1);
-  Memory terminal_store, hub_store;
+  Memory terminal_store;
+  Memory hub_store;
   terminal_store.j.reserved = 80;
   Endpoint device(false, c, d, terminal_store.j, terminal_store,
                   terminal_store);
   Endpoint hub(true, c, d, hub_store.j, hub_store, hub_store);
   State reading;
   reading.mutable_sensor()->add_probe_temperatures_celsius(81);
-  Packet checked, newer, reply, unused;
+  Packet checked;
+  Packet newer;
+  Packet reply;
+  Packet unused;
   ASSERT_TRUE(device.publishState(0, reading, Check::Now, checked));
   *reading.mutable_sensor()->mutable_probe_temperatures_celsius(0) = 82;
   ASSERT_TRUE(device.publishState(1, reading, Check::None, newer));
@@ -88,21 +103,28 @@ TEST(Endpoint, CheckedReadingCanArriveAfterNewerTelemetry) {
   device.receive(5, reply, unused);
   EXPECT_EQ(device.status(), RadioStatus::Recognized);
 }
+
 // Verifies lost replies, retained request digests, restart reservation and
 // atomic actuator state.
 TEST(Endpoint, RelayAndLoss) {
   Credentials c;
   Descriptor d;
   d.mutable_relay()->set_port_count(2);
-  Memory a, b;
-  Endpoint hub(true, c, d, a.j, a, a), relay(false, c, d, b.j, b, b);
+  Memory a;
+  Memory b;
+  Endpoint hub(true, c, d, a.j, a, a);
+  Endpoint relay(false, c, d, b.j, b, b);
   ASSERT_TRUE(relay.restoreOutputs());
   ASSERT_EQ(b.writes, 1);
   b.writes = 0;
   Command cmd;
   cmd.mutable_relay()->set_mask(1);
   cmd.mutable_relay()->set_outputs(1);
-  Packet first, retry, late, ack, none;
+  Packet first;
+  Packet retry;
+  Packet late;
+  Packet ack;
+  Packet none;
   ASSERT_TRUE(hub.command(0, cmd, first));
   EXPECT_EQ(hub.nextPoll(), 160u);
   ASSERT_TRUE(relay.receive(1, first, late));
@@ -120,7 +142,8 @@ TEST(Endpoint, RelayAndLoss) {
   EXPECT_EQ(a.samples, 2);
   Endpoint restarted(true, c, d, a.j, a, a);
   ASSERT_TRUE(restarted.command(0, cmd, retry));
-  Header before, after;
+  Header before;
+  Header after;
   ASSERT_TRUE(Logical(c, first, before));
   ASSERT_TRUE(Logical(c, retry, after));
   EXPECT_GT(after.sequence, before.sequence);
@@ -131,6 +154,7 @@ TEST(Endpoint, RelayAndLoss) {
   EXPECT_EQ(relay.status(), RadioStatus::LocalError);
   EXPECT_EQ(b.writes, 1);
 }
+
 // Verifies a probe can run entirely from deadlines, including its timeout.
 TEST(Endpoint, ProbeDeadlines) {
   Credentials c;
@@ -167,6 +191,7 @@ TEST(Endpoint, ShortWakeBudget) {
   EXPECT_EQ(terminal.nextPoll(), UINT64_MAX);
   EXPECT_EQ(terminal.status(), RadioStatus::Unconfirmed);
 }
+
 // Verifies 1,000 checked reports per topology with independent repeater chains
 // on the return leg.
 TEST(Endpoint, FourCoverageProfiles) {
@@ -183,17 +208,21 @@ TEST(Endpoint, FourCoverageProfiles) {
   reading->set_bmp280_temperature_celsius(22);
   reading->set_bmp280_pressure_pa(100000);
   for (int hops = 0; hops <= 3; ++hops) {
-    Memory a, b;
+    Memory a;
+    Memory b;
     Endpoint terminal(false, c, sensor, a.j, a, a),
         hub(true, c, sensor, b.j, b, b);
-    std::vector<std::unique_ptr<ForwardingQueue>> forward, reverse;
+    std::vector<std::unique_ptr<ForwardingQueue>> forward;
+    std::vector<std::unique_ptr<ForwardingQueue>> reverse;
     for (int i = 0; i < hops; ++i) {
       forward.push_back(std::make_unique<ForwardingQueue>(c.network));
       reverse.push_back(std::make_unique<ForwardingQueue>(c.network));
     }
     for (int i = 0; i < 1000; ++i) {
       uint64_t time = 60000ULL * i;
-      Packet p, ack, unused;
+      Packet p;
+      Packet ack;
+      Packet unused;
       ASSERT_TRUE(terminal.publishState(time, msg, Check::Now, p));
       ASSERT_EQ(p.size, 68u);
       for (auto& relay : forward) {
@@ -214,6 +243,7 @@ TEST(Endpoint, FourCoverageProfiles) {
     EXPECT_EQ(b.samples, 1000);
   }
 }
+
 // Verifies declared sensor capabilities are enforced before transmitting.
 TEST(Endpoint, DescriptorPermissions) {
   Credentials c;
@@ -226,6 +256,7 @@ TEST(Endpoint, DescriptorPermissions) {
   Packet p;
   EXPECT_FALSE(terminal.publishState(1, msg, Check::None, p));
 }
+
 // Verifies an explicitly configured one-minute check across a timer wake.
 TEST(Endpoint, CustomCadenceAcrossSleep) {
   Credentials c{};
@@ -320,6 +351,7 @@ TEST(Endpoint, ScheduledWakesConsumeOneReservationAndColdBootSkipsTheTail) {
   EXPECT_EQ(h.sequence, 513u);
   EXPECT_TRUE(h.check);
 }
+
 }  // namespace
 }  // namespace radio
 }  // namespace roo_comms

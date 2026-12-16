@@ -12,7 +12,9 @@
 
 namespace roo_comms {
 namespace radio {
+
 namespace {
+
 uint64_t Now() { return roo_time::Uptime::Now().inMillis(); }
 }  // namespace
 
@@ -195,5 +197,6 @@ bool LocalPairing::armWake() {
   return false;
 #endif
 }
+
 }  // namespace radio
 }  // namespace roo_comms

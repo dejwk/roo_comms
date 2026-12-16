@@ -1,18 +1,28 @@
 #include <gtest/gtest.h>
 
 #include "roo_comms/internal/forwarding_queue.h"
+
 namespace roo_comms {
 namespace radio {
+
 namespace {
+
 // Verifies three serial hops, diamond duplicate suppression and a lower-hop
 // copy improving reach.
 TEST(ForwardingQueue, BranchAndChain) {
   Network n{};
   Member m{};
-  Packet p, a, b, c, unused;
+  Packet p;
+  Packet a;
+  Packet b;
+  Packet c;
+  Packet unused;
   Header h{Kind::MembershipProbe, 0, 1, false, m.id, 7};
   ASSERT_TRUE(Seal(n, m, h, nullptr, 0, nullptr, p));
-  ForwardingQueue left(n), right(n), shed(n), door(n);
+  ForwardingQueue left(n);
+  ForwardingQueue right(n);
+  ForwardingQueue shed(n);
+  ForwardingQueue door(n);
   ASSERT_TRUE(left.receive(0, p));
   EXPECT_GE(left.nextPoll(), 3u);
   EXPECT_LE(left.nextPoll(), 15u);
@@ -36,12 +46,14 @@ TEST(ForwardingQueue, BranchAndChain) {
   EXPECT_FALSE(next.receive(90, p));
   EXPECT_FALSE(next.poll(100, unused));
 }
+
 // Verifies cache expiry, queue and rolling transmit limits.
 TEST(ForwardingQueue, Budgets) {
   Network n{};
   Member m{};
   ForwardingQueue r(n);
-  Packet p, out;
+  Packet p;
+  Packet out;
   uint32_t seq = 0;
   for (int batch = 0; batch < 5; ++batch) {
     for (int i = 0; i < 9; ++i) {
@@ -56,6 +68,7 @@ TEST(ForwardingQueue, Budgets) {
   ASSERT_TRUE(r.receive(2100, p));
   EXPECT_TRUE(r.poll(2115, out));
 }
+
 }  // namespace
 }  // namespace radio
 }  // namespace roo_comms

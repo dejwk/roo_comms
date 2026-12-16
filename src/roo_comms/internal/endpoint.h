@@ -1,11 +1,14 @@
 #pragma once
+
 #include <memory>
 #include <optional>
 
 #include "roo_comms/internal/codec.h"
 #include "roo_comms/internal/enrollment.h"
+
 namespace roo_comms {
 namespace radio {
+
 /// Replay and application state stored atomically for one pairing.
 struct Journal {
   Bytes<32> root{};
@@ -171,8 +174,9 @@ class Endpoint {
 
   /// True while the terminal owes an immediate probe or awaits its receipt.
   bool probePending(uint64_t now) const {
-    if (status_ == RadioStatus::Pending)
+    if (status_ == RadioStatus::Pending) {
       return pending_ == Kind::MembershipProbe;
+    }
     return maintenance() && nextPoll() <= now;
   }
 
@@ -209,6 +213,7 @@ class Endpoint {
                   uint64_t utc);
 
   bool persist(const Journal& next);
+
   struct Goal {
     uint64_t start = 0;
     uint32_t id = 0;
@@ -266,6 +271,7 @@ class Endpoint {
   uint64_t start_ = 0;
   uint16_t budget_ms_ = 550;
   uint8_t attempts_ = 0;
+
   struct Attempt {
     Bytes<16> digest{};
     uint32_t wire = 0;
@@ -274,6 +280,7 @@ class Endpoint {
   Attempt attempts_sent_[3]{};
   std::unique_ptr<Goal[]> goals_;
   size_t capacity_ = 0;
+
   struct ReplyHistory {
     uint32_t sequence = 0;
     uint64_t last[3]{};
@@ -299,5 +306,6 @@ class AbsenceResponder {
   };
   Recent recent_[8]{};
 };
+
 }  // namespace radio
 }  // namespace roo_comms

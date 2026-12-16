@@ -1,9 +1,12 @@
 #include <gtest/gtest.h>
 
 #include "roo_comms/internal/commissioning.h"
+
 namespace roo_comms {
 namespace radio {
+
 namespace {
+
 // Verifies every step length and rejects trailing, truncated and oversized
 // packets.
 TEST(Commissioning, Wire) {
@@ -80,6 +83,7 @@ TEST(Commissioning, CodeAndDiscovery) {
   EXPECT_TRUE(d.ambiguous());
   EXPECT_FALSE(d.selected(a, network, channel));
 }
+
 }  // namespace
 }  // namespace radio
 }  // namespace roo_comms

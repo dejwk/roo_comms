@@ -7,6 +7,7 @@
 
 namespace roo_comms {
 namespace radio {
+
 /// One enrollment. After installation the member root lives in its journal.
 struct Pairing {
   /// Decodes the stored descriptor and checks its advertised capabilities.

@@ -1,9 +1,11 @@
 #pragma once
+
 #include "roo_comms/internal/crypto.h"
 #include "roo_comms/messages.h"
 
 namespace roo_comms {
 namespace radio {
+
 using Body = Bytes<208>;
 
 /// Validates a complete descriptor and the independent Discover flags.

@@ -1,7 +1,10 @@
 #pragma once
+
 #include "roo_comms/internal/commissioning.h"
+
 namespace roo_comms {
 namespace radio {
+
 namespace detail {
 
 /// Fixed PBKDF2 iteration count shared by every v1 PIN profile and both peers.

@@ -1,5 +1,7 @@
 #pragma once
+
 #include "roo_comms/messages.h"
+
 namespace roo_comms {
 
 /// Tracks a binary condition on a monotonic millisecond clock. Use zero

@@ -1,9 +1,11 @@
 #pragma once
+
 #include "roo_comms/internal/forwarding_queue.h"
 #include "terminal_station.h"
 
 namespace roo_comms {
 namespace radio {
+
 /// A terminal that forwards eligible broadcasts only while enrolled as a
 /// repeater.
 class RepeaterStation final : public TerminalStation {

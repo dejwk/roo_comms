@@ -4,9 +4,12 @@
 #include <cstring>
 
 #include "roo_comms/internal/codec.h"
+
 namespace roo_comms {
 namespace radio {
+
 namespace {
+
 bool Length(Step step, const uint8_t* data, size_t n) {
   switch (step) {
     case Step::Ready:
@@ -29,6 +32,7 @@ bool Length(Step step, const uint8_t* data, size_t n) {
       return false;
   }
 }
+
 }  // namespace
 bool Encode(const Commission& m, Packet& p) {
   p.size = 0;
@@ -99,5 +103,6 @@ bool Discovery::selected(Address& hub, Bytes<8>& network,
   channel = channel_;
   return true;
 }
+
 }  // namespace radio
 }  // namespace roo_comms

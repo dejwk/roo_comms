@@ -33,9 +33,16 @@ class Blobs {
 /// Checked, immediately committed blob records in one roo_prefs collection.
 class PreferenceBlobs final : public Blobs {
  public:
+  /// Opens the private collection identified by @p name.
   explicit PreferenceBlobs(const char* name) : collection_(name) {}
+
+  /// Reads a committed value, distinguishing missing data from errors.
   Read read(const char* key, std::vector<uint8_t>& out) override;
+
+  /// Commits @p size bytes under @p key before returning success.
   bool put(const char* key, const void* data, size_t size) override;
+
+  /// Releases data for an inactive @p key.
   void erase(const char* key) override;
 
  private:
@@ -46,10 +53,18 @@ class PreferenceBlobs final : public Blobs {
 /// Keep heads on current in-place storage when restoring payload data.
 class WitnessedBlobs final : public Blobs {
  public:
+  /// Selects committed data in @p first and @p second using @p heads.
+  /// All three stores must remain distinct and outlive this adapter.
   WitnessedBlobs(Blobs& first, Blobs& second, Blobs& heads)
       : banks_{&first, &second}, heads_(heads) {}
+
+  /// Reads a committed value, distinguishing missing data from errors.
   Read read(const char* key, std::vector<uint8_t>& out) override;
+
+  /// Commits @p size bytes under @p key before returning success.
   bool put(const char* key, const void* data, size_t size) override;
+
+  /// Releases data for an inactive @p key.
   void erase(const char* key) override;
 
  private:

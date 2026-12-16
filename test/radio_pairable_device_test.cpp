@@ -9,6 +9,7 @@
 
 namespace roo_comms {
 namespace radio {
+
 namespace {
 
 struct Indicators : StateSignaler {

@@ -10,7 +10,9 @@
 
 namespace roo_comms {
 namespace radio {
+
 namespace crypto {
+
 namespace psa {
 namespace {
 

@@ -6,6 +6,7 @@
 #include "roo_comms/radio/terminal_station.h"
 
 namespace {
+
 using namespace roo_comms;
 using namespace roo_comms::radio;
 constexpr int kInput = 5;
@@ -57,6 +58,7 @@ void ARDUINO_ISR_ATTR InputChanged() {
   scheduler.scheduleNow(motion);
 #endif
 }
+
 }  // namespace
 
 void setup() {

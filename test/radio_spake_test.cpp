@@ -3,9 +3,12 @@
 #include <algorithm>
 
 #include "roo_comms/internal/spake.h"
+
 namespace roo_comms {
 namespace radio {
+
 namespace {
+
 template <size_t N>
 Bytes<N> Unhex(const char (&input)[N * 2 + 1]) {
   Bytes<N> out;
@@ -31,14 +34,16 @@ TEST(Spake, LeadingZeros) {
 
 // Verifies both roles against the first P-256 vector in RFC 9382 Appendix B.
 TEST(Spake, PublishedVector) {
-  detail::Scalars a, b;
+  detail::Scalars a;
+  detail::Scalars b;
   a.password = b.password = Unhex<32>(
       "2ee57912099d31560b3a44b1184b9b4866e904c49d12ac5042c97dca461b1a5f");
   a.ephemeral = Unhex<32>(
       "43dd0fd7215bdcb482879fca3220c6a968e66d70b1356cac18bb26c84a78d729");
   b.ephemeral = Unhex<32>(
       "dcb60106f276b02606d8ef0a328c02e4b629f84f89786af5befb0bc75b6e66be");
-  Bytes<65> pa, pb;
+  Bytes<65> pa;
+  Bytes<65> pb;
   ASSERT_TRUE(detail::Share(true, a, pa));
   ASSERT_TRUE(detail::Share(false, b, pb));
   EXPECT_EQ(
@@ -51,7 +56,8 @@ TEST(Spake, PublishedVector) {
       Unhex<65>(
           "0406557e482bd03097ad0cbaa5df82115460d951e3451962f1eaf4367a420676d098"
           "57ccbc522686c83d1852abfa8ed6e4a1155cf8f1543ceca528afb591a1e0b7"));
-  Address server, client;
+  Address server;
+  Address client;
   std::copy_n("server", 6, server.begin());
   std::copy_n("client", 6, client.begin());
   for (bool hub : {true, false}) {
@@ -68,6 +74,7 @@ TEST(Spake, PublishedVector) {
   detail::Proofs p;
   EXPECT_FALSE(detail::Confirm(true, a, server, client, pa, pb, nullptr, p));
 }
+
 }  // namespace
 }  // namespace radio
 }  // namespace roo_comms

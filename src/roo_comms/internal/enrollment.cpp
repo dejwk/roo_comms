@@ -2,9 +2,12 @@
 
 #include <algorithm>
 #include <cstring>
+
 namespace roo_comms {
 namespace radio {
+
 namespace {
+
 bool Same(const Packet& a, const Packet& b) {
   return a.size == b.size &&
          std::equal(a.bytes.begin(), a.bytes.begin() + a.size, b.bytes.begin());
@@ -25,6 +28,7 @@ void TransferCredentials(bool encode, Credentials& c, Bytes<104>& plain) {
   field(c.network.forwarding.data(), 32);
   field(c.signing_key.data(), 32);
 }
+
 }  // namespace
 void Enrollment::cancel() {
   active_ = false;
@@ -138,7 +142,8 @@ bool Enrollment::exchangeKeys(const Packet& request) {
     pos += p->size;
   }
   Bytes<32> context;
-  Bytes<65> pa, pb;
+  Bytes<65> pa;
+  Bytes<65> pb;
   std::copy_n(invite_.bytes.begin() + 59, 65, pa.begin());
   std::copy_n(request.bytes.begin() + 44, 65, pb.begin());
   constexpr char info[] = "roo_comms/v1/enroll";
@@ -196,11 +201,11 @@ void Enrollment::acceptEnrollment(const Commission& m, const Packet& wire,
   std::copy_n(m.fields.begin() + 120, 16, tag.begin());
   Bytes<104> plain;
   Bytes<12> iv{};
-  bool ok = crypto::Gcm(false, enroll_key_, iv, wire.bytes.data(), 44,
-                        m.fields.data() + 16, 104, plain.data(), tag);
+  const bool ok = crypto::Gcm(false, enroll_key_, iv, wire.bytes.data(), 44,
+                              m.fields.data() + 16, 104, plain.data(), tag);
   if (ok) {
     TransferCredentials(false, credentials_, plain);
-    ok = store.commit(credentials_, outgoing_, wire);
+    store.commit(credentials_, outgoing_, wire);
   }
   crypto::Wipe(plain.data(), 104);
   cancel();

@@ -3,8 +3,10 @@
 #include "roo_comms/config.h"
 #include "roo_comms/internal/frame.h"
 #include "roo_comms/messages.h"
+
 namespace roo_comms {
 namespace radio {
+
 /// Exact decimal digits, with the public profile equal to the byte count.
 struct Pin {
   Bytes<10> digits{};
@@ -62,5 +64,6 @@ class Discovery {
   uint8_t channel_ = 0;
   bool ambiguous_ = false;
 };
+
 }  // namespace radio
 }  // namespace roo_comms

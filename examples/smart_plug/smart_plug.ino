@@ -4,6 +4,7 @@
 #include "roo_prefs/retained_pref.h"
 
 namespace {
+
 using namespace roo_comms;
 constexpr int kIndicator = 2;
 roo_scheduler::SchedulingService scheduler;

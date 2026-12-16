@@ -4,6 +4,7 @@
 
 namespace roo_comms {
 namespace radio {
+
 struct TerminalStation::Join : Attempt {
   Join(TerminalStation& station, const Commission& discovery,
        const Address& hub, uint8_t channel)

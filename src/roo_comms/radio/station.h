@@ -1,8 +1,10 @@
 #pragma once
+
 #include "roo_comms/internal/endpoint.h"
 
 namespace roo_comms {
 namespace radio {
+
 class Station;
 struct Pairing;
 

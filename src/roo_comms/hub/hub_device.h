@@ -27,8 +27,7 @@ class HubDevice {
   virtual bool update(const PowerState& power, const State& sample,
                       roo_time::Uptime time) = 0;
 
-  /// Builds a command for a valid write. Read-only devices reject
-  /// writes.
+  /// Builds a command for a valid write. Read-only devices reject writes.
   virtual bool makeWrite(const roo_transceivers::ActuatorId& id, float value,
                          Command& command) const {
     return false;

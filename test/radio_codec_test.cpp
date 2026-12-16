@@ -4,9 +4,12 @@
 #include <cmath>
 
 #include "roo_comms/internal/codec.h"
+
 namespace roo_comms {
 namespace radio {
+
 namespace {
+
 // Verifies both directions against Google protobuf 7.37.0 including a
 // missing middle probe, all optional chip readings and the six-probe bound.
 TEST(RadioCodec, GoogleSensorFixture) {
@@ -128,6 +131,7 @@ TEST(RadioCodec, Extensions) {
   body[8] = 199;
   EXPECT_FALSE(DecodeState(p, body, 208, sample));
 }
+
 }  // namespace
 }  // namespace radio
 }  // namespace roo_comms

@@ -1,4 +1,5 @@
 #pragma once
+
 #include <memory>
 
 #include "pairing_store.h"
@@ -7,6 +8,7 @@
 
 namespace roo_comms {
 namespace radio {
+
 /// Membership check policy for a terminal or repeater.
 struct TerminalOptions {
   /// Zero disables routine checks. Explicit checks and key maintenance remain.

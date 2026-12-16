@@ -1,9 +1,12 @@
 #include <gtest/gtest.h>
 
 #include "roo_comms/internal/enrollment.h"
+
 namespace roo_comms {
 namespace radio {
+
 namespace {
+
 struct MemoryEnrollment : EnrollmentStore {
   int count = 0;
   Credentials credentials;
@@ -17,13 +20,17 @@ struct MemoryEnrollment : EnrollmentStore {
     return true;
   }
 };
+
 // Verifies approval survives keypad delay, lost messages reuse exact bytes, and
 // only matching cases install keys.
 TEST(Enrollment, LossAndConfirmation) {
   for (bool match : {true, false}) {
-    MemoryEnrollment hub_store, device_store;
-    Enrollment hub, device;
-    Address a{1}, b{2};
+    MemoryEnrollment hub_store;
+    MemoryEnrollment device_store;
+    Enrollment hub;
+    Enrollment device;
+    Address a{1};
+    Address b{2};
     Pin pin;
     ASSERT_TRUE(ParseCode("000042", 6, pin));
     Pin entered = pin;
@@ -32,7 +39,13 @@ TEST(Enrollment, LossAndConfirmation) {
     d.size = 4;
     d.fields[0] = 6;
     d.fields[2] = 0x22;
-    Packet discover, invite, request, proof, confirmation, final, again;
+    Packet discover;
+    Packet invite;
+    Packet request;
+    Packet proof;
+    Packet confirmation;
+    Packet final;
+    Packet again;
     ASSERT_TRUE(Encode(d, discover));
     Credentials c{};
     c.member.root[0] = 89;
@@ -63,6 +76,7 @@ TEST(Enrollment, LossAndConfirmation) {
     EXPECT_EQ(device_store.count, match ? 1 : 0);
   }
 }
+
 }  // namespace
 }  // namespace radio
 }  // namespace roo_comms

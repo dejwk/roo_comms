@@ -6,6 +6,7 @@
 
 namespace roo_comms {
 namespace radio {
+
 namespace {
 
 struct Sink : Delivery, JournalStore {
@@ -100,7 +101,9 @@ TEST(CommandGoals, CustomTelemetryAndOutputs) {
   } b;
   Endpoint hub(true, c, p, a.saved, a, a);
   Endpoint device(false, c, p, b.saved, b, b);
-  Packet request, response, unused;
+  Packet request;
+  Packet response;
+  Packet unused;
   Command cmd;
   auto* write = cmd.mutable_custom();
   write->set_mask(4);
@@ -257,6 +260,7 @@ TEST(CommandGoals, UnknownPower) {
   EXPECT_EQ(sink.deliveries, 0u);
   EXPECT_EQ(reboot.command(4, Relay(1, 1), packet), 0u);
 }
+
 }  // namespace
 }  // namespace radio
 }  // namespace roo_comms

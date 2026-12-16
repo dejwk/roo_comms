@@ -8,6 +8,7 @@
 
 using namespace roo_comms;
 namespace {
+
 roo_scheduler::SchedulingService scheduler;
 
 void CommandLine(char* line);

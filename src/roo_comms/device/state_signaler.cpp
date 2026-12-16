@@ -2,6 +2,7 @@
 
 namespace roo_comms {
 namespace {
+
 using roo_time::Millis;
 constexpr auto kRgbPeriod = Millis(400);
 constexpr int kRgbPulses = 3;

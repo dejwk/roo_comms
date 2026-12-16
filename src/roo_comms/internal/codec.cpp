@@ -5,7 +5,9 @@
 
 namespace roo_comms {
 namespace radio {
+
 namespace {
+
 constexpr auto kOk = roo_pb::Status::kOk;
 constexpr uint32_t kCustom =
     static_cast<uint32_t>(Descriptor::RoleCase::kCustom);
@@ -316,5 +318,6 @@ bool DecodeState(const Profile& p, const Body& body, size_t size,
   sample = parsed;
   return true;
 }
+
 }  // namespace radio
 }  // namespace roo_comms

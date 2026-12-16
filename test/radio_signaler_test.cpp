@@ -1,8 +1,10 @@
 #include <gtest/gtest.h>
 
 #include "roo_comms/device/state_signaler.h"
+
 namespace roo_comms {
 namespace {
+
 struct Pixel : roo_blink::RgbLed {
   void setColor(roo_blink::Color c) override { color = c; }
   roo_blink::Color color;
@@ -47,5 +49,6 @@ TEST(RadioSignaler, ReportOverridesPairing) {
   shared.turnOff();
   EXPECT_EQ(led.color.r(), 0);
 }
+
 }  // namespace
 }  // namespace roo_comms

@@ -4,7 +4,9 @@
 
 namespace roo_comms {
 namespace radio {
+
 namespace {
+
 struct Store : JournalStore, Delivery {
   Journal saved;
   bool writable = true;

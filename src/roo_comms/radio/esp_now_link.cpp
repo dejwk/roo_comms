@@ -9,6 +9,7 @@
 
 namespace roo_comms {
 namespace radio {
+
 namespace {
 
 std::atomic_flag radio_in_use = ATOMIC_FLAG_INIT;

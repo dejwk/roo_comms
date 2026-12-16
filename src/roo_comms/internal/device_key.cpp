@@ -1,9 +1,12 @@
 #include "roo_comms/internal/device_key.h"
 
 #include <algorithm>
+
 namespace roo_comms {
 namespace radio {
+
 namespace {
+
 constexpr char kRecord[] = "device-pin";
 constexpr size_t kPayload = 18;
 
@@ -77,6 +80,7 @@ bool Access(Blobs& store, const Address& device, PinCache& cache, Pin& pin,
   pin = {};
   return false;
 }
+
 }  // namespace
 
 bool LoadPin(Blobs& store, const Address& device, PinCache& cache, Pin& pin,
@@ -129,5 +133,6 @@ Press PairingButton::update(uint64_t now, bool down, bool pairing,
   consume();
   return action;
 }
+
 }  // namespace radio
 }  // namespace roo_comms

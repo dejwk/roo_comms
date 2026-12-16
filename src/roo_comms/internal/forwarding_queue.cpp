@@ -4,8 +4,10 @@
 
 #include "roo_comms/internal/frame_internal.h"
 #include "roo_comms/internal/spake.h"
+
 namespace roo_comms {
 namespace radio {
+
 bool ForwardingQueue::receive(uint64_t now, const Packet& p) {
   Header h;
   Bytes<16> digest;
@@ -72,5 +74,6 @@ bool ForwardingQueue::poll(uint64_t now, Packet& out) {
   }
   return false;
 }
+
 }  // namespace radio
 }  // namespace roo_comms

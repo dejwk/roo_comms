@@ -11,6 +11,7 @@
 
 using namespace roo_comms;
 namespace {
+
 PairableDevice::Memory memory{};
 constexpr int kOutput = 2;  // Example logic output for the first relay port.
 

@@ -11,6 +11,7 @@
 
 namespace roo_comms {
 namespace radio {
+
 namespace {
 
 namespace tx = roo_transceivers;

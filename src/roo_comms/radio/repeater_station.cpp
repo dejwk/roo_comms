@@ -4,6 +4,7 @@
 
 namespace roo_comms {
 namespace radio {
+
 void RepeaterStation::unbind() {
   repeater_.reset();
   TerminalStation::unbind();

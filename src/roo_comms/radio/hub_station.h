@@ -1,4 +1,5 @@
 #pragma once
+
 #include <memory>
 #include <vector>
 
@@ -8,6 +9,7 @@
 
 namespace roo_comms {
 namespace radio {
+
 /// Manages admission, commands and report delivery for a hub.
 class HubStation final : public Station {
  public:
@@ -17,7 +19,10 @@ class HubStation final : public Station {
              HubOptions options = {});
   ~HubStation() override;
 
+  /// Restores enrolled peers and selects the channel in the loaded registry.
   bool begin() override;
+
+  /// Closes admission and clears every pending selection and PIN.
   void cancel() override;
 
   /// Returns the endpoint for an enrolled MAC, or nullptr.

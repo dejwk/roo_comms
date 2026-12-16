@@ -19,7 +19,9 @@
 
 namespace roo_comms {
 namespace radio {
+
 namespace crypto {
+
 bool SampleMask(const Bytes<16>& key, const uint8_t* sample, Bytes<16>& mask) {
 #if defined(ESP_PLATFORM) && !defined(ROO_TESTING)
 #if MBEDTLS_VERSION_MAJOR >= 4
@@ -212,6 +214,7 @@ bool Derive(const uint8_t* secret, size_t secret_size, const uint8_t* salt,
   Wipe(prk.data(), prk.size());
   return ok;
 }
+
 }  // namespace crypto
 }  // namespace radio
 }  // namespace roo_comms

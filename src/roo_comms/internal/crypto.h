@@ -1,4 +1,5 @@
 #pragma once
+
 #include <stddef.h>
 #include <stdint.h>
 
@@ -6,9 +7,11 @@
 
 namespace roo_comms {
 namespace radio {
+
 template <size_t N>
 using Bytes = std::array<uint8_t, N>;
 namespace crypto {
+
 /// Hashes a bounded protocol transcript.
 bool Hash(const uint8_t* input, size_t size, Bytes<32>& digest);
 

@@ -7,6 +7,7 @@
 
 namespace roo_comms {
 namespace radio {
+
 namespace {
 
 // Verifies one unpadded AES block against the host frame implementation.

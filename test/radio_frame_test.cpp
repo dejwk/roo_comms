@@ -4,9 +4,12 @@
 #include <string>
 
 #include "roo_comms/internal/frame.h"
+
 namespace roo_comms {
 namespace radio {
+
 namespace {
+
 std::string Hex(const Packet& p) {
   constexpr char digits[] = "0123456789abcdef";
   std::string result;
@@ -16,6 +19,7 @@ std::string Hex(const Packet& p) {
   }
   return result;
 }
+
 // Verifies the independently specified probe, rotation offer and both tags.
 TEST(RadioFrame, WireFixtures) {
   Network n;
@@ -115,6 +119,7 @@ TEST(RadioFrame, BoundsAndIntegrity) {
     }
   }
 }
+
 }  // namespace
 }  // namespace radio
 }  // namespace roo_comms

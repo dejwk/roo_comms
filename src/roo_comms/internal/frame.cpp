@@ -7,7 +7,9 @@
 
 namespace roo_comms {
 namespace radio {
+
 namespace {
+
 constexpr size_t kHeader = 16;
 constexpr size_t kOuter = 8;
 constexpr char kAead[] = "roo_comms/v1/aead";
@@ -122,6 +124,7 @@ void AbsenceInput(const Network& n, const Packet& p, const Bytes<16>& req,
   Transcript(n, p, kHeader, true, out.data() + sizeof(kUnknown) - 1);
   std::copy(req.begin(), req.end(), out.end() - 16);
 }
+
 }  // namespace
 bool Inspect(const Network& n, const Packet& p, Header& h) {
   Bytes<32> tag;
@@ -277,5 +280,6 @@ bool VerifyAbsence(const Network& n, const Bytes<32>& pub, const Packet& p,
   std::copy_n(p.bytes.begin() + kHeader, 64, sig.begin());
   return crypto::Verify(pub, input.data(), input.size(), sig);
 }
+
 }  // namespace radio
 }  // namespace roo_comms

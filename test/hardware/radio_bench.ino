@@ -13,6 +13,7 @@
 using namespace roo_comms;
 using namespace roo_comms::radio;
 namespace {
+
 roo_scheduler::SchedulingService scheduler;
 bool via = false;
 uint64_t utc = 1;
@@ -236,6 +237,7 @@ bool RunCommand(char* cmd, uint64_t now) {
   }
   return false;
 }
+
 }  // namespace
 void setup() {
   Serial.begin(115200);

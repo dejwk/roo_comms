@@ -1,7 +1,10 @@
 #pragma once
+
 #include "roo_comms/internal/spake.h"
+
 namespace roo_comms {
 namespace radio {
+
 /// Credentials installed as one record after mutual confirmation.
 struct Credentials {
   Network network{};
@@ -26,6 +29,7 @@ class EnrollmentStore {
 class Enrollment {
  public:
   ~Enrollment() { cancel(); }
+  /// Starts inactive until select() or approve() supplies a transaction.
   Enrollment() = default;
   Enrollment(const Enrollment&) = delete;
   Enrollment& operator=(const Enrollment&) = delete;
@@ -103,5 +107,6 @@ class Enrollment {
   Packet previous_;
   Packet outgoing_;
 };
+
 }  // namespace radio
 }  // namespace roo_comms

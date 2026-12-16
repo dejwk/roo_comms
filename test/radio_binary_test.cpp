@@ -4,7 +4,9 @@
 
 namespace roo_comms {
 namespace radio {
+
 namespace {
+
 // Verifies explicit false, contact edges, recovery and combined triggers.
 TEST(BinaryReports, Level) {
   BinaryReports contact;
@@ -30,6 +32,7 @@ TEST(BinaryReports, Retrigger) {
   EXPECT_TRUE(motion.sample(4041, false, state));
   EXPECT_FALSE(state.binary_sensor().active());
 }
+
 }  // namespace
 }  // namespace radio
 }  // namespace roo_comms

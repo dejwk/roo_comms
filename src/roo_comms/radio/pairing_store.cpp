@@ -82,5 +82,6 @@ bool PairingStore::save(const Bytes<8>& id, const Journal& state) {
   journal_ = state;
   return true;
 }
+
 }  // namespace radio
 }  // namespace roo_comms

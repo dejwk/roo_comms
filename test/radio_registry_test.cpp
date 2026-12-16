@@ -5,9 +5,12 @@
 
 #include "radio_test_blobs.h"
 #include "roo_comms/radio/registry.h"
+
 namespace roo_comms {
 namespace radio {
+
 namespace {
+
 using testing::MemoryBlobs;
 // Verifies transactional replacement, restart recovery, explicit reset, and
 // silence on a damaged registry.
@@ -27,7 +30,8 @@ TEST(Registry, RebootAndAtomicReplacement) {
   ASSERT_EQ(roo_pb::Serialize(role, e.descriptor.data(), 64, encoded),
             roo_pb::Status::kOk);
   e.descriptor_size = encoded;
-  Packet proof, final;
+  Packet proof;
+  Packet final;
   Commission p{Step::DeviceProof, e.device, {}};
   p.size = 48;
   ASSERT_TRUE(Encode(p, proof));
@@ -68,12 +72,17 @@ TEST(Registry, RebootAndAtomicReplacement) {
   EXPECT_FALSE(boot.ready());
   EXPECT_FALSE(boot.createHub(3));
 }
+
+// Verifies older valid payloads cannot replace the current registry.
 TEST(Registry, WellFormedRollbackFailsClosed) {
-  MemoryBlobs first, second, heads;
+  MemoryBlobs first;
+  MemoryBlobs second;
+  MemoryBlobs heads;
   WitnessedBlobs records(first, second, heads);
   Registry hub(records);
   ASSERT_TRUE(hub.createHub(3));
-  auto initial_first = first.values, initial_second = second.values;
+  auto initial_first = first.values;
+  auto initial_second = second.values;
   auto initial_heads = heads.values;
   Entry e{};
   e.channel = 3;
@@ -86,14 +95,16 @@ TEST(Registry, WellFormedRollbackFailsClosed) {
             roo_pb::Status::kOk);
   e.descriptor_size = size;
   ASSERT_TRUE(hub.install(e, false));
-  auto enrolled_first = first.values, enrolled_second = second.values;
+  auto enrolled_first = first.values;
+  auto enrolled_second = second.values;
   Journal j;
   j.initialized = 1;
   j.reserved = 256;
   ASSERT_TRUE(hub.save(e.credentials.member.id, j));
   j.reserved = 512;
   ASSERT_TRUE(hub.save(e.credentials.member.id, j));
-  auto current_first = first.values, current_second = second.values;
+  auto current_first = first.values;
+  auto current_second = second.values;
   first.values = enrolled_first;
   second.values = enrolled_second;
   EXPECT_EQ(hub.load(StorageSource::CurrentInstallation), Read::Error);
@@ -117,8 +128,12 @@ TEST(Registry, WellFormedRollbackFailsClosed) {
   EXPECT_EQ(hub.load(StorageSource::RestoredOrUnknown), Read::Error);
   EXPECT_FALSE(hub.ready());
 }
+
+// Verifies a failed head commit preserves the last durable reservation.
 TEST(Registry, FailedHeadCommitKeepsPreviousNonceReservation) {
-  MemoryBlobs first, second, heads;
+  MemoryBlobs first;
+  MemoryBlobs second;
+  MemoryBlobs heads;
   WitnessedBlobs records(first, second, heads);
   const uint8_t prior[] = {7}, proposed[] = {9};
   ASSERT_TRUE(records.put("journal", prior, sizeof(prior)));
@@ -132,9 +147,13 @@ TEST(Registry, FailedHeadCommitKeepsPreviousNonceReservation) {
   ASSERT_EQ(records.read("journal", v), Read::Ok);
   EXPECT_EQ(v, std::vector<uint8_t>{9});
 }
+
+// Verifies a new registry instance can reopen committed roo_prefs data.
 TEST(Registry, ReopensDurableRooPrefsRecordsOnEmulatedEsp32) {
   ASSERT_EQ(nvs_flash_init(), ESP_OK);
-  PreferenceBlobs a("v1-test-a"), b("v1-test-b"), h("v1-test-head");
+  PreferenceBlobs a("v1-test-a");
+  PreferenceBlobs b("v1-test-b");
+  PreferenceBlobs h("v1-test-head");
   WitnessedBlobs records(a, b, h);
   Registry hub(records);
   ASSERT_TRUE(hub.createHub(3));
@@ -148,6 +167,7 @@ TEST(Registry, ReopensDurableRooPrefsRecordsOnEmulatedEsp32) {
   EXPECT_EQ(restarted.load(StorageSource::CurrentInstallation), Read::Error);
   EXPECT_FALSE(restarted.ready());
 }
+
 }  // namespace
 }  // namespace radio
 }  // namespace roo_comms

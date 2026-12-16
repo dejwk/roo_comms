@@ -1,4 +1,5 @@
 #pragma once
+
 #include <functional>
 
 #include "roo_comms/internal/device_key.h"

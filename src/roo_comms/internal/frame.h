@@ -1,8 +1,10 @@
 #pragma once
+
 #include "roo_comms/internal/crypto.h"
 
 namespace roo_comms {
 namespace radio {
+
 /// Enrolled frame kinds, excluding the authenticated flags.
 enum class Kind : uint8_t {
   Command = 1,
@@ -88,6 +90,7 @@ class MemberCipher {
                    const Bytes<16>*, Header&, Bytes<208>&);
   bool openVerified(const Packet& frame, Header& verified,
                     const Bytes<16>* request, Bytes<208>& plaintext);
+
   struct Keys {
     Bytes<16> traffic;
     Bytes<16> protection;
@@ -97,6 +100,7 @@ class MemberCipher {
     crypto::Wipe(keys_, sizeof(keys_));
     cached_ = 0;
   }
+
   const Network& network_;
   const Member& member_;
   Keys keys_[4]{};

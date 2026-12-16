@@ -6,6 +6,7 @@
 
 namespace roo_comms {
 namespace radio {
+
 namespace detail {
 
 // A simultaneous button wake must discard the retained sender checkpoint.

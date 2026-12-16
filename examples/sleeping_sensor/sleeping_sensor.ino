@@ -20,6 +20,7 @@
 using namespace roo_comms;
 
 namespace {
+
 struct SleepState {
   PairableDevice::Memory device;
   int64_t due_us = 0;
@@ -79,6 +80,7 @@ void OnState(DeviceState state) {
       },
       Check::IfDue, ROO_CHECK_BUDGET_MS);
 }
+
 }  // namespace
 
 void setup() {

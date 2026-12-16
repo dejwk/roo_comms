@@ -6,6 +6,7 @@
 
 namespace roo_comms {
 namespace radio {
+
 void Link::received(uint64_t now, uint64_t utc, const Address& source,
                     const Address& dest, uint8_t channel,
                     const Packet& packet) {

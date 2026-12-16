@@ -8,8 +8,11 @@
 
 namespace roo_comms {
 namespace radio {
+
 namespace detail {
+
 namespace {
+
 static_assert(std::is_trivially_copyable<Pairing>::value &&
                   sizeof(Pairing) == 192 &&
                   offsetof(Pairing, descriptor) == 14 &&
@@ -90,6 +93,7 @@ void EraseJournals(Blobs& blobs, const Address& device) {
     blobs.erase(JournalKey(device, bank).data());
   }
 }
+
 }  // namespace detail
 }  // namespace radio
 }  // namespace roo_comms

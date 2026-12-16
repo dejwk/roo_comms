@@ -77,7 +77,7 @@ class EspNowTransport {
     };
     Outbox() : status(kDone), count(0) {}
 
-    Outbox(Status status) : status(status), count(1) {}
+    explicit Outbox(Status status) : status(status), count(1) {}
 
     Status status;
     // Count of pending requests.

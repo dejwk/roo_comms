@@ -4,7 +4,9 @@
 
 namespace roo_comms {
 namespace radio {
+
 namespace crypto {
+
 namespace psa {
 
 /// Encrypts the sequence protection sample with one AES-128 block.

@@ -4,6 +4,7 @@
 
 namespace roo_comms {
 namespace radio {
+
 namespace {
 
 // Verifies that a button wake invalidates a coincident timer checkpoint.

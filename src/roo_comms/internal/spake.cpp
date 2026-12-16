@@ -18,8 +18,11 @@
 #endif
 namespace roo_comms {
 namespace radio {
+
 namespace detail {
+
 namespace {
+
 template <typename T, void (*Init)(T*), void (*Free)(T*)>
 struct Object {
   T v;
@@ -108,6 +111,7 @@ bool Multiply(bool hub, const Scalars& s, const Bytes<65>* peer,
                                         out.data(), 65) == 0 &&
          size == 65;
 }
+
 }  // namespace
 bool Random(uint8_t* out, size_t n) {
 #if defined(ESP_PLATFORM) && !defined(ROO_TESTING)
@@ -214,6 +218,7 @@ bool Confirm(bool hub, const Scalars& s, const Address& hub_mac,
   crypto::Wipe(transcript.data(), pos);
   return ok;
 }
+
 }  // namespace detail
 }  // namespace radio
 }  // namespace roo_comms

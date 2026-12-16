@@ -1,16 +1,21 @@
 #pragma once
+
 #include "roo_comms/internal/frame.h"
+
 namespace roo_comms {
 namespace radio {
+
 /// Bounded, opportunistic forwarding queue. Drive receive and poll on the same
 /// task.
 class ForwardingQueue {
  public:
   /// Creates a repeater with only its enrolled network forwarding credentials.
   explicit ForwardingQueue(const Network& network) : network_(network) {}
+
   /// Queues an eligible attempt, or improves the pending copy with a shorter
   /// path.
   bool receive(uint64_t now, const Packet& packet);
+
   /// Emits one due broadcast. Poll until false to drain ready transmissions.
   bool poll(uint64_t now, Packet& out);
 
@@ -40,5 +45,6 @@ class ForwardingQueue {
   size_t next_ = 0;
   size_t used_ = 0;
 };
+
 }  // namespace radio
 }  // namespace roo_comms

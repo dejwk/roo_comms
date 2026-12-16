@@ -8,7 +8,9 @@
 
 namespace roo_comms {
 namespace radio {
+
 namespace {
+
 using testing::MemoryBlobs;
 
 constexpr StorageSource kLocal = StorageSource::CurrentInstallation;
@@ -120,10 +122,12 @@ TEST(PairingStore, ReplacementPreservesOldCountersUntilCatalogCommit) {
   EXPECT_FALSE(store.ready());
 }
 
-// A failed head commit preserves the active journal. A successful one retires
-// both slots, even when replacing an enrollment left an older slot behind.
+// Verifies a failed removal preserves the active journal and a successful
+// removal retires both slots without changing the PIN.
 TEST(PairingStore, ForgetCommitsBeforeCleanupAndKeepsDevicePin) {
-  MemoryBlobs first, second, heads;
+  MemoryBlobs first;
+  MemoryBlobs second;
+  MemoryBlobs heads;
   WitnessedBlobs blobs(first, second, heads);
   const std::vector<uint8_t> pin{1, 2, 3};
   ASSERT_TRUE(blobs.put("device-pin", pin.data(), pin.size()));
@@ -167,7 +171,7 @@ TEST(PairingStore, ForgetCommitsBeforeCleanupAndKeepsDevicePin) {
   EXPECT_TRUE(store.forget());
 }
 
-// Simulate power loss immediately after the catalog commit.
+// Verifies a power loss after catalog commit cannot revive an old pairing.
 TEST(PairingStore, StaleJournalCannotReviveForgottenPairing) {
   struct InterruptedCleanup : MemoryBlobs {
     void erase(const char*) override {}
@@ -215,6 +219,7 @@ TEST(PairingStore, RejectsUntrustedOrInconsistentRecords) {
   EXPECT_FALSE(store.ready());
   EXPECT_EQ(store.current(), nullptr);
 }
+
 }  // namespace
 }  // namespace radio
 }  // namespace roo_comms

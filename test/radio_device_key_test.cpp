@@ -4,9 +4,12 @@
 #include "radio_test_blobs.h"
 #include "roo_comms/internal/device_key.h"
 #include "roo_comms/radio/local_pairing.h"
+
 namespace roo_comms {
 namespace radio {
+
 namespace {
+
 struct CountingBlobs : testing::MemoryBlobs {
   unsigned reads = 0;
   bool readable = true;
@@ -225,6 +228,7 @@ TEST(DeviceKey, UnstableEdges) {
   EXPECT_EQ(button.update(2119, false, false), Press::Tap);
   EXPECT_FALSE(button.holding());
 }
+
 }  // namespace
 }  // namespace radio
 }  // namespace roo_comms
