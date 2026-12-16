@@ -1,18 +1,28 @@
 #pragma once
 
+#include <memory>
+#include <optional>
 #include <vector>
 
 #include "roo_comms/hub/hub_device.h"
+#include "roo_comms/mode.h"
 #include "roo_comms/radio/hub_station.h"
+#include "roo_scheduler.h"
 #include "roo_transceivers.h"
 
 namespace roo_comms {
 
-/// Exposes an enrolled hub to roo_transceivers, including UniverseServer.
-/// Call station().begin() after loading the registry. Run the server's channel
-/// callbacks and executor on the station task. Defer mutations from callbacks.
+/// Manages a secure hub and exposes enrolled devices to roo_transceivers.
+/// Use one scheduler task for the radio, application and UniverseServer.
+/// Defer mutations from callbacks.
 class Hub final : public roo_transceivers::Universe, private HubEvents {
  public:
+  /// Uses the default ESP-NOW link and the current installation in NVS.
+  /// Keep @p scheduler and @p events alive for the lifetime of this hub.
+  /// Supply @p factory to customize the transceiver ports.
+  Hub(roo_scheduler::Scheduler& scheduler, HubEvents& events,
+      HubOptions options = {}, HubDeviceFactory factory = MakeHubDevice);
+
   /// Creates a hub on @p link using @p registry. Forwards all station events,
   /// including explicit pairing requests and command outcomes, to @p events.
   /// All three references must outlive the universe. Supply @p factory to
@@ -20,8 +30,48 @@ class Hub final : public roo_transceivers::Universe, private HubEvents {
   Hub(radio::Registry& registry, radio::Link& link, HubEvents& events,
       HubOptions options = {}, HubDeviceFactory factory = MakeHubDevice);
 
-  /// Provides local admission, removal and command control.
-  radio::HubStation& station() { return station_; }
+  ~Hub() override;
+
+  /// Restores the saved channel and enrollments. On empty storage, use
+  /// @p initial_channel or the first legal channel if zero. Set @p mode to
+  /// match the devices. For an injected link, start it and load its registry
+  /// first, then call begin() with no arguments.
+  bool begin(uint8_t initial_channel = 0, Mode mode = kLongRangeMode);
+
+  /// Opens a two-minute admission window after explicit user interaction.
+  bool openPairing() { return station_.openPairing(); }
+
+  /// Closes the window and discards all pending approvals.
+  void cancelPairing() { station_.cancel(); }
+
+  /// Approves the displayed @p selection using exactly @p length decimal
+  /// digits, including leading zeros. Replacing a device requires consent.
+  bool approve(const PairingSelection& selection, const char* digits,
+               size_t length, bool replace = false) {
+    return station_.approve(selection, digits, length, replace);
+  }
+
+  /// Removes one device, including a repeater, and cancels its pending work.
+  bool remove(const Address& device) { return station_.remove(device); }
+
+  /// Removes all terminals while keeping repeaters and the signing identity.
+  bool reset() { return station_.reset(); }
+
+  /// Copies the enrolled role of @p device into @p profile if present.
+  bool getProfile(const Address& device, Profile& profile) const;
+
+  /// Returns an invalid ID on local failure. Match the ID to commandFinished()
+  /// for the outcome of an accepted asynchronous read or write.
+  CommandId command(const Address& device, const Command& message,
+                    uint16_t budget_ms = 550) {
+    return station_.command(device, message, budget_ms);
+  }
+
+  /// Returns the last durable output mask, possibly from an earlier boot.
+  /// Use read() for a fresh observation in the current session.
+  std::optional<uint32_t> lastOutputs(const Address& device) const {
+    return station_.lastOutputs(device);
+  }
 
   /// Counts enrolled terminals exposed by the device factory.
   size_t deviceCount() const override;
@@ -93,6 +143,8 @@ class Hub final : public roo_transceivers::Universe, private HubEvents {
     events_.commandFinished(device, id, outcome, remaining, different);
   }
 
+  struct Resources;
+  std::unique_ptr<Resources> resources_;
   const radio::Registry& registry_;
   HubEvents& events_;
   HubDeviceFactory factory_;

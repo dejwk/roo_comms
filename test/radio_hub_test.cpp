@@ -1,4 +1,6 @@
+#include <esp_wifi.h>
 #include <gtest/gtest.h>
+#include <nvs_flash.h>
 
 #include <utility>
 
@@ -106,7 +108,7 @@ class HubTest : public ::testing::Test {
     ASSERT_TRUE(entry.profile(profile));
     ASSERT_TRUE(registry.install(entry, pairing != 2));
     credentials = entry.credentials;
-    ASSERT_TRUE(universe.station().begin());
+    ASSERT_TRUE(universe.begin());
   }
 
   // Build a real encrypted state packet so reports go through replay checks.
@@ -192,7 +194,7 @@ TEST_F(HubTest, SensorSnapshots) {
   EXPECT_EQ(listener.samples, 1);
   install(role, kPower, 3);
   EXPECT_TRUE(universe.read({device, "probe_1"}).isInitial());
-  ASSERT_TRUE(universe.station().remove(Address{2}));
+  ASSERT_TRUE(universe.remove(Address{2}));
   EXPECT_FALSE(universe.getDeviceDescriptor(device, descriptor));
   EXPECT_EQ(listener.catalogs, 1);
 }
@@ -249,7 +251,7 @@ TEST_F(HubTest, RemoteRelay) {
   EXPECT_EQ(link.waits, 1);
   EXPECT_EQ(command.relay().mask(), 0u);
   EXPECT_EQ(command.relay().outputs(), 0u);
-  ASSERT_TRUE(universe.station().reset());
+  ASSERT_TRUE(universe.reset());
   EXPECT_EQ(universe.deviceCount(), 0u);
 }
 
@@ -449,7 +451,7 @@ TEST_F(HubTest, DisjointWritesAndRemoval) {
   ASSERT_EQ(events.finished, 1u);
   universe.requestUpdate();
   EXPECT_EQ(link.sent.size(), 2u);
-  ASSERT_TRUE(universe.station().remove(Address{2}));
+  ASSERT_TRUE(universe.remove(Address{2}));
   EXPECT_EQ(events.finished, 2u);
   EXPECT_EQ(events.outcome, Outcome::Unconfirmed);
 }
@@ -460,7 +462,7 @@ TEST_F(HubTest, HistoricalOutputs) {
   Descriptor role;
   role.mutable_relay()->set_port_count(2);
   install(role, kActuator);
-  EXPECT_FALSE(universe.station().lastOutputs(Address{2}).has_value());
+  EXPECT_FALSE(universe.lastOutputs(Address{2}).has_value());
   ASSERT_TRUE(universe.write({device, "relay_2"}, 1));
   Snapshot sample;
   sample.has_ack = true;
@@ -469,18 +471,18 @@ TEST_F(HubTest, HistoricalOutputs) {
   Packet packet;
   report(sample, 1, packet);
   ASSERT_EQ(registry.load(StorageSource::CurrentInstallation), Read::Ok);
-  ASSERT_TRUE(universe.station().begin());
+  ASSERT_TRUE(universe.begin());
   Journal journal;
   ASSERT_TRUE(registry.restore(credentials.member.id, journal));
   EXPECT_EQ(journal.last_state, 1u);
   EXPECT_EQ(journal.ack_id, 1u);
   EXPECT_EQ(journal.outputs, 2u);
-  EXPECT_EQ(universe.station().lastOutputs(Address{2}), 2u);
+  EXPECT_EQ(universe.lastOutputs(Address{2}), 2u);
   sample.state.mutable_relay()->set_outputs(0);
   report(sample, 2, packet);
-  EXPECT_EQ(universe.station().lastOutputs(Address{2}), 0u);
+  EXPECT_EQ(universe.lastOutputs(Address{2}), 0u);
   install(role, kActuator, 3);
-  EXPECT_FALSE(universe.station().lastOutputs(Address{2}).has_value());
+  EXPECT_FALSE(universe.lastOutputs(Address{2}).has_value());
 }
 
 // Verifies reset retires outstanding writes before the catalog disappears.
@@ -489,9 +491,49 @@ TEST_F(HubTest, ResetFinishesGoals) {
   role.mutable_smart_plug();
   install(role, kActuator);
   ASSERT_TRUE(universe.write({device, "on"}, 1));
-  ASSERT_TRUE(universe.station().reset());
+  ASSERT_TRUE(universe.reset());
   EXPECT_EQ(events.finished, 1u);
   EXPECT_EQ(events.outcome, Outcome::Unconfirmed);
+}
+
+// Verifies the production constructor restores the installed channel, even
+// when a later boot specifies a different first-install preference.
+TEST(HubStartup, RestoresChannel) {
+  ASSERT_EQ(nvs_flash_init(), ESP_OK);
+  roo_scheduler::SchedulingService scheduler;
+  Events events;
+  {
+    Hub hub(scheduler, events);
+    ASSERT_TRUE(hub.begin(3));
+    EXPECT_TRUE(hub.openPairing());
+    hub.cancelPairing();
+    EXPECT_EQ(hub.deviceCount(), 0u);
+  }
+  Hub restored(scheduler, events);
+  ASSERT_TRUE(restored.begin(4));
+  uint8_t channel = 0;
+  wifi_second_chan_t second;
+  ASSERT_EQ(esp_wifi_get_channel(&channel, &second), ESP_OK);
+  EXPECT_EQ(channel, 3u);
+}
+
+// Verifies the hub can describe and command a relay without exposing its
+// registry or requiring the caller to drive a station.
+TEST_F(HubTest, DirectCommand) {
+  Descriptor role;
+  role.mutable_relay()->set_port_count(2);
+  install(role, kActuator);
+  Profile enrolled;
+  EXPECT_FALSE(universe.getProfile(Address{1}, enrolled));
+  ASSERT_TRUE(universe.getProfile(Address{2}, enrolled));
+  EXPECT_EQ(enrolled.descriptor.relay().port_count(), 2u);
+  Command command;
+  command.mutable_relay()->set_mask(1);
+  command.mutable_relay()->set_outputs(1);
+  const CommandId id = universe.command(Address{2}, command);
+  EXPECT_TRUE(id.valid());
+  EXPECT_EQ(id.pairing, credentials.member.id);
+  EXPECT_EQ(link.sent.size(), 1u);
 }
 
 }  // namespace

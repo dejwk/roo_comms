@@ -3,11 +3,32 @@
 #include <algorithm>
 #include <utility>
 
+#include "roo_comms/radio/esp_now_link.h"
 #include "roo_io/net/mac_address.h"
 #include "roo_time.h"
 
 namespace roo_comms {
 namespace tx = roo_transceivers;
+
+// Own the production dependencies only for the scheduler-based constructor.
+struct Hub::Resources {
+  explicit Resources(roo_scheduler::Scheduler& scheduler) : link(scheduler) {}
+
+  radio::PreferenceBlobs primary{"roo-v1-hub"};
+  radio::PreferenceBlobs alternate{"roo-v1-hub-b"};
+  radio::PreferenceBlobs heads{"roo-v1-hub-h"};
+  radio::WitnessedBlobs storage{primary, alternate, heads};
+  radio::Registry registry{storage};
+  radio::EspNowLink link;
+};
+
+Hub::Hub(roo_scheduler::Scheduler& scheduler, HubEvents& events,
+         HubOptions options, HubDeviceFactory factory)
+    : resources_(std::make_unique<Resources>(scheduler)),
+      registry_(resources_->registry),
+      events_(events),
+      factory_(std::move(factory)),
+      station_(resources_->registry, resources_->link, *this, options) {}
 
 Hub::Hub(radio::Registry& registry, radio::Link& link, HubEvents& events,
          HubOptions options, HubDeviceFactory factory)
@@ -15,6 +36,34 @@ Hub::Hub(radio::Registry& registry, radio::Link& link, HubEvents& events,
       events_(events),
       factory_(std::move(factory)),
       station_(registry, link, *this, options) {}
+
+Hub::~Hub() = default;
+
+bool Hub::begin(uint8_t initial_channel, Mode mode) {
+  if (resources_ == nullptr) {
+    return initial_channel == 0 && mode == kLongRangeMode && station_.begin();
+  }
+  radio::EspNowLink& link = resources_->link;
+  if (!link.begin(mode)) return false;
+  radio::Registry& registry = resources_->registry;
+  const radio::Read loaded =
+      registry.load(radio::StorageSource::CurrentInstallation);
+  if (loaded == radio::Read::Error) return false;
+  if (loaded == radio::Read::Missing) {
+    const uint8_t channel =
+        initial_channel == 0 ? link.first() : initial_channel;
+    if (channel < link.first() || channel >= link.first() + link.count() ||
+        !registry.createHub(channel)) {
+      return false;
+    }
+  }
+  return station_.begin();
+}
+
+bool Hub::getProfile(const Address& device, Profile& profile) const {
+  const radio::Entry* entry = registry_.device(device);
+  return registry_.ready() && entry != nullptr && entry->profile(profile);
+}
 
 size_t Hub::deviceCount() const { return devices_.size(); }
 

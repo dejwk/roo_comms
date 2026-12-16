@@ -3,27 +3,20 @@
 #include <cstring>
 #include <map>
 
-#include "roo_comms/radio/esp_now_link.h"
-#include "roo_comms/radio/hub_station.h"
+#include "roo_comms/hub/hub.h"
 #include "roo_io/net/mac_address.h"
 
 using namespace roo_comms;
-using namespace roo_comms::radio;
 namespace {
 roo_scheduler::SchedulingService scheduler;
-EspNowLink radio_link(scheduler);
-PreferenceBlobs primary("roo-v1-hub");
-PreferenceBlobs alternate("roo-v1-hub-b");
-PreferenceBlobs heads("roo-v1-hub-h");
-WitnessedBlobs blobs(primary, alternate, heads);
-Registry registry(blobs);
+
 class Events : public HubEvents {
  public:
   char line[80]{};
   size_t used = 0;
   bool overflow = false;
   void clearInput() {
-    crypto::Wipe(line, sizeof(line));
+    radio::crypto::Wipe(line, sizeof(line));
     used = 0;
     overflow = false;
   }
@@ -107,7 +100,7 @@ class Events : public HubEvents {
 } events;
 // This standalone hub has no trusted UTC source. A restart during final
 // enrollment delivery requires opening a new replacement pairing.
-HubStation hub(registry, radio_link, events);
+Hub hub(scheduler, events);
 
 void CommandLine(char* line) {
   char* state = nullptr;
@@ -119,7 +112,7 @@ void CommandLine(char* line) {
     return;
   }
   if (strcmp(verb, "cancel") == 0) {
-    hub.cancel();
+    hub.cancelPairing();
     return;
   }
   if (strcmp(verb, "reset-members") == 0) {
@@ -128,7 +121,7 @@ void CommandLine(char* line) {
   }
   char* arg = strtok_r(nullptr, " ", &state);
   roo_io::MacAddress mac;
-  if (arg == nullptr || !mac.parseFrom(arg)) return;
+  if (arg == nullptr || strlen(arg) != 17 || !mac.parseFrom(arg)) return;
   Address addr;
   mac.writeTo(addr.data());
   if (strcmp(verb, "pair") == 0 || strcmp(verb, "replace") == 0) {
@@ -141,9 +134,8 @@ void CommandLine(char* line) {
     Serial.println(approved ? "Approved." : "Approval rejected.");
     return;
   }
-  const Entry* entry = registry.device(addr);
   Profile profile;
-  if (entry == nullptr || !entry->profile(profile)) return;
+  if (!hub.getProfile(addr, profile)) return;
   bool on = strcmp(verb, "on") == 0;
   bool read = strcmp(verb, "read") == 0;
   if (!read && !on && strcmp(verb, "off") != 0) return;
@@ -171,10 +163,10 @@ void ReadConsole() {
     if (c == '\n') {
       line[used] = 0;
       if (!overflow) CommandLine(line);
-      crypto::Wipe(line, sizeof(line));
+      radio::crypto::Wipe(line, sizeof(line));
       used = 0;
       overflow = false;
-    } else if (used + 1 < sizeof(line)) {
+    } else if (c != 0 && used + 1 < sizeof(line)) {
       line[used++] = c;
     } else {
       overflow = true;
@@ -187,16 +179,10 @@ roo_scheduler::RepetitiveTask console(scheduler, roo_time::Millis(20),
 }  // namespace
 void setup() {
   Serial.begin(115200);
-  if (!radio_link.begin()) return;
-  Read loaded = registry.load(StorageSource::CurrentInstallation);
-  if (loaded == Read::Missing && registry.createHub(radio_link.first())) {
-    loaded = Read::Ok;
-  }
-  if (loaded != Read::Ok) {
-    Serial.println("Cannot load hub registry.");
+  if (!hub.begin()) {
+    Serial.println("Cannot start hub.");
     return;
   }
-  if (!hub.begin()) return;
   console.start();
   Serial.println(
       "Commands: open, cancel, pair MAC PAIRING_KEY, replace MAC PAIRING_KEY, "
