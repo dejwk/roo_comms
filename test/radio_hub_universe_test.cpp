@@ -44,12 +44,9 @@ struct Radio : Link {
 };
 
 struct Events : HubEvents {
-  void state(const Address&, uint32_t, const uint32_t*, const PowerState&,
-             const State&) override {
-    ++samples;
-  }
+  void state(const Address&, uint32_t, const Snapshot&) override { ++samples; }
 
-  void commandFinished(const Address&, uint32_t, Outcome result, uint32_t,
+  void commandFinished(const Address&, CommandId, Outcome result, uint32_t,
                        uint32_t) override {
     ++finished;
     outcome = result;

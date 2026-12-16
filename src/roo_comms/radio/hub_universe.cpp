@@ -67,7 +67,7 @@ bool HubUniverse::write(const tx::ActuatorLocator& locator, float value) {
   Command command;
   return device != nullptr &&
          device->adapter->makeWrite(locator.actuator_id(), value, command) &&
-         station_.commandAndWait(device->address, command) != 0;
+         station_.commandAndWait(device->address, command).valid();
 }
 
 void HubUniverse::requestUpdate() {
@@ -146,16 +146,16 @@ void HubUniverse::devicesChanged() {
 void HubUniverse::enrolled(const Address& device) { events_.enrolled(device); }
 
 void HubUniverse::state(const Address& device, uint32_t sequence,
-                        const uint32_t* ack_id, const PowerState& power,
-                        const State& sample) {
+                        const Snapshot& sample) {
   for (Device& current : devices_) {
     if (current.address != device) continue;
-    if (current.adapter->update(power, sample, roo_time::Uptime::Now())) {
+    if (current.adapter->update(sample.power, sample.state,
+                                roo_time::Uptime::Now())) {
       notify(&tx::EventListener::newReadingsAvailable);
     }
     break;
   }
-  events_.state(device, sequence, ack_id, power, sample);
+  events_.state(device, sequence, sample);
 }
 
 }  // namespace radio

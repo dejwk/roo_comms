@@ -5,8 +5,10 @@
 namespace roo_comms {
 namespace radio {
 namespace {
-Selection SelectionOf(const Commission& d) {
+Selection SelectionOf(const Commission& d, const Registry& registry) {
   Selection out;
+  out.device = d.device;
+  out.replacement = registry.device(d.device) != nullptr;
   out.pin_profile = d.fields[0];
   out.capabilities = d.fields[1];
   out.size = d.size - 2;
@@ -32,7 +34,7 @@ struct HubStation::Peer : JournalStore, Delivery {
                  station.options_.rotation_days, station.link_.now()) {}
   bool save(const Journal& j) override { return registry.save(pairing, j); }
   void deliver(uint32_t id, const Snapshot& s) override {
-    events.state(mac, id, s.has_ack ? &s.ack_id : nullptr, s.power, s.state);
+    events.state(mac, id, s);
   }
   void powerStateReceived(uint32_t gen, uint32_t id,
                           const PowerState& power) override {
@@ -40,8 +42,12 @@ struct HubStation::Peer : JournalStore, Delivery {
   }
   void commandFinished(uint32_t id, Outcome result, uint32_t remaining,
                        uint32_t different) override {
-    events.commandFinished(mac, id, result, remaining, different);
+    events.commandFinished(mac, commandId(id), result, remaining, different);
   }
+  CommandId commandId(uint32_t sequence) const {
+    return {pairing, endpoint.generation(), sequence};
+  }
+
   bool apply(uint32_t) override { return false; }
 };
 
@@ -155,9 +161,10 @@ bool HubStation::openPairing() {
   return true;
 }
 
-bool HubStation::approve(const Address& mac, const Selection& displayed,
-                         const char* digits, size_t length, bool replace) {
+bool HubStation::approve(const Selection& displayed, const char* digits,
+                         size_t length, bool replace) {
   const uint64_t now = link_.now();
+  const Address& mac = displayed.device;
   if (now >= window_ || !active() ||
       (registry_.device(mac) != nullptr && !replace)) {
     return false;
@@ -178,8 +185,9 @@ bool HubStation::approve(const Address& mac, const Selection& displayed,
       length < options_.minimum_pin) {
     return false;
   }
-  auto current = SelectionOf(d);
-  if (displayed.pin_profile != current.pin_profile ||
+  const Selection current = SelectionOf(d, registry_);
+  if (displayed.replacement != current.replacement ||
+      displayed.pin_profile != current.pin_profile ||
       displayed.capabilities != current.capabilities ||
       displayed.size != current.size ||
       displayed.descriptor != current.descriptor) {
@@ -281,8 +289,7 @@ void HubStation::commission(uint64_t now, uint64_t utc, const Address& from,
     events_.selectionCleared(from);
     Profile role;
     if (DescriptorOf(m, role)) {
-      events_.candidate(from, role, SelectionOf(m),
-                        registry_.device(from) != nullptr);
+      events_.candidate(SelectionOf(m, registry_), role);
     }
     return;
   }
@@ -293,8 +300,7 @@ void HubStation::commission(uint64_t now, uint64_t utc, const Address& from,
     c->mac = from;
     c->request = p;
     candidates_.push_back(std::move(c));
-    events_.candidate(from, role, SelectionOf(m),
-                      registry_.device(from) != nullptr);
+    events_.candidate(SelectionOf(m, registry_), role);
     return;
   }
   if (cand->attempt == nullptr) return;
@@ -363,20 +369,20 @@ void HubStation::onTimer(uint64_t now) {
   }
 }
 
-uint32_t HubStation::command(const Address& device, const Command& msg,
-                             uint16_t budget_ms) {
+CommandId HubStation::command(const Address& device, const Command& msg,
+                              uint16_t budget_ms) {
   return startCommand(device, msg, budget_ms, false);
 }
 
-uint32_t HubStation::commandAndWait(const Address& device, const Command& msg,
-                                    uint16_t budget_ms) {
+CommandId HubStation::commandAndWait(const Address& device, const Command& msg,
+                                     uint16_t budget_ms) {
   return startCommand(device, msg, budget_ms, true);
 }
 
-uint32_t HubStation::startCommand(const Address& device, const Command& msg,
-                                  uint16_t budget_ms, bool wait) {
+CommandId HubStation::startCommand(const Address& device, const Command& msg,
+                                   uint16_t budget_ms, bool wait) {
   auto* p = lookup(device);
-  if (!active() || p == nullptr) return 0;
+  if (!active() || p == nullptr) return {};
   Packet out;
   const uint64_t now = link_.now();
   uint32_t id = p->endpoint.command(now, msg, out, budget_ms);
@@ -394,8 +400,9 @@ uint32_t HubStation::startCommand(const Address& device, const Command& msg,
       id = 0;
     }
   }
+  const CommandId result = id == 0 ? CommandId{} : p->commandId(id);
   update();
-  return id;
+  return result;
 }
 
 bool HubStation::remove(Address mac) {

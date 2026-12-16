@@ -42,14 +42,12 @@ struct Events : HubEvents, TerminalEvents {
   Address pending{};
   Selection selection;
   unsigned delivered = 0;
-  void candidate(const Address& mac, const Profile&, const Selection& displayed,
-                 bool) override {
+  void candidate(const Selection& displayed, const Profile&) override {
     selection = displayed;
-    pending = mac;
+    pending = displayed.device;
     Serial.println("CANDIDATE");
   }
-  void state(const Address&, uint32_t, const uint32_t*, const PowerState&,
-             const State&) override {
+  void state(const Address&, uint32_t, const Snapshot&) override {
     ++delivered;
   }
   void enrolled(const Address&) override { Serial.println("ENROLLED"); }
@@ -186,8 +184,8 @@ bool command(char* cmd, uint64_t now) {
   }
   if (!strncmp(cmd, "approve ", 8)) {
     return controller != nullptr &&
-           controller->approve(events.pending, events.selection, cmd + 8,
-                               strlen(cmd + 8), true);
+           controller->approve(events.selection, cmd + 8, strlen(cmd + 8),
+                               true);
   }
   if (!strcmp(cmd, "via") || !strcmp(cmd, "direct")) {
     via = !strcmp(cmd, "via");

@@ -10,10 +10,28 @@ namespace radio {
 /// Public selection token. Retain the exact bytes for approval, including
 /// unrecognized additions. A new transaction nonce alone preserves this token.
 struct Selection {
+  Address device{};
+  bool replacement = false;
   uint8_t pin_profile = 0;
   uint8_t capabilities = 0;
   uint8_t size = 0;
   Bytes<64> descriptor{};
+};
+
+/// Identifies a command across enrollment changes and key rotations.
+struct CommandId {
+  Bytes<8> pairing{};
+  uint32_t generation = 0;
+  uint32_t sequence = 0;
+
+  /// True if the hub accepted the initial send.
+  bool valid() const { return sequence != 0; }
+
+  /// Matches the exact command, even when a sequence number is reused.
+  bool operator==(const CommandId& other) const {
+    return pairing == other.pairing && generation == other.generation &&
+           sequence == other.sequence;
+  }
 };
 
 /// Application hooks. Run on the caller's task and defer reentrant station
@@ -22,26 +40,23 @@ class HubEvents {
  public:
   virtual ~HubEvents() = default;
 
-  /// Presents the MAC, descriptor, and replacement status for explicit
-  /// approval.
-  virtual void candidate(const Address&, const Profile&, const Selection&,
-                         bool) {}
+  /// Displays @p profile. Keep a copy of @p selection per device for approve().
+  virtual void candidate(const Selection& selection, const Profile& profile) {}
 
   /// Clears any partially entered PIN for a stale, expired or disallowed
   /// selection.
   virtual void selectionCleared(const Address&) {}
 
-  /// Reports a new supported snapshot. A null acknowledgment indicates a
-  /// sensor.
-  virtual void state(const Address&, uint32_t sequence, const uint32_t* ack_id,
-                     const PowerState&, const State&) {}
+  /// Delivers the complete authenticated snapshot, including power and the
+  /// optional acknowledgment, for one sequence in the current generation.
+  virtual void state(const Address&, uint32_t sequence, const Snapshot&) {}
 
   /// Receives each committed power observation, including from unknown roles.
   virtual void powerStateReceived(const Address&, uint32_t generation,
                                   uint32_t sequence, const PowerState&) {}
 
   /// Reports one result with the remaining goal mask and any mismatched bits.
-  virtual void commandFinished(const Address&, uint32_t id, Outcome,
+  virtual void commandFinished(const Address&, CommandId id, Outcome,
                                uint32_t remaining, uint32_t different) {}
 
   /// Announces the initial catalog and each committed membership change.
@@ -80,19 +95,19 @@ class HubStation final : public Station {
   bool openPairing();
 
   /// Approves the displayed candidate. Replacement needs explicit consent.
-  bool approve(const Address& device, const Selection& displayed,
-               const char* digits, size_t length, bool replace = false);
+  bool approve(const Selection& displayed, const char* digits, size_t length,
+               bool replace = false);
 
-  /// Returns the assigned Command ID for @p device or zero on local failure.
-  uint32_t command(const Address& device, const Command& message,
-                   uint16_t budget_ms = 550);
+  /// Returns an ID for @p device. A local failure returns an invalid ID.
+  CommandId command(const Address& device, const Command& message,
+                    uint16_t budget_ms = 550);
 
   /// Waits for the initial local transmission, up to 100 ms within the
-  /// command budget. Returns the command ID on success or zero on failure.
+  /// command budget. Returns an invalid ID on local failure.
   /// A timeout leaves delivery uncertain. Retries and the actuator's response
   /// are asynchronous. Observe commandFinished() for the remote outcome.
-  uint32_t commandAndWait(const Address& device, const Command& message,
-                          uint16_t budget_ms = 550);
+  CommandId commandAndWait(const Address& device, const Command& message,
+                           uint16_t budget_ms = 550);
 
   /// Removes an enrollment and any active approval for it.
   bool remove(Address device);
@@ -109,8 +124,8 @@ class HubStation final : public Station {
   struct Approval;
   struct Candidate;
 
-  uint32_t startCommand(const Address& device, const Command& message,
-                        uint16_t budget_ms, bool wait);
+  CommandId startCommand(const Address& device, const Command& message,
+                         uint16_t budget_ms, bool wait);
 
   Peer* lookup(const Address& device) const;
   uint8_t channel() const override { return registry_.identity().channel; }

@@ -10,7 +10,11 @@ namespace radio {
 /// A terminal or repeater's single local pairing. Serialize access on one task.
 class PairingStore {
  public:
+  /// Stores the pairing and journal in the caller-owned @p blobs.
   explicit PairingStore(Blobs& blobs) : blobs_(blobs) {}
+
+  PairingStore(const PairingStore&) = delete;
+  PairingStore& operator=(const PairingStore&) = delete;
 
   /// Restores the pairing and its journal. Empty storage is ready to pair.
   Read load(StorageSource source);

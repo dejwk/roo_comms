@@ -32,6 +32,9 @@ class Registry {
   /// Binds to a private namespace in @p blobs.
   explicit Registry(Blobs& blobs) : blobs_(blobs) {}
 
+  Registry(const Registry&) = delete;
+  Registry& operator=(const Registry&) = delete;
+
   /// Loads and checks every active record. Specify the externally known origin
   /// of the head records. A raw restore or unknown origin disables the
   /// registry.

@@ -228,8 +228,7 @@ TEST(SecureTransport, ExclusiveOwnershipAndRestart) {
 TEST(SecureTransport, DispatchOnScheduler) {
   struct Events : radio::HubEvents {
     unsigned candidates = 0;
-    void candidate(const radio::Address&, const radio::Profile&,
-                   const radio::Selection&, bool) override {
+    void candidate(const radio::Selection&, const radio::Profile&) override {
       ++candidates;
     }
   } events;

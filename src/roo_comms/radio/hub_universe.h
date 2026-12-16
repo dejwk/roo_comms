@@ -73,12 +73,11 @@ class HubUniverse final : public roo_transceivers::Universe, private HubEvents {
 
   void enrolled(const Address& device) override;
 
-  void state(const Address& device, uint32_t sequence, const uint32_t* ack_id,
-             const PowerState& power, const State& sample) override;
+  void state(const Address& device, uint32_t sequence,
+             const Snapshot& sample) override;
 
-  void candidate(const Address& device, const Profile& role,
-                 const Selection& displayed, bool replacement) override {
-    events_.candidate(device, role, displayed, replacement);
+  void candidate(const Selection& selection, const Profile& role) override {
+    events_.candidate(selection, role);
   }
 
   void selectionCleared(const Address& device) override {
@@ -90,7 +89,7 @@ class HubUniverse final : public roo_transceivers::Universe, private HubEvents {
     events_.powerStateReceived(device, generation, sequence, power);
   }
 
-  void commandFinished(const Address& device, uint32_t id, Outcome outcome,
+  void commandFinished(const Address& device, CommandId id, Outcome outcome,
                        uint32_t remaining, uint32_t different) override {
     events_.commandFinished(device, id, outcome, remaining, different);
   }

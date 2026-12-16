@@ -59,17 +59,13 @@ struct Events : HubEvents, TerminalEvents {
   void devicesChanged() override { ++catalogs; }
   Address pending{};
   Selection selection;
-  void candidate(const Address& d, const Profile&, const Selection& displayed,
-                 bool) override {
+  void candidate(const Selection& displayed, const Profile&) override {
     selection = displayed;
     ++candidates;
-    pending = d;
+    pending = displayed.device;
   }
   void enrolled(const Address&) override { ++pairs; }
-  void state(const Address&, uint32_t, const uint32_t*, const PowerState&,
-             const State&) override {
-    ++samples;
-  }
+  void state(const Address&, uint32_t, const Snapshot&) override { ++samples; }
 };
 // Verifies an ordinary terminal never forwards other members' traffic, even
 // if the previous firmware on this board was a repeater.
@@ -297,6 +293,11 @@ TEST(Station, ExactApproval) {
   };
   offer();
   Selection old = events.selection;
+  EXPECT_EQ(old.device, sender);
+  EXPECT_FALSE(old.replacement);
+  Selection stale = old;
+  stale.replacement = true;
+  EXPECT_FALSE(hub.approve(stale, "000001", 6, true));
   offer();
   EXPECT_EQ(events.candidates, 1);
   EXPECT_EQ(events.cleared, 0);
@@ -304,15 +305,15 @@ TEST(Station, ExactApproval) {
   offer();
   EXPECT_EQ(events.candidates, 2);
   link.time = 12;
-  EXPECT_FALSE(hub.approve(sender, old, "000001", 6));
+  EXPECT_FALSE(hub.approve(old, "000001", 6));
   d.fields[0] = 4;
   offer();
   link.time = 12;
-  EXPECT_FALSE(hub.approve(sender, events.selection, "000001", 6));
+  EXPECT_FALSE(hub.approve(events.selection, "000001", 6));
   d.fields[0] = 6;
   offer();
   link.time = 12;
-  ASSERT_TRUE(hub.approve(sender, events.selection, "000001", 6));
+  ASSERT_TRUE(hub.approve(events.selection, "000001", 6));
   link.advance(12);
   ASSERT_FALSE(bus.empty());
   Packet invite = bus.back().packet;
@@ -326,11 +327,11 @@ TEST(Station, ExactApproval) {
   offer();
   EXPECT_EQ(events.candidates, 3);
   link.time = 13;
-  EXPECT_FALSE(hub.approve(sender, events.selection, "000001", 6));
+  EXPECT_FALSE(hub.approve(events.selection, "000001", 6));
   ASSERT_TRUE(hub.begin());
   EXPECT_FALSE(hub.pairing());
   ASSERT_TRUE(hub.openPairing());
-  EXPECT_FALSE(hub.approve(sender, events.selection, "000001", 6));
+  EXPECT_FALSE(hub.approve(events.selection, "000001", 6));
 }
 
 // Verifies the firmware entry points from a full channel sweep through
@@ -376,7 +377,7 @@ TEST(Station, CommissionAndRecover) {
     drain(t);
     if (t == 31001) {
       ASSERT_EQ(he.candidates, 1);
-      ASSERT_TRUE(hub.approve(dl.mac, he.selection, "0000000042", 10));
+      ASSERT_TRUE(hub.approve(he.selection, "0000000042", 10));
     }
   }
   EXPECT_TRUE(dropped);
@@ -457,7 +458,7 @@ TEST(Station, PacketLossAtEachCommissioningFlight) {
             .received(time, 0, a.source, a.dest, a.channel, a.packet);
       }
       if (he.candidates && !approved) {
-        ASSERT_TRUE(hub.approve(dl.mac, he.selection, "0000000042", 10));
+        ASSERT_TRUE(hub.approve(he.selection, "0000000042", 10));
         approved = true;
       }
       time = std::max(time, std::min(hl.due, dl.due));
@@ -519,8 +520,7 @@ TEST(Station, LostEnrollmentAcrossHubRestart) {
                           a.channel, a.packet);
         }
         if (!approved && he.candidates == int(round + 1)) {
-          ASSERT_TRUE(
-              hub->approve(dl.mac, he.selection, "0000000042", 10, round > 0));
+          ASSERT_TRUE(hub->approve(he.selection, "0000000042", 10, round > 0));
           approved = true;
         }
       }
@@ -610,8 +610,8 @@ TEST(Station, RemoveOnePeer) {
   std::deque<Air> bus;
   TestLink link(1, bus);
   struct Results : Events {
-    uint32_t done = 0;
-    void commandFinished(const Address& mac, uint32_t id, Outcome outcome,
+    CommandId done;
+    void commandFinished(const Address& mac, CommandId id, Outcome outcome,
                          uint32_t, uint32_t) override {
       EXPECT_EQ(mac, Address{2});
       EXPECT_EQ(outcome, Outcome::Satisfied);
@@ -640,8 +640,14 @@ TEST(Station, RemoveOnePeer) {
   Command command;
   command.mutable_relay()->set_mask(1);
   command.mutable_relay()->set_outputs(1);
-  const uint32_t id = hub.command(entry.device, command);
-  ASSERT_NE(id, 0u);
+  const CommandId id = hub.command(entry.device, command);
+  ASSERT_TRUE(id.valid());
+  EXPECT_EQ(id.pairing, entry.credentials.member.id);
+  EXPECT_EQ(id.generation, 0u);
+  CommandId next = id;
+  ++next.generation;
+  EXPECT_FALSE(id == next);
+  EXPECT_FALSE(hub.command(Address{7}, command).valid());
   const uint64_t due = link.due;
   ASSERT_FALSE(hub.remove(Address{4}));
   ASSERT_TRUE(hub.remove(registry.entries().front().device));
@@ -654,7 +660,7 @@ TEST(Station, RemoveOnePeer) {
   ASSERT_TRUE(entry.profile(profile));
   Snapshot reply;
   reply.has_ack = true;
-  reply.ack_id = id;
+  reply.ack_id = id.sequence;
   reply.state.mutable_relay()->set_outputs(1);
   Body body;
   ASSERT_TRUE(EncodeState(profile, reply, body, size));

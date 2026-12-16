@@ -1,6 +1,7 @@
 #include <Arduino.h>
 
 #include <cstring>
+#include <map>
 
 #include "roo_comms/radio/esp_now_link.h"
 #include "roo_comms/radio/hub_station.h"
@@ -25,20 +26,26 @@ class Events : public HubEvents {
     used = 0;
     overflow = false;
   }
+  std::map<Address, Selection> displayed;
+
   void selectionCleared(const Address& mac) override {
-    if (shown == mac) {
+    displayed.erase(mac);
+    // Drop any partially entered PIN for this device.
+    if (used == 0) return;
+    line[used] = 0;
+    char address[18]{};
+    roo_io::MacAddress typed;
+    if (sscanf(line, "%*s %17s", address) == 1 && typed.parseFrom(address) &&
+        typed == roo_io::MacAddress(mac.data())) {
       clearInput();
-      displayed = {};
-      shown = {};
+      overflow = true;
     }
   }
-  Selection displayed;
-  Address shown{};
-  void candidate(const Address& mac, const Profile& profile,
-                 const Selection& selection, bool replacement) override {
-    clearInput();
-    displayed = selection;
-    shown = mac;
+
+  void candidate(const Selection& selection, const Profile& profile) override {
+    const Address& mac = selection.device;
+    const bool replacement = selection.replacement;
+    displayed[mac] = selection;
     Serial.printf(
         "%s role %lu%s at %s, flags %u. Verify %u digits, then enter %s MAC "
         "PAIRING_KEY.\n",
@@ -53,12 +60,14 @@ class Events : public HubEvents {
     Serial.printf("Enrolled %s\n",
                   roo_io::MacAddress(mac.data()).asString().c_str());
   }
-  void commandFinished(const Address&, uint32_t id, Outcome result,
+  void commandFinished(const Address& mac, CommandId id, Outcome result,
                        uint32_t remaining, uint32_t different) override {
     const char* names[] = {"satisfied", "mismatch", "superseded", "unconfirmed",
                            "local error"};
-    Serial.printf("Command %lu %s, remaining %lu, different %lu\n",
-                  static_cast<unsigned long>(id),
+    Serial.printf("%s command %lu/%lu %s, remaining %lu, different %lu\n",
+                  roo_io::MacAddress(mac.data()).asString().c_str(),
+                  static_cast<unsigned long>(id.generation),
+                  static_cast<unsigned long>(id.sequence),
                   names[static_cast<unsigned>(result)],
                   static_cast<unsigned long>(remaining),
                   static_cast<unsigned long>(different));
@@ -71,8 +80,8 @@ class Events : public HubEvents {
                   : power.on_battery ? "battery"
                                      : "external");
   }
-  void state(const Address& mac, uint32_t, const uint32_t*, const PowerState&,
-             const State& msg) override {
+  void state(const Address& mac, uint32_t, const Snapshot& sample) override {
+    const State& msg = sample.state;
     if (msg.has_smart_plug()) {
       const auto& plug = msg.smart_plug();
       Serial.printf("Outlet %s", plug.on() ? "on" : "off");
@@ -103,8 +112,8 @@ void CommandLine(char* line) {
   char* verb = strtok_r(line, " ", &state);
   if (verb == nullptr) return;
   if (strcmp(verb, "open") == 0) {
-    hub.openPairing();
-    Serial.println("Pairing open for two minutes.");
+    Serial.println(hub.openPairing() ? "Pairing open for two minutes."
+                                     : "Cannot open pairing.");
     return;
   }
   if (strcmp(verb, "cancel") == 0) {
@@ -122,14 +131,12 @@ void CommandLine(char* line) {
   mac.writeTo(addr.data());
   if (strcmp(verb, "pair") == 0 || strcmp(verb, "replace") == 0) {
     char* digits = strtok_r(nullptr, " ", &state);
-    if (digits != nullptr) {
-      Serial.println(events.shown == addr &&
-                             hub.approve(addr, events.displayed, digits,
-                                         strlen(digits),
-                                         strcmp(verb, "replace") == 0)
-                         ? "Approved."
-                         : "Approval rejected.");
-    }
+    const auto it = events.displayed.find(addr);
+    const bool approved = it != events.displayed.end() && digits != nullptr &&
+                          strtok_r(nullptr, " ", &state) == nullptr &&
+                          hub.approve(it->second, digits, strlen(digits),
+                                      strcmp(verb, "replace") == 0);
+    Serial.println(approved ? "Approved." : "Approval rejected.");
     return;
   }
   const Entry* entry = registry.device(addr);
@@ -148,8 +155,8 @@ void CommandLine(char* line) {
   } else {
     return;
   }
-  Serial.println(hub.command(addr, msg) != 0 ? "Request sent."
-                                             : "Cannot send request.");
+  Serial.println(hub.command(addr, msg).valid() ? "Request sent."
+                                                : "Cannot send request.");
 }
 
 void ReadConsole() {
