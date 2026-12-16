@@ -5,6 +5,24 @@ roo_comms connects sleeping sensors, relay actuators and a home automation hub o
 - The [protocol and architecture specification](docs/secure_radio_protocol.md) defines wire version 1, pairing, delivery, sleep and recovery.
 - The [implementation design and plan](docs/design/proposed/secure_radio_protocol.md) tracks the implementation and remaining hardware qualification.
 
+## Choose a role
+
+Include `roo_comms.h` for all three roles or include the header for your board. The public types live in `roo_comms`. Use a single role per radio and run its callbacks on the scheduler task.
+
+| Board | Header | Class | Example |
+| --- | --- | --- | --- |
+| Sensor or actuator | [device/pairable_device.h](src/roo_comms/device/pairable_device.h) | `PairableDevice` | [Sleeping sensor](examples/sleeping_sensor/sleeping_sensor.ino), [relay](examples/relay_device/relay_device.ino) |
+| Hub and transceiver universe | [hub/hub.h](src/roo_comms/hub/hub.h) | `Hub` | [Relay controller](examples/relay_controller/relay_controller.ino) |
+| Powered repeater | [repeater.h](src/roo_comms/repeater.h) | `Repeater` | [Repeater](examples/repeater/repeater.ino) |
+
+Prefix each role header with `roo_comms/`. [messages.h](src/roo_comms/messages.h) defines common types such as `Address`, `Descriptor`, `State`, `Snapshot` and `Command`. [DeviceEvents](src/roo_comms/device/device_events.h) handles hardware and membership callbacks. [HubEvents](src/roo_comms/hub/hub_events.h) handles discovery, authenticated observations and command outcomes. The [radio](src/roo_comms/radio) layer supports custom links and storage. Treat [internal](src/roo_comms/internal) as private implementation code.
+
+## Upgrading
+
+- **From the non-secure API**, update both ends and enroll each device using its PIN. The old pairing records, raw sends, `WriteRelay` helpers and unprotected protobuf messages are retired. The familiar `Hub` and `PairableDevice` names now use secure v1 exclusively.
+- **From the earlier secure API**, keep your current NVS data and PINs. Move role and message names from `roo_comms::radio` to `roo_comms`. Replace `HubUniverse` with `Hub`, `TerminalEvents` with `DeviceEvents`, `Status` with `RadioStatus` and `Selection` with `PairingSelection`. Call hub operations directly, including `begin()` and `cancelPairing()`. The wire format and existing v1 enrollments are preserved.
+- **After changing hardware**, a differing descriptor or capability set puts `PairableDevice` in `DeviceState::Incompatible`. The device keeps the old credentials disabled and skips output restoration. Pair again with explicit replacement approval or call `forget()`.
+
 ## Run the secure protocol
 
 For new pairings, update both peers to the [100-iteration PIN derivation](docs/secure_radio_protocol.md#key-derivation-and-confirmation). A peer using the earlier 10,000-iteration build cannot confirm a new pairing with this build. Existing pairings and printed PINs remain valid.
@@ -26,63 +44,83 @@ On a classic ESP32 using GPIO 0, power on with BOOT released, then tap it within
 
 The [motion example](examples/binary_sensor/binary_sensor.ino) uses GPIO 5 and a retriggerable three-second interval. The [plug example](examples/smart_plug/smart_plug.ino) models an unloaded outlet with an indicator on GPIO 2. Press `t` for a local change or `w` to simulate one additional watt-hour in the persistent meter. Both examples use a separate pairing button on GPIO 4.
 
-For a powered terminal, construct `LocalPairing pairing(scheduler, gpio, memory)`. Call `pairing.begin(blobs)` before Wi-Fi starts and `pairing.listen(station, descriptor, flags)` after the station starts. Both this helper and `PairableDevice` use GPIO interrupts and one-shot timers. A press or release must settle for 20 ms. The two-second hold includes that interval. A held button cannot cancel its own pairing request.
+The pairing button uses GPIO interrupts and one-shot timers. A press or release must settle for 20 ms. The two-second hold includes that interval. A held button cannot cancel its own pairing request.
 
-A hub receives every committed snapshot through `state()` and common power through `powerStateReceived()`. Track the pairing, generation and ID returned by `command()`. A covering State resolves each still-live goal through `commandFinished()`. A mismatch reports only the remaining differing bits. Issuing a corrective Command is an application decision.
+### Run a hub
 
-### Serve a secure hub through roo_transceivers
+Construct `Hub hub(scheduler, events)` and call `hub.begin()` before running the scheduler. On empty storage, `hub.begin(3)` chooses channel 3 if permitted. Zero selects the first legal channel. An existing installation uses its saved channel. The default storage uses the three collections `roo-v1-hub`, `roo-v1-hub-b` and `roo-v1-hub-h`. A read error stops startup.
 
-Use `roo_comms/radio/hub_universe.h` to expose the hub as a `roo_transceivers::Universe`. The adapter owns the hub station and forwards its callbacks to your `HubEvents`. With a loaded registry, a started link and a channel and executor that run on the station task, keep these objects alive for the lifetime of the server.
+Open admission with `hub.openPairing()` after user interaction. In `candidate(selection, profile)`, display the MAC, PIN length, capabilities, role and replacement status together. Keep the exact `PairingSelection` per MAC. Pass it to `hub.approve(selection, digits, length, replace)` only after user approval. On `selectionCleared(mac)`, discard that selection and its partially typed digits. The optional [PairingInput](src/roo_comms/hub/pairing_input.h) helper does this for the trusted serial console in the relay controller. Call `hub.cancelPairing()` to close the window.
+
+Use `hub.getProfile(device, profile)` to choose a command. An accepted `hub.command(device, message)` returns a valid `CommandId`. Match the **whole ID** to `commandFinished()` because sequences can repeat after rotation or replacement. The ID carries the pairing, generation and sequence. A covering report resolves each live goal. A mismatch reports the remaining differing bits. The application decides whether to issue a corrective command.
+
+The `state(device, sequence, snapshot)` callback delivers the complete supported snapshot. Check `snapshot.has_ack` before using `snapshot.ack_id`. The separate `powerStateReceived()` hook also works for unfamiliar roles. `hub.lastOutputs(device)` returns the last durable actuator mask when known, including observations from a previous boot. An empty value means no observation. A zero mask means all outputs were off.
+
+### Serve a hub through roo_transceivers
+
+`Hub` implements `roo_transceivers::Universe` directly. Include `roo_transceivers/remote/server.h` for the server. Keep the hub, channel, executor and event sink alive for the lifetime of the server. Dispatch the channel and executor on the hub task and defer mutations from callbacks.
 
 ```cpp
-roo_comms::radio::HubUniverse hub(registry, link, events);
+roo_comms::Hub hub(scheduler, events);
 roo_transceivers::UniverseServer server(hub, channel, executor);
-if (!hub.station().begin()) return;
-server.begin();
+
+void setup() {
+  if (!hub.begin()) return;
+  server.begin();
+  hub.requestUpdate();
+}
+
+void loop() { scheduler.run(); }
 ```
 
-Include `roo_transceivers/remote/server.h` for the server. Devices retain the `roo` schema, MAC address and existing AHT20, BMP280 and relay port IDs. Remote clients can enumerate terminals, read authenticated snapshots and set relay or plug outputs. A write waits up to 100 ms for the local ESP-NOW completion callback. A timeout leaves delivery uncertain. Use `station().command()` for asynchronous submission or `commandAndWait()` for the same bounded wait as a universe write. Readings change only on a device report. Refresh requests skip pending commands and sleeping sensors. Pairing approval and removal stay on `hub.station()`. Repeaters have no remote ports.
+Devices retain the `roo` schema, MAC address and existing AHT20, BMP280 and relay port IDs. Remote clients can enumerate terminals, read authenticated snapshots and set relay or plug outputs. A write waits up to 100 ms for local ESP-NOW completion. A timeout leaves delivery uncertain. Only received reports update readings. Refresh requests skip actuators with pending commands and sleeping sensors. Repeaters have no remote ports.
 
-Supply a `HubDeviceFactory` as the fifth constructor argument to map a custom role to ports. Delegate standard roles to `MakeHubDevice` and return `nullptr` to hide a device. A custom device can send up to 128 bytes per sample and use up to eight masked binary outputs. See the [terminal types](docs/secure_radio_protocol.md#terminal-types) and [factory test](test/radio_hub_universe_test.cpp).
+Pass a `HubDeviceFactory` after the hub options to map a custom role to ports. Delegate standard roles to `MakeHubDevice` and return `nullptr` to hide a device. A custom device can send up to 128 bytes per sample and use up to eight masked binary outputs. See the [terminal types](docs/secure_radio_protocol.md#terminal-types) and [factory test](test/radio_hub_test.cpp).
+
+### Run a repeater
+
+Construct `Repeater repeater(scheduler, button_gpio, events)` with a long-lived `DeviceEvents` instance. Call `repeater.begin()` once before starting the scheduler. The repeater listens for the local button, stores its enrollment and checks membership while idle. It forwards only while enrolled as a repeater. Use `repeater.forget()` to stop forwarding and remove the enrollment locally.
 
 ## Reporting and sleep
 
-For a sleeping sensor, use `roo_comms::radio::PairableDevice` from `roo_comms/radio/pairable_device.h`. It owns local pairing, the secure terminal, ESP-NOW callbacks, receipt timeouts and the single-use sleep checkpoint. Supply a `roo_comms::RgbLedSignaler` or `MonochromeLedSignaler` for pairing indications. The RGB signaler flashes white on local transmission, including retries while waiting for a requested receipt. A missed receipt or local report failure flashes red. Only `ReportResult::Confirmed` establishes hub reception.
+For a sleeping sensor, use `roo_comms::PairableDevice` from `roo_comms/device/pairable_device.h`. It owns local pairing, the secure terminal, ESP-NOW callbacks, receipt timeouts and the single-use sleep checkpoint. Supply a `roo_comms::RgbLedSignaler` or `MonochromeLedSignaler` for pairing indications. The RGB signaler flashes white on local transmission, including retries while waiting for a requested receipt. A missed receipt or local report failure flashes red. Only `ReportResult::Confirmed` establishes hub reception.
 
-Keep a `PairableDevice::Memory` in trusted RTC memory. Pass the descriptor and a state callback to `device.begin()`, then run `scheduler.run()`. Measure on `DeviceState::Ready` and call `device.publishState(reading, done)`. Wait for the completion callback before calling `device.sleepFor()`. On `ReportResult::Interrupted`, let the next state transition handle pairing or recovery. See the [sleeping sensor](examples/sleeping_sensor/sleeping_sensor.ino) for a complete sketch.
+Keep a `PairableDevice::Memory` in trusted RTC memory. Pass the descriptor and a state callback to `device.begin()`, then run `scheduler.run()`. Measure on `DeviceState::Ready` and call `device.publishState(reading, done)`. A false return means the report was rejected and no callback will run. For an accepted report, wait for the completion callback before calling `device.sleepFor()`. The device allows due key maintenance to run within the wake budget. `Sent` indicates local completion, `Unconfirmed` indicates a missed receipt, and `Failed` includes local broadcast batch failures. A separate membership probe cannot confirm the report. On `ReportResult::Interrupted`, let the next state transition handle pairing or recovery. See the [sleeping sensor](examples/sleeping_sensor/sleeping_sensor.ino) for a complete sketch.
 
-For a [relay](examples/relay_device/relay_device.ino) or [smart plug](examples/smart_plug/smart_plug.ino), pass `PairableDevice::Options` as the third argument to `begin()`. Set `events` to a long-lived `TerminalEvents` implementing `apply()`. The device keeps the radio on, reconciles saved outputs and checks membership between reports. Use `setLocalOutputs()` for local controls. Sensors can also opt into `always_on`. Set `reports_power` and implement `powerState()` to add supply information at enrollment.
+For a [relay](examples/relay_device/relay_device.ino) or [smart plug](examples/smart_plug/smart_plug.ino), pass `PairableDevice::Options` as the third argument to `begin()`. Set `events` to a long-lived `DeviceEvents` implementing `apply()`. The device keeps the radio on, reconciles saved outputs and checks membership between reports. Use `setLocalOutputs()` for local controls. Sensors can also opt into `always_on`. Set `reports_power` and implement `powerState()` to add supply information at enrollment.
 
 To forget a network, hold the button for two seconds to open pairing, release it, then hold again for five seconds. A shorter second press cancels pairing and keeps the previous enrollment. Calling `forget()` also preserves the PIN. Remove the old entry separately at the hub.
+
+## Advanced station API
 
 For low-level applications, choose a role from `roo_comms::radio`. The abstract `Station` handles common framing, channel validation and event dispatch. Give a terminal or repeater a `PairingStore` for its one local enrollment. Only a hub needs a `Registry` with its recovery identity and member catalog. Both stores use `load(StorageSource::CurrentInstallation)` for the original installation and retain the v1 records. Use `StorageSource::RestoredOrUnknown` to disable traffic when the records may have been rolled back.
 
 | Role header under `roo_comms/radio/` | Station | Callbacks |
 | --- | --- | --- |
-| `terminal_station.h` | `TerminalStation` | `TerminalEvents` |
-| `repeater_station.h` | `RepeaterStation` | `TerminalEvents` |
+| `terminal_station.h` | `TerminalStation` | `DeviceEvents` |
+| `repeater_station.h` | `RepeaterStation` | `DeviceEvents` |
 | `hub_station.h` | `HubStation` | `HubEvents` |
 
-Only a `RepeaterStation` enrolled with a repeater descriptor forwards broadcasts. A hub owns admission, approval, report delivery and command tracking.
+To handle a local button with a station, construct `LocalPairing pairing(scheduler, gpio, memory)`. Call `pairing.begin(blobs)` before Wi-Fi starts and `pairing.listen(station, descriptor, flags)` after `station.begin(descriptor, flags)`. Only a `RepeaterStation` enrolled with a repeater descriptor forwards broadcasts.
 
-Construct `EspNowLink` with a `roo_scheduler::SchedulingService`, call `link.begin()`, then `station.begin()`. Long range is the default. For standard Wi-Fi rates, use `link.begin(roo_comms::kNormalMode)` and the same `PairableDevice::Options::mode` on all terminals. Dispatch the scheduler with `scheduler.run()`. ESP-NOW receive and transmit callbacks queue work on that task. Each station arms its own one-shot alarm for discovery, retries, timeouts and forwarding. Terminal applications can handle `pairingChanged`, `statusChanged` and `transmitDrained` on `TerminalEvents`. For trusted UTC, override `EspNowLink::onFrame` and supply UTC milliseconds to `received`. UTC lets a restarted hub recover a lost final enrollment reply within its original expiry. The link supplies the monotonic clock and legal channel range. Call `hub.openPairing()` on the hub or `terminal.openPairing(descriptor, digits, length)` on the device. Keep a single station and storage owner per radio and NVS namespace.
+For an injected hub, load the registry, start the link and construct `Hub hub(registry, link, events)`. Call `hub.begin()` with no arguments. A standalone `HubStation` also provides `commandAndWait()` for a bounded local wait without a transceiver universe.
+
+Construct `EspNowLink` with a `roo_scheduler::SchedulingService`, call `link.begin()`, then `station.begin(descriptor, flags)` for a terminal or `station.begin()` for a hub. Long range is the default. For standard Wi-Fi rates, use `link.begin(roo_comms::kNormalMode)` and the same `PairableDevice::Options::mode` on all terminals. Dispatch the scheduler with `scheduler.run()`. ESP-NOW receive and transmit callbacks queue work on that task. Each station arms its own one-shot alarm for discovery, retries, timeouts and forwarding. Terminal applications can handle `pairingChanged`, `statusChanged` and `transmitDrained` on `DeviceEvents`. For trusted UTC, override `EspNowLink::onFrame` and supply UTC milliseconds to `received`. UTC lets a restarted hub recover a lost final enrollment reply within its original expiry. The link supplies the monotonic clock and legal channel range. Call `hub.openPairing()` on the hub or `terminal.openPairing(descriptor, digits, length)` on the device. Keep a single station and storage owner per radio and NVS namespace.
 
 ```cpp
 // Enroll with one independent temperature probe.
-roo_comms::radio::State reading;
+roo_comms::State reading;
 reading.mutable_sensor()->add_probe_temperatures_celsius(temperature);
 station.publishState(reading);  // Checks on the first reporting wake and every five minutes by default.
 ```
 
 The optional `TerminalOptions` argument sets the local check interval in milliseconds. For a one-minute cadence, pass `TerminalOptions{60000}` after the events object. Zero disables routine checks. The optional `HubOptions` argument to `HubStation` sets the hub PIN minimum and rotation interval in days (default 90). Zero days disables calendar rotation. Counter maintenance and successor confirmation remain automatic. `Check::Now` and `probe()` explicitly request a receipt and restart the interval. Set `TerminalOptions::periodic_probes` on a powered station to check automatically between reports. The relay and repeater examples use this option and sleep in the scheduler between events. A changed interval takes effect on the first eligible report after wake.
 
-A later reading can go out immediately while the previous check is pending. Read `station.endpoint()->status()` after enrollment. `Recognized` means the hub received the checked frame under the current pairing. `Unconfirmed` means the deadline expired. Only a verified `PairingLost` disables the terminal’s enrolled traffic. The optional final argument to `publishState`, `probe` and `command` sets the wake budget in milliseconds. Use `Check::None` for transmit-only samples.
+A low-level terminal station can send a new reading while an earlier check is pending. The higher-level `PairableDevice` accepts one report at a time. Read `station.endpoint()->status()` after enrollment. `Recognized` means the hub received the checked frame under the current pairing. `Unconfirmed` means the deadline expired. Only a verified `PairingLost` disables the terminal’s enrolled traffic. The optional final argument to `publishState`, `probe` and `command` sets the wake budget in milliseconds. Use `Check::None` for transmit-only samples.
 
 The [sleeping sensor example](examples/sleeping_sensor/sleeping_sensor.ino) sends a synthetic temperature, waits for local ESP-NOW transmit completion and enters timer-driven deep sleep between notifications.
 
 For deep sleep, retain `endpoint->sleepSchedule(now_ms)` in RTC memory immediately before sleeping. Only after an ESP32 deep-sleep reset with the expected timer wake, call `station.resumeChecks(actual_sleep_ms, retained)` after `begin()`. The call consumes the RTC checkpoint and resumes the unused shared sender reservation. Discard RTC state on every other reset. Cold boots start a new check schedule. Protect the NVS recovery and pairing records as device secrets. Restoring old counter images or copying active credentials to another board requires new enrollment. Use `HubStation::reset()` for an intentional terminal reset that preserves the signing identity and enrolled repeaters. Keep the two roo_prefs payload collections and their authoritative head collection private. A raw full-flash restore requires a fresh identity and new enrollment.
-
-Applications using the earlier `roo_comms::Hub`, `roo_comms::PairableDevice` or raw `WriteRelay` helpers still select the unauthenticated protocol. Migrate both endpoints to the secure radio classes and enroll them with their pairing keys. The secure station accepts only its versioned radio frames.
 
 ## Coverage measurements
 
@@ -92,20 +130,20 @@ The [December 15 v1 bench](docs/validation/secure_radio/v1/README.md) records 1,
 
 ## Host emulation
 
-Host builds use the roo_testing 2.0 Arduino ESP32 profile. With Bazelisk 1.21
-or newer, a plain command defaults to that profile and prints a notice:
+Host builds use the roo_testing Arduino ESP32 profile. The host build also compiles the hardware bench sketch. Actual RF, deep sleep and power measurements require boards. With Bazelisk 1.21
+or newer, a plain command defaults to that profile and prints a notice.
 
     bazel test ...
     bazel test ... --config=asan
     bazel test ... --config=roo_testing_arduino_esp32
 
-The files under .roo_testing/bazelrc/esp32 are vendored from roo_testing;
-follow their canonical-source headers when refreshing them.
+The files under `.roo_testing/bazelrc/esp32` are vendored from roo_testing.
+Follow their canonical-source headers when refreshing them.
 
 ## Protocol buffers
 
-Messages use `roo_pb` 1.0.0 and require C++17 and `roo_io` 2.4.0 or newer.
-Hub adapters use the `roo_pb` descriptor API from `roo_transceivers` 1.3.0.
+Messages use `roo_pb` 1.0.0 and require C++17 and `roo_io` 2.5.0 or newer.
+Hub adapters use the `roo_pb` descriptor API from `roo_transceivers` 1.4.0.
 Use the current sibling checkouts of `roo_pb`, `roo_collections`, `roo_transceivers` and `roo_prefs` while the required updates are unreleased. The sleeping example uses `roo_prefs::RetainedPref`.
 
 The generated `src/comms.pb.h` is checked in for Arduino and PlatformIO builds.
@@ -117,7 +155,7 @@ ROO_PB_ROOT=/path/to/roo_pb bash proto/generate.sh
 
 The default generator path is a sibling `roo_pb` checkout. Generation requires
 Python 3.11+ and clang-format. Field storage limits live in
-`proto/comms.roo_pb.toml`; device descriptor payloads remain bounded to 128 bytes.
+`proto/comms.roo_pb.toml`. A custom descriptor can carry 48 bytes of configuration and a custom state can carry 128 bytes of data.
 
 Types live in `roo::comms`
 (for example, `roo::comms::Command`). Use getters, setters, and mutable

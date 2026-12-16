@@ -1,3 +1,12 @@
+# Unreleased
+
+- **Breaking API change.** The library now supports secure radio v1 exclusively. Update both peers. Devices moving from the old non-secure protocol require PIN enrollment. Existing secure installations keep their credentials and wire format. See the [migration guide](README.md#upgrading).
+- Start a `Hub`, `PairableDevice` or `Repeater` from a scheduler. The hub implements the transceiver universe and manages its default registry and radio.
+- Keep approvals tied to displayed candidates and match command results across key rotations. The hub exposes durable actuator history separately from current readings.
+- Check stored hardware profiles before applying outputs, allow sleeping devices to complete due maintenance, and report negative local send completions.
+
+---
+
 # roo_comms 1.3.0
 
 - Require `roo_pb` 1.0.0, use length-aware string views for protobuf fields, and add `DebugString()` to generated messages. Rebuild consumers for the new storage layout. Wire encoding and payload capacities are preserved.
