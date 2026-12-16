@@ -1,0 +1,113 @@
+#pragma once
+
+#include <functional>
+#include <memory>
+
+#include "esp_now_link.h"
+#include "local_pairing.h"
+#include "roo_comms/device/state_signaler.h"
+#include "roo_scheduler.h"
+
+namespace roo_comms {
+namespace radio {
+
+/// Ready invites the application to take a fresh sample. Error indicates a
+/// storage or radio startup failure.
+enum class DeviceState { Startup, Unpaired, Pairing, Ready, Error };
+
+/// Sent means local completion without a requested receipt. Only Confirmed
+/// proves hub reception. Interrupted means pairing changed during a report.
+enum class ReportResult { Sent, Confirmed, Unconfirmed, Failed, Interrupted };
+
+/// Scheduler-driven secure ESP-NOW sensor. Keep one instance alive for the
+/// lifetime of the radio. Call application methods on the scheduler task.
+class PairableDevice final : private TerminalEvents,
+                             private roo_scheduler::Executable {
+ public:
+  /// Place in trusted RTC memory. Never restore this from a backup.
+  struct Memory {
+    PairingMemory pairing{};
+    SleepSchedule schedule{};
+    int64_t sleep_start_us = 0;
+    int64_t due_us = 0;
+  };
+
+  /// Binds active-low @p button_gpio and retained @p memory to @p scheduler.
+  /// Optional @p signaler and @p storage must outlive the device. By default
+  /// use the three witnessed roo-v1-device NVS collections.
+  PairableDevice(roo_scheduler::Scheduler& scheduler, int button_gpio,
+                 Memory& memory, StateSignaler* signaler = nullptr,
+                 Blobs* storage = nullptr);
+  ~PairableDevice() override;
+
+  /// Starts button handling and enrollment once, before enabling Wi-Fi.
+  /// Keep @p descriptor alive and unchanged. @p on_state runs on the scheduler
+  /// after transitions, including initial readiness. Routine sampling starts
+  /// with Wi-Fi off. Zero @p check_interval_ms disables routine receipt checks.
+  void begin(const Descriptor& descriptor,
+             std::function<void(DeviceState)> on_state,
+             uint32_t check_interval_ms = kDefaultCheckIntervalMs);
+
+  /// Returns the last state delivered to the application.
+  DeviceState state() const { return state_; }
+
+  /// Takes one sample for transmission, consuming @p reading during the call.
+  /// Requires Ready, no outstanding report and a nonempty @p done. Returns
+  /// false without accepting a report if those conditions fail or radio startup
+  /// fails. Otherwise invokes @p done once on the scheduler after processing,
+  /// local transmit drain and LED feedback, or on timeout or interruption.
+  bool publishState(const State& reading,
+                    std::function<void(ReportResult)> done,
+                    Check check = Check::IfDue, uint16_t budget_ms = 550);
+
+  /// Sleeps until @p duration elapses or the pairing button changes. Call
+  /// after completion or startup failure. A short tap resumes the original
+  /// sleep interval. Returns false if busy or unable to arm the wake sources.
+  bool sleepFor(roo_time::Duration duration);
+
+ private:
+  static void ButtonChanged(void* context);
+  void execute(roo_scheduler::ExecutionID) override { wake(); }
+  void wake();
+  void service();
+  void serviceBeforeRadio(uint64_t now);
+  void serviceReport(uint64_t now, bool holding);
+  bool startRadio();
+  void enrolled(const Address&) override;
+  void statusChanged(Status) override { wake(); }
+  void pairingChanged(bool) override { wake(); }
+  void transmitDrained() override {
+    if (done_ != nullptr) wake();
+  }
+  void transition(DeviceState state);
+  void finish(ReportResult result);
+  void armTimer();
+
+  roo_scheduler::Scheduler& scheduler_;
+  int button_gpio_;
+  Memory& memory_;
+  StateSignaler* signaler_;
+  Blobs& storage_;
+  Registry registry_;
+  LocalPairing pairing_;
+  EspNowLink link_;
+  std::unique_ptr<TerminalStation> station_;
+  const Descriptor* descriptor_ = nullptr;
+  uint32_t check_interval_ms_ = kDefaultCheckIntervalMs;
+  DeviceState state_ = DeviceState::Startup;
+  std::function<void(DeviceState)> on_state_;
+  std::function<void(ReportResult)> done_;
+  ReportResult result_ = ReportResult::Failed;
+  bool queued_ = false;
+  bool checked_ = false;
+  bool button_wake_ = false;
+  bool radio_started_ = false;
+  uint64_t paired_until_ = 0;
+  uint64_t report_deadline_ = UINT64_MAX;
+  uint64_t feedback_until_ = UINT64_MAX;
+  roo_scheduler::SingletonTask work_;
+  roo_scheduler::SingletonTask timer_;
+};
+
+}  // namespace radio
+}  // namespace roo_comms

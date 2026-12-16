@@ -30,6 +30,10 @@ A hub receives every committed snapshot through `state()` and common power throu
 
 ## Reporting and sleep
 
+For a sleeping sensor, use `roo_comms::radio::PairableDevice` from `roo_comms/radio/pairable_device.h`. It owns local pairing, the secure terminal, ESP-NOW callbacks, receipt timeouts and the single-use sleep checkpoint. Supply a `roo_comms::RgbLedSignaler` or `MonochromeLedSignaler` for pairing indications. The RGB signaler also flashes white or red after a report.
+
+Keep a `PairableDevice::Memory` in trusted RTC memory. Pass the descriptor and a state callback to `device.begin()`, then run `scheduler.run()`. Measure on `DeviceState::Ready` and call `device.publishState(reading, done)`. Wait for the completion callback before calling `device.sleepFor()`. On `ReportResult::Interrupted`, let the next state transition handle pairing or recovery. See the [sleeping sensor](examples/sleeping_sensor/sleeping_sensor.ino) for a complete sketch.
+
 For low-level applications, choose a role from `roo_comms::radio`. The abstract `Station` handles common framing, channel validation and enrollment storage. Replace the former `Station(bool hub, ...)` constructor with the appropriate type and omit the boolean.
 
 | Role header under `roo_comms/radio/` | Station | Callbacks |
@@ -57,7 +61,7 @@ The [sleeping sensor example](examples/sleeping_sensor/sleeping_sensor.ino) send
 
 For deep sleep, retain `endpoint->sleepSchedule(now_ms)` in RTC memory immediately before sleeping. Only after an ESP32 deep-sleep reset with the expected timer wake, call `station.resumeChecks(now_ms, actual_sleep_ms, retained)` after `begin()`. The call consumes the RTC checkpoint and resumes the unused shared sender reservation. Discard RTC state on every other reset. Cold boots start a new check schedule. Protect the NVS recovery and pairing records as device secrets. Restoring old counter images or copying active credentials to another board requires new enrollment. Use `HubStation::reset()` for an intentional terminal reset that preserves the signing identity and enrolled repeaters. Keep the two roo_prefs payload collections and their authoritative head collection private. A raw full-flash restore requires a fresh identity and new enrollment.
 
-Applications using the earlier `Hub`, `PairableDevice` or raw `WriteRelay` helpers still select the unauthenticated protocol. Migrate both endpoints to the secure radio classes and enroll them with their pairing keys. The secure station accepts only its versioned radio frames.
+Applications using the earlier `roo_comms::Hub`, `roo_comms::PairableDevice` or raw `WriteRelay` helpers still select the unauthenticated protocol. Migrate both endpoints to the secure radio classes and enroll them with their pairing keys. The secure station accepts only its versioned radio frames.
 
 ## Coverage measurements
 
