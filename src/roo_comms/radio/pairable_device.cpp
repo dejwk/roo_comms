@@ -141,9 +141,11 @@ void PairableDevice::service() {
     if (!store_.ready()) {
       transition(DeviceState::Error);
     } else if (station_->pairing()) {
+      paired_until_ = 0;
       transition(DeviceState::Pairing);
     } else if (endpoint == nullptr ||
                endpoint->status() == Status::PairingLost) {
+      paired_until_ = 0;
       transition(DeviceState::Unpaired);
     } else if (now >= paired_until_) {
       paired_until_ = 0;
