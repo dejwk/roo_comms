@@ -33,10 +33,11 @@ EspNowLink::~EspNowLink() {
   radio_in_use.clear();
 }
 
-bool EspNowLink::begin() {
-  if (count_ != 0) return true;
+bool EspNowLink::begin(Mode mode) {
+  if (count_ != 0) return mode == mode_;
   if (radio_in_use.test_and_set()) return false;
-  Begin(kLongRangeMode);
+  mode_ = mode;
+  Begin(mode);
   wifi_country_t country{};
   if (esp_wifi_get_mac(WIFI_IF_STA, own_.data()) != ESP_OK ||
       esp_wifi_get_country(&country) != ESP_OK || country.schan < 1 ||

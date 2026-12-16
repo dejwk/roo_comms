@@ -166,7 +166,7 @@ void PairableDevice::enrolled(const Address& device) {
 
 bool PairableDevice::startRadio() {
   if (station_ != nullptr) return true;
-  if (!link_.begin()) return false;
+  if (!link_.begin(options_.mode)) return false;
   auto station = std::make_unique<TerminalStation>(
       store_, link_, static_cast<TerminalEvents&>(*this),
       TerminalOptions{options_.check_interval_ms, options_.always_on});

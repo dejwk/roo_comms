@@ -36,6 +36,9 @@ class PairableDevice final : private TerminalEvents {
 
     /// Zero disables periodic membership checks.
     uint32_t check_interval_ms = kDefaultCheckIntervalMs;
+
+    /// ESP-NOW mode shared with the hub and any repeaters.
+    Mode mode = kLongRangeMode;
   };
 
   /// Place in trusted RTC memory. Never restore this from a backup.

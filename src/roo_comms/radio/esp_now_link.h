@@ -2,6 +2,7 @@
 
 #include <array>
 
+#include "roo_comms.h"
 #include "roo_scheduler.h"
 #include "roo_threads/mutex.h"
 #include "station.h"
@@ -9,7 +10,7 @@
 namespace roo_comms {
 namespace radio {
 
-/// Owns the global long-range ESP-NOW receiver for one secure station.
+/// Owns the global ESP-NOW receiver for one secure station.
 /// Construct and destroy on the scheduler task. The scheduler must outlive
 /// the link, and the link must outlive the station.
 class EspNowLink : public Link {
@@ -18,8 +19,9 @@ class EspNowLink : public Link {
   ~EspNowLink() override;
 
   /// Starts ESP-NOW and reads the regulatory channel range. Returns false if
-  /// another link already owns the radio.
-  bool begin();
+  /// another link already owns the radio or this link has a different mode.
+  /// Use the same @p mode on all participants.
+  bool begin(Mode mode = kLongRangeMode);
 
   Address address() const override { return own_; }
   uint64_t now() const override;
@@ -49,6 +51,7 @@ class EspNowLink : public Link {
   void setTimer(uint64_t due) override;
   void dispatch();
 
+  Mode mode_ = kLongRangeMode;
   Address own_{};
   uint8_t first_ = 0;
   uint8_t count_ = 0;

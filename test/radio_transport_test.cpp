@@ -1,3 +1,4 @@
+#include <esp_wifi.h>
 #include <gtest/gtest.h>
 
 #include <vector>
@@ -19,6 +20,26 @@ struct RecordingLink : radio::EspNowLink {
     frames.push_back(frame);
   }
 };
+
+// Verifies the configured Wi-Fi mode survives repeated startup and the
+// default long-range link can reclaim the radio after shutdown.
+TEST(SecureTransport, RadioMode) {
+  roo_scheduler::SchedulingService scheduler;
+  uint8_t protocols = 0;
+  {
+    radio::EspNowLink link(scheduler);
+    ASSERT_TRUE(link.begin(kNormalMode));
+    EXPECT_TRUE(link.begin(kNormalMode));
+    EXPECT_FALSE(link.begin(kLongRangeMode));
+    ASSERT_EQ(esp_wifi_get_protocol(WIFI_IF_STA, &protocols), ESP_OK);
+    EXPECT_EQ(protocols,
+              WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N);
+  }
+  radio::EspNowLink link(scheduler);
+  ASSERT_TRUE(link.begin());
+  ASSERT_EQ(esp_wifi_get_protocol(WIFI_IF_STA, &protocols), ESP_OK);
+  EXPECT_EQ(protocols, WIFI_PROTOCOL_LR);
+}
 
 // Verifies temporary broadcast peers survive delayed send completions and
 // acquisition failures preserve existing peers.
