@@ -35,8 +35,8 @@ struct Events : TerminalEvents {
 } events;
 Descriptor role;
 PairingMemory memory;
-LocalPairing pairing(4, memory);
 std::unique_ptr<TerminalStation> device;
+LocalPairing pairing(scheduler, 4, memory);
 }  // namespace
 
 void setup() {
@@ -50,7 +50,11 @@ void setup() {
     return;
   }
   device = std::make_unique<TerminalStation>(store, radio_link, events);
-  if (!device->begin()) device.reset();
+  if (!device->begin()) {
+    device.reset();
+    return;
+  }
+  pairing.listen(*device, role, kActuator);
 }
 
 void loop() {
@@ -60,7 +64,6 @@ void loop() {
   }
   uint64_t now = esp_timer_get_time() / 1000;
   scheduler.executeEligibleTasks();
-  pairing.poll(now, *device, role, kActuator);
   static uint64_t next = 0;
   if (!device->pairing() && device->endpoint() != nullptr) {
     int key = Serial.read();

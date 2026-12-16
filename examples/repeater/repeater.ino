@@ -21,7 +21,6 @@ namespace {
 RTC_DATA_ATTR
 #endif
 PairingMemory pairing_memory{};
-LocalPairing pairing(ROO_PAIRING_BUTTON, pairing_memory);
 
 roo_scheduler::SchedulingService scheduler;
 EspNowLink radio_link(scheduler);
@@ -37,6 +36,7 @@ class Events : public TerminalEvents {
 } events;
 std::unique_ptr<RepeaterStation> device;
 Descriptor descriptor;
+LocalPairing pairing(scheduler, ROO_PAIRING_BUTTON, pairing_memory);
 }  // namespace
 void setup() {
   Serial.begin(115200);
@@ -51,6 +51,7 @@ void setup() {
     device.reset();
     return;
   }
+  pairing.listen(*device, descriptor);
   Serial.printf("Station MAC: %02X:%02X:%02X:%02X:%02X:%02X\n",
                 radio_link.address()[0], radio_link.address()[1],
                 radio_link.address()[2], radio_link.address()[3],
@@ -68,7 +69,6 @@ void loop() {
   }
   uint64_t now = esp_timer_get_time() / 1000;
   scheduler.executeEligibleTasks();
-  pairing.poll(now, *device, descriptor);
   static Status previous = Status::Idle;
   const Endpoint* endpoint = device->endpoint();
   if (!device->pairing() && endpoint != nullptr && endpoint->checkDue(now)) {

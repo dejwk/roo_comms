@@ -40,11 +40,11 @@ class PairingButton {
   Press update(uint64_t now, bool down, bool pairing);
 
   /// Inhibit sleep until the input settles or a hold completes.
-  bool holding() const { return nextPoll() != UINT64_MAX; }
+  bool holding() const { return deadline() != UINT64_MAX; }
 
   /// Next debounce or hold deadline in milliseconds. Wait for a GPIO edge
   /// when this returns UINT64_MAX.
-  uint64_t nextPoll() const;
+  uint64_t deadline() const;
 
   /// While true, sleep should arm wake on release instead of another press.
   bool consumed() const { return consumed_; }

@@ -1,6 +1,9 @@
 #pragma once
+#include <functional>
+
 #include "roo_comms/radio/device_key.h"
 #include "roo_comms/radio/terminal_station.h"
+#include "roo_scheduler.h"
 
 namespace roo_comms {
 namespace radio {
@@ -16,36 +19,34 @@ struct PairingMemory {
 class LocalPairing {
  public:
   /// Binds the active-low button and its application-owned retained state.
-  LocalPairing(int gpio, PairingMemory& memory)
-      : gpio_(gpio), memory_(memory) {}
+  LocalPairing(roo_scheduler::SchedulingService& scheduler, int gpio,
+               PairingMemory& memory);
+  ~LocalPairing();
 
   /// Latches power-on recovery and checks the device key with Wi-Fi off.
   /// On a failed key lookup the existing enrollment can still operate.
   void begin(Blobs& storage);
 
-  /// Services cancellation and a two-second press. Returns true while a
-  /// fresh press still needs a decision. Pass the exact advertised flags.
-  bool poll(uint64_t now, TerminalStation& station,
-            const Descriptor& descriptor, uint8_t flags = 0);
-
-  /// Poll on button edges and at this monotonic millisecond, if any.
-  uint64_t nextPoll() const { return button_.nextPoll(); }
-
-  /// Arms the next button edge before sleep. A consumed press wakes on release.
-  bool armWake();
-
-  /// Samples a button wake before starting the radio. True latches a pairing
-  /// request for poll(). While nextPoll() is finite, wait for an edge or that
-  /// deadline before sampling again.
-  bool pollPress(uint64_t now);
-
-  /// Waits for the initial press decision before enabling the radio on a
-  /// button wake. Returns true if the user requested pairing.
-  bool awaitPress();
+  /// Starts listening after station.begin(). Keep the station, descriptor
+  /// and scheduler alive. Button events run on the station task.
+  void listen(TerminalStation& station, const Descriptor& descriptor,
+              uint8_t flags = 0);
 
  private:
+  friend class PairableDevice;
+  static void ButtonChanged(void* context);
+  void watch(std::function<void()> changed);
+  void sample(TerminalStation* station);
+  void open(TerminalStation& station, const Descriptor& descriptor,
+            uint8_t flags = 0);
+  bool holding() const { return button_.holding(); }
+  bool armWake();
   void show(const Address& mac);
   bool down() const;
+  roo_scheduler::SchedulingService& scheduler_;
+  std::function<void()> changed_;
+  roo_scheduler::Task edge_;
+  roo_scheduler::SingletonTask timer_;
   int gpio_;
   PairingMemory& memory_;
   PairingButton button_;

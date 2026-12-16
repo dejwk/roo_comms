@@ -96,7 +96,7 @@ void PairingButton::consume() {
   hold_at_ = UINT64_MAX;
 }
 
-uint64_t PairingButton::nextPoll() const {
+uint64_t PairingButton::deadline() const {
   return raw_ != pressed_ ? changed_at_ + kDebounceMs : hold_at_;
 }
 

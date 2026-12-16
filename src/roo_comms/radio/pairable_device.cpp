@@ -31,25 +31,17 @@ int64_t WallUs() {
 
 }  // namespace
 
-PairableDevice::PairableDevice(roo_scheduler::Scheduler& scheduler,
+PairableDevice::PairableDevice(roo_scheduler::SchedulingService& scheduler,
                                int button_gpio, Memory& memory,
                                StateSignaler* signaler, Blobs* storage)
-    : scheduler_(scheduler),
-      button_gpio_(button_gpio),
-      memory_(memory),
+    : memory_(memory),
       signaler_(signaler),
       storage_(storage == nullptr ? DefaultStorage() : *storage),
       store_(storage_),
-      pairing_(button_gpio, memory.pairing),
       link_(scheduler),
       work_(scheduler, [this] { service(); }),
-      timer_(scheduler, [this] { service(); }) {}
-
-PairableDevice::~PairableDevice() {
-  if (descriptor_ != nullptr) {
-    detachInterrupt(digitalPinToInterrupt(button_gpio_));
-  }
-}
+      timer_(scheduler, [this] { service(); }),
+      pairing_(scheduler, button_gpio, memory.pairing) {}
 
 void PairableDevice::begin(const Descriptor& descriptor,
                            std::function<void(DeviceState)> on_state,
@@ -61,22 +53,7 @@ void PairableDevice::begin(const Descriptor& descriptor,
   button_wake_ = esp_reset_reason() == ESP_RST_DEEPSLEEP && !IsTimerWake();
   if (!IsTimerWake()) memory_.schedule = {};
   pairing_.begin(storage_);
-  attachInterruptArg(digitalPinToInterrupt(button_gpio_), ButtonChanged, this,
-                     CHANGE);
-  wake();
-}
-
-void ARDUINO_ISR_ATTR PairableDevice::ButtonChanged(void* context) {
-  auto* device = static_cast<PairableDevice*>(context);
-#if ROO_THREADS_HAS_ISR_SUPPORT
-  // A full queue already contains earlier edges that resample this pin.
-  device->scheduler_.tryScheduleNowFromIsr(*device);
-#elif defined(ROO_TESTING)
-  // The host GPIO shim invokes callbacks in ordinary thread context.
-  device->wake();
-#else
-#error "PairableDevice requires ISR support from roo_threads"
-#endif
+  pairing_.watch([this] { service(); });
 }
 
 void PairableDevice::wake() {
@@ -108,8 +85,7 @@ void PairableDevice::enrolled(const Address&) {
 
 bool PairableDevice::startRadio() {
   if (station_ != nullptr) return true;
-  if (radio_started_ || !link_.begin()) return false;
-  radio_started_ = true;
+  if (!link_.begin()) return false;
   auto station = std::make_unique<TerminalStation>(
       store_, link_, static_cast<TerminalEvents&>(*this), check_interval_ms_);
   if (!station->begin()) return false;
@@ -125,9 +101,9 @@ bool PairableDevice::startRadio() {
 }
 
 // Keep Wi-Fi off while waiting for a hold, initial pairing or a fresh sample.
-void PairableDevice::serviceBeforeRadio(uint64_t now) {
-  const bool request = pairing_.pollPress(now);
-  if (pairing_.nextPoll() != UINT64_MAX) return;
+void PairableDevice::serviceBeforeRadio() {
+  if (pairing_.holding()) return;
+  const bool request = pairing_.requested_;
   if (button_wake_) {
     button_wake_ = false;
     const int64_t remaining = memory_.due_us - WallUs();
@@ -155,9 +131,11 @@ void PairableDevice::serviceBeforeRadio(uint64_t now) {
 
 void PairableDevice::service() {
   if (state_ == DeviceState::Error) return;
-  if (station_ == nullptr) serviceBeforeRadio(NowMs());
+  pairing_.sample(station_.get());
+  if (station_ == nullptr) serviceBeforeRadio();
   if (station_ != nullptr) {
-    const bool holding = pairing_.poll(NowMs(), *station_, *descriptor_);
+    if (pairing_.requested_) pairing_.open(*station_, *descriptor_);
+    const bool holding = pairing_.holding();
     const Endpoint* endpoint = station_->endpoint();
     const uint64_t now = NowMs();
     if (!store_.ready()) {
@@ -177,9 +155,8 @@ void PairableDevice::service() {
 }
 
 void PairableDevice::armTimer() {
-  uint64_t due = pairing_.nextPoll();
-  if (paired_until_ != 0) due = std::min(due, paired_until_);
-  if (pairing_.nextPoll() == UINT64_MAX) {
+  uint64_t due = paired_until_ != 0 ? paired_until_ : UINT64_MAX;
+  if (!pairing_.holding()) {
     due = std::min({due, report_deadline_, feedback_until_});
   }
   if (due == UINT64_MAX || state_ == DeviceState::Error) {
@@ -252,7 +229,8 @@ void PairableDevice::finish(ReportResult result) {
 
 bool PairableDevice::sleepFor(roo_time::Duration duration) {
   if (duration.inMicros() <= 0 || done_ != nullptr ||
-      state_ == DeviceState::Pairing || pairing_.nextPoll() != UINT64_MAX ||
+      state_ == DeviceState::Pairing ||
+      (state_ != DeviceState::Error && pairing_.holding()) ||
       !pairing_.armWake() ||
       esp_sleep_enable_timer_wakeup(duration.inMicros()) != ESP_OK) {
     return false;

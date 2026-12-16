@@ -26,6 +26,8 @@ On a classic ESP32 using GPIO 0, power on with BOOT released, then tap it within
 
 The [motion example](examples/binary_sensor/binary_sensor.ino) uses GPIO 5 and a retriggerable three-second interval. The [plug example](examples/smart_plug/smart_plug.ino) models an unloaded outlet with an indicator on GPIO 2. Press `t` for a local change or `w` to simulate one additional watt-hour in the persistent meter. Both examples use a separate pairing button on GPIO 4.
 
+For a powered terminal, construct `LocalPairing pairing(scheduler, gpio, memory)`. Call `pairing.begin(blobs)` before Wi-Fi starts and `pairing.listen(station, descriptor, flags)` after the station starts. Both this helper and `PairableDevice` use GPIO interrupts and one-shot timers. A press or release must settle for 20 ms. The two-second hold includes that interval. A held button cannot cancel its own pairing request.
+
 A hub receives every committed snapshot through `state()` and common power through `powerStateReceived()`. Track the pairing, generation and ID returned by `command()`. A covering State resolves each still-live goal through `commandFinished()`. A mismatch reports only the remaining differing bits. Issuing a corrective Command is an application decision.
 
 ### Serve a secure hub through roo_transceivers

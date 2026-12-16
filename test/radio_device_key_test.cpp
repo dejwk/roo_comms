@@ -65,29 +65,65 @@ TEST(DeviceKey, Interrupted) {
   EXPECT_EQ(store.reads, 3u);
 }
 
-// Verifies an early release cancels the wake deadline and a full hold
-// latches the request until the radio starts.
+// Verifies an early release cancels the hold and a full press yields a
+// single pairing request even if dispatch was delayed.
 TEST(DeviceKey, ButtonWake) {
+  PairingButton button;
+  EXPECT_EQ(button.update(10, true, false), Press::None);
+  EXPECT_EQ(button.deadline(), 30u);
+  EXPECT_EQ(button.update(30, true, false), Press::None);
+  EXPECT_EQ(button.deadline(), 2010u);
+  EXPECT_EQ(button.update(100, false, false), Press::None);
+  EXPECT_EQ(button.deadline(), 120u);
+  EXPECT_EQ(button.update(120, false, false), Press::None);
+  EXPECT_EQ(button.deadline(), UINT64_MAX);
+  EXPECT_EQ(button.update(200, true, false), Press::None);
+  EXPECT_EQ(button.update(2200, true, false), Press::Pair);
+  EXPECT_EQ(button.deadline(), UINT64_MAX);
+  EXPECT_EQ(button.update(2210, true, true), Press::None);
+}
+
+// Verifies the scheduler handles cancellation without a loop and releases
+// pending input work when the owner goes away.
+TEST(DeviceKey, LocalButtonDispatch) {
+  struct Radio : Link {
+    Address address() const override { return {2}; }
+    uint64_t now() const override { return roo_time::Uptime::Now().inMillis(); }
+    uint8_t first() const override { return 1; }
+    uint8_t count() const override { return 3; }
+    bool tune(uint8_t) override { return true; }
+    bool send(const Address&, const Packet&) override { return true; }
+    void setTimer(uint64_t) override {}
+  } link;
+  roo_scheduler::SchedulingService scheduler;
+  testing::MemoryBlobs blobs;
+  PairingStore store(blobs);
+  ASSERT_EQ(store.load(StorageSource::CurrentInstallation), Read::Ok);
+  TerminalEvents events;
+  TerminalStation station(store, link, events);
+  ASSERT_TRUE(station.begin());
+  Descriptor descriptor;
+  descriptor.mutable_sensor()->set_temperature_probe_count(1);
+  ASSERT_TRUE(station.openPairing(descriptor, "123456", 6));
   constexpr int kPin = 5;
   PairingMemory memory;
-  LocalPairing pairing(kPin, memory);
-  pinMode(kPin, OUTPUT);
-  digitalWrite(kPin, LOW);
-  EXPECT_FALSE(pairing.pollPress(10));
-  EXPECT_EQ(pairing.nextPoll(), 30u);
-  EXPECT_FALSE(pairing.pollPress(30));
-  EXPECT_EQ(pairing.nextPoll(), 2010u);
   digitalWrite(kPin, HIGH);
-  EXPECT_FALSE(pairing.pollPress(100));
-  EXPECT_EQ(pairing.nextPoll(), 120u);
-  EXPECT_FALSE(pairing.pollPress(120));
-  EXPECT_EQ(pairing.nextPoll(), UINT64_MAX);
-  digitalWrite(kPin, LOW);
-  EXPECT_FALSE(pairing.pollPress(200));
-  EXPECT_TRUE(pairing.pollPress(2200));
-  EXPECT_EQ(pairing.nextPoll(), UINT64_MAX);
-  digitalWrite(kPin, HIGH);
-  EXPECT_TRUE(pairing.pollPress(2210));
+  {
+    LocalPairing button(scheduler, kPin, memory);
+    button.begin(blobs);
+    button.listen(station, descriptor);
+    pinMode(kPin, OUTPUT);
+    digitalWrite(kPin, LOW);
+    scheduler.executeEligibleTasks();
+    EXPECT_TRUE(station.pairing());
+    EXPECT_NE(scheduler.getNearestExecutionTime(), roo_time::Uptime::Max());
+    delay(25);
+    scheduler.executeEligibleTasks();
+    EXPECT_FALSE(station.pairing());
+    EXPECT_EQ(scheduler.getNearestExecutionTime(), roo_time::Uptime::Max());
+    digitalWrite(kPin, HIGH);
+  }
+  EXPECT_EQ(scheduler.getNearestExecutionTime(), roo_time::Uptime::Max());
   pinMode(kPin, INPUT);
 }
 
@@ -96,14 +132,14 @@ TEST(DeviceKey, Button) {
   PairingButton b;
   EXPECT_EQ(b.update(0, true, false), Press::None);
   EXPECT_TRUE(b.holding());
-  EXPECT_EQ(b.nextPoll(), 20u);
+  EXPECT_EQ(b.deadline(), 20u);
   EXPECT_EQ(b.update(20, true, false), Press::None);
-  EXPECT_EQ(b.nextPoll(), 2000u);
+  EXPECT_EQ(b.deadline(), 2000u);
   EXPECT_EQ(b.update(1999, true, false), Press::None);
   EXPECT_EQ(b.update(2000, true, false), Press::Pair);
   EXPECT_EQ(b.update(5000, true, true), Press::None);
   EXPECT_FALSE(b.holding());
-  EXPECT_EQ(b.nextPoll(), UINT64_MAX);
+  EXPECT_EQ(b.deadline(), UINT64_MAX);
   b.update(5001, false, true);
   EXPECT_EQ(b.update(5002, true, true), Press::None);
   EXPECT_TRUE(b.consumed());
@@ -123,7 +159,7 @@ TEST(DeviceKey, ConsumedWake) {
   EXPECT_TRUE(restored.holding());
   EXPECT_EQ(restored.update(10002, true, false), Press::None);
   EXPECT_TRUE(restored.consumed());
-  EXPECT_EQ(restored.nextPoll(), UINT64_MAX);
+  EXPECT_EQ(restored.deadline(), UINT64_MAX);
   restored.update(10100, false, false);
   restored.update(10120, false, false);
   EXPECT_FALSE(restored.consumed());
@@ -141,7 +177,7 @@ TEST(DeviceKey, UnstableEdges) {
   button.update(120, true, false);
   button.update(2099, false, false);
   EXPECT_EQ(button.update(2100, false, false), Press::None);
-  EXPECT_EQ(button.nextPoll(), 2119u);
+  EXPECT_EQ(button.deadline(), 2119u);
   EXPECT_EQ(button.update(2119, false, false), Press::None);
   EXPECT_FALSE(button.holding());
 }

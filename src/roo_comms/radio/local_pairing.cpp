@@ -1,7 +1,8 @@
 #include "local_pairing.h"
 
 #include <Arduino.h>
-#include <esp_timer.h>
+
+#include <utility>
 #ifndef ROO_TESTING
 #include <bootloader_random.h>
 #include <esp_mac.h>
@@ -12,8 +13,48 @@
 namespace roo_comms {
 namespace radio {
 namespace {
-uint64_t Now() { return esp_timer_get_time() / 1000; }
+uint64_t Now() { return roo_time::Uptime::Now().inMillis(); }
 }  // namespace
+
+LocalPairing::LocalPairing(roo_scheduler::SchedulingService& scheduler,
+                           int gpio, PairingMemory& memory)
+    : scheduler_(scheduler),
+      edge_([this] { changed_(); }),
+      timer_(scheduler, [this] { changed_(); }),
+      gpio_(gpio),
+      memory_(memory) {}
+
+LocalPairing::~LocalPairing() {
+  if (changed_ == nullptr) return;
+  detachInterrupt(digitalPinToInterrupt(gpio_));
+  scheduler_.cancelAndWait(edge_);
+}
+
+void ARDUINO_ISR_ATTR LocalPairing::ButtonChanged(void* context) {
+  auto* pairing = static_cast<LocalPairing*>(context);
+#if ROO_THREADS_HAS_ISR_SUPPORT
+  pairing->scheduler_.tryScheduleNowFromIsr(pairing->edge_);
+#elif defined(ROO_TESTING)
+  pairing->scheduler_.scheduleNow(pairing->edge_);
+#else
+#error "LocalPairing requires ISR support from roo_threads"
+#endif
+}
+
+void LocalPairing::watch(std::function<void()> changed) {
+  if (changed_ != nullptr) return;
+  changed_ = std::move(changed);
+  attachInterruptArg(digitalPinToInterrupt(gpio_), ButtonChanged, this, CHANGE);
+  timer_.scheduleNow();
+}
+
+void LocalPairing::listen(TerminalStation& station,
+                          const Descriptor& descriptor, uint8_t flags) {
+  watch([this, &station, &descriptor, flags] {
+    sample(&station);
+    if (requested_) open(station, descriptor, flags);
+  });
+}
 
 bool LocalPairing::down() const { return digitalRead(gpio_) == LOW; }
 
@@ -93,36 +134,35 @@ void LocalPairing::begin(Blobs& storage) {
   }
 }
 
-bool LocalPairing::pollPress(uint64_t now) {
-  if (button_.update(now, down(), false) == Press::Pair) requested_ = true;
-  return requested_;
-}
-
-bool LocalPairing::awaitPress() {
-  while (!pollPress(Now()) && button_.holding()) delay(5);
-  return requested_;
-}
-
-bool LocalPairing::poll(uint64_t now, TerminalStation& station,
-                        const Descriptor& descriptor, uint8_t flags) {
-  Press action = button_.update(now, down(), station.pairing());
+void LocalPairing::sample(TerminalStation* station) {
+  const Press action =
+      button_.update(Now(), down(), station != nullptr && station->pairing());
   if (action == Press::Cancel) {
-    station.cancel();
-  } else if (requested_ || action == Press::Pair) {
-    requested_ = false;
-    if (deferred_ != nullptr) {
-      LoadPin(*deferred_, mac_, memory_.key, pin_, true);
-      deferred_ = nullptr;
-    }
-    bool opened =
-        pin_.length != 0 &&
-        station.openPairing(descriptor,
-                            reinterpret_cast<const char*>(pin_.digits.data()),
-                            pin_.length, flags);
-    Serial.println(opened ? "Searching for ready hub."
-                          : "Cannot start pairing.");
+    station->cancel();
+  } else if (action == Press::Pair) {
+    requested_ = true;
   }
-  return button_.holding();
+  if (button_.holding()) {
+    timer_.scheduleOn(roo_time::Uptime::Start() +
+                      roo_time::Millis(button_.deadline()));
+  } else {
+    timer_.cancel();
+  }
+}
+
+void LocalPairing::open(TerminalStation& station, const Descriptor& descriptor,
+                        uint8_t flags) {
+  requested_ = false;
+  if (deferred_ != nullptr) {
+    LoadPin(*deferred_, mac_, memory_.key, pin_, true);
+    deferred_ = nullptr;
+  }
+  bool opened =
+      pin_.length != 0 &&
+      station.openPairing(descriptor,
+                          reinterpret_cast<const char*>(pin_.digits.data()),
+                          pin_.length, flags);
+  Serial.println(opened ? "Searching for ready hub." : "Cannot start pairing.");
 }
 
 bool LocalPairing::armWake() {

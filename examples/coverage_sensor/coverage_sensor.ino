@@ -24,7 +24,6 @@ namespace {
 RTC_DATA_ATTR
 #endif
 PairingMemory pairing_memory{};
-LocalPairing pairing(ROO_PAIRING_BUTTON, pairing_memory);
 
 roo_scheduler::SchedulingService scheduler;
 EspNowLink radio_link(scheduler);
@@ -40,6 +39,7 @@ class Events : public TerminalEvents {
 } events;
 std::unique_ptr<TerminalStation> device;
 Descriptor descriptor;
+LocalPairing pairing(scheduler, ROO_PAIRING_BUTTON, pairing_memory);
 }  // namespace
 void setup() {
   Serial.begin(115200);
@@ -56,6 +56,7 @@ void setup() {
     device.reset();
     return;
   }
+  pairing.listen(*device, descriptor);
   Serial.printf("Station MAC: %02X:%02X:%02X:%02X:%02X:%02X\n",
                 radio_link.address()[0], radio_link.address()[1],
                 radio_link.address()[2], radio_link.address()[3],
@@ -74,7 +75,6 @@ void loop() {
   }
   uint64_t now = esp_timer_get_time() / 1000;
   scheduler.executeEligibleTasks();
-  pairing.poll(now, *device, descriptor);
   // Send 1,000 checked, environmental samples at one-second intervals. Each
   // row measures a real radio exchange. The five values are bench inputs.
   static unsigned sent = 0;

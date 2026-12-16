@@ -21,8 +21,7 @@ enum class ReportResult { Sent, Confirmed, Unconfirmed, Failed, Interrupted };
 
 /// Scheduler-driven secure ESP-NOW sensor. Keep one instance alive for the
 /// lifetime of the radio. Call application methods on the scheduler task.
-class PairableDevice final : private TerminalEvents,
-                             private roo_scheduler::Executable {
+class PairableDevice final : private TerminalEvents {
  public:
   /// Place in trusted RTC memory. Never restore this from a backup.
   struct Memory {
@@ -35,10 +34,9 @@ class PairableDevice final : private TerminalEvents,
   /// Binds active-low @p button_gpio and retained @p memory to @p scheduler.
   /// Optional @p signaler and @p storage must outlive the device. By default
   /// use the three witnessed roo-v1-device NVS collections.
-  PairableDevice(roo_scheduler::Scheduler& scheduler, int button_gpio,
+  PairableDevice(roo_scheduler::SchedulingService& scheduler, int button_gpio,
                  Memory& memory, StateSignaler* signaler = nullptr,
                  Blobs* storage = nullptr);
-  ~PairableDevice() override;
 
   /// Starts button handling and enrollment once, before enabling Wi-Fi.
   /// Keep @p descriptor alive and unchanged. @p on_state runs on the scheduler
@@ -66,11 +64,9 @@ class PairableDevice final : private TerminalEvents,
   bool sleepFor(roo_time::Duration duration);
 
  private:
-  static void ButtonChanged(void* context);
-  void execute(roo_scheduler::ExecutionID) override { wake(); }
   void wake();
   void service();
-  void serviceBeforeRadio(uint64_t now);
+  void serviceBeforeRadio();
   void serviceReport(uint64_t now, bool holding);
   bool startRadio();
   void enrolled(const Address&) override;
@@ -83,13 +79,10 @@ class PairableDevice final : private TerminalEvents,
   void finish(ReportResult result);
   void armTimer();
 
-  roo_scheduler::Scheduler& scheduler_;
-  int button_gpio_;
   Memory& memory_;
   StateSignaler* signaler_;
   Blobs& storage_;
   PairingStore store_;
-  LocalPairing pairing_;
   EspNowLink link_;
   std::unique_ptr<TerminalStation> station_;
   const Descriptor* descriptor_ = nullptr;
@@ -101,12 +94,12 @@ class PairableDevice final : private TerminalEvents,
   bool queued_ = false;
   bool checked_ = false;
   bool button_wake_ = false;
-  bool radio_started_ = false;
   uint64_t paired_until_ = 0;
   uint64_t report_deadline_ = UINT64_MAX;
   uint64_t feedback_until_ = UINT64_MAX;
   roo_scheduler::SingletonTask work_;
   roo_scheduler::SingletonTask timer_;
+  LocalPairing pairing_;
 };
 
 }  // namespace radio
