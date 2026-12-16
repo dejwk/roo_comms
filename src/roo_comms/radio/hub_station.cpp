@@ -134,8 +134,7 @@ void HubStation::cancel() {
 
 bool HubStation::openPairing() {
   const uint64_t now = link_.now();
-  if (!registry_.ready() || options_.minimum_pin < 4 ||
-      options_.minimum_pin > 10) {
+  if (!active() || options_.minimum_pin < 4 || options_.minimum_pin > 10) {
     return false;
   }
   cancel();
@@ -147,18 +146,18 @@ bool HubStation::openPairing() {
 bool HubStation::approve(const Address& mac, const Selection& displayed,
                          const char* digits, size_t length, bool replace) {
   const uint64_t now = link_.now();
-  if (now >= window_ || !registry_.ready() ||
+  if (now >= window_ || !active() ||
       (registry_.device(mac) != nullptr && !replace)) {
     return false;
   }
-  size_t active = 0;
+  size_t approvals = 0;
   Candidate* chosen = nullptr;
   for (auto& c : candidates_) {
-    if (c->attempt != nullptr) ++active;
+    if (c->attempt != nullptr) ++approvals;
     if (c->mac == mac) chosen = c.get();
   }
   Pin pin;
-  if (chosen == nullptr || chosen->consumed || active >= 4 ||
+  if (chosen == nullptr || chosen->consumed || approvals >= 4 ||
       !ParseCode(digits, length, pin)) {
     return false;
   }
@@ -321,7 +320,7 @@ void HubStation::data(uint64_t now, uint64_t utc, const Packet& p) {
 }
 
 uint64_t HubStation::deadline() const {
-  if (!registry_.ready()) return UINT64_MAX;
+  if (!active()) return UINT64_MAX;
   uint64_t due = UINT64_MAX;
   if (window_ != 0) {
     due = window_;
@@ -336,7 +335,7 @@ uint64_t HubStation::deadline() const {
 }
 
 void HubStation::onTimer(uint64_t now) {
-  if (!registry_.ready()) return;
+  if (!active()) return;
   Packet out;
   if (window_ != 0 && now >= window_) cancel();
   if (window_ != 0) {
@@ -357,7 +356,7 @@ uint32_t HubStation::command(const Address& device, const Command& msg,
   const uint64_t now = link_.now();
   auto* p = lookup(device);
   Packet out;
-  if (!registry_.ready() || p == nullptr) return 0;
+  if (!active() || p == nullptr) return 0;
   uint32_t id = p->endpoint.command(now, msg, out, budget_ms);
   const bool sent = id != 0 && sendEndpoint(p->endpoint, out);
   update();
@@ -365,7 +364,7 @@ uint32_t HubStation::command(const Address& device, const Command& msg,
 }
 
 bool HubStation::remove(Address mac) {
-  if (!registry_.remove(mac)) return false;
+  if (!active() || !registry_.remove(mac)) return false;
   // Keep other approvals, command deadlines and recovery windows intact.
   for (auto it = candidates_.begin(); it != candidates_.end(); ++it) {
     if ((*it)->mac != mac) continue;
@@ -383,7 +382,7 @@ bool HubStation::remove(Address mac) {
 }
 
 bool HubStation::reset() {
-  if (!registry_.reset()) return false;
+  if (!active() || !registry_.reset()) return false;
   peers_.erase(std::remove_if(peers_.begin(), peers_.end(),
                               [&](const auto& peer) {
                                 return registry_.device(peer->mac) == nullptr;

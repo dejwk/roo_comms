@@ -100,7 +100,7 @@ class HubStation final : public Station {
 
   Peer* lookup(const Address& device) const;
   uint8_t channel() const override { return registry_.identity().channel; }
-  bool ready() const override { return registry_.ready(); }
+  bool storageReady() const override { return registry_.ready(); }
   bool attach(const Entry& entry);
 
   void commission(uint64_t now, uint64_t utc, const Address& from,

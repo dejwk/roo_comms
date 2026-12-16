@@ -59,11 +59,13 @@ bool Station::legal(uint8_t ch) const {
 }
 
 bool Station::initialize() {
-  if (link_.station_ == this) {
+  if (link_.station_ != nullptr) {
+    if (link_.station_ != this) return false;
     link_.station_ = nullptr;
     link_.setTimer(UINT64_MAX);
+    cancel();
   }
-  if (!ready() || link_.first() < 1 || link_.count() == 0 ||
+  if (!storageReady() || link_.first() < 1 || link_.count() == 0 ||
       link_.first() + link_.count() > 15) {
     return false;
   }
@@ -87,7 +89,7 @@ bool Station::sendEndpoint(Endpoint& endpoint, const Packet& packet) {
 
 void Station::receive(uint64_t now, uint64_t utc, const Address& from,
                       const Address& dest, uint8_t channel, const Packet& p) {
-  if (!ready() || !legal(channel)) return;
+  if (!storageReady() || !legal(channel)) return;
   Commission m;
   if (Decode(p, m)) {
     commission(now, utc, from, dest, channel, p, m);

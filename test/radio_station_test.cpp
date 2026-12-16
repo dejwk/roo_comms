@@ -134,6 +134,39 @@ TEST(Station, DiscoveryDeadlines) {
   EXPECT_EQ(link.due, UINT64_MAX);
 }
 
+// Verifies a failed second owner cannot transmit or retune an active link,
+// and restarting the owner discards its pending discovery and alarm.
+TEST(Station, ExclusiveLink) {
+  testing::MemoryBlobs db;
+  PairingStore store(db);
+  ASSERT_EQ(store.load(StorageSource::CurrentInstallation), Read::Ok);
+  std::deque<Air> bus;
+  TestLink link(2, bus);
+  Events events;
+  Descriptor role;
+  role.mutable_sensor()->set_temperature_probe_count(1);
+  TerminalStation first(store, link, events);
+  ASSERT_TRUE(first.begin());
+  ASSERT_TRUE(first.openPairing(role, "123456", 6));
+  link.advance(link.due);
+  ASSERT_EQ(link.channel, 2);
+  const uint64_t due = link.due;
+  bus.clear();
+  {
+    TerminalStation other(store, link, events);
+    EXPECT_FALSE(other.begin());
+    EXPECT_FALSE(other.openPairing(role, "123456", 6));
+    other.cancel();
+  }
+  EXPECT_TRUE(bus.empty());
+  EXPECT_EQ(link.channel, 2);
+  EXPECT_EQ(link.due, due);
+  ASSERT_TRUE(first.begin());
+  EXPECT_FALSE(first.pairing());
+  EXPECT_FALSE(events.pairing);
+  EXPECT_EQ(link.due, UINT64_MAX);
+}
+
 // Verifies nonce-only restarts preserve input, changes invalidate stale
 // approval, and a competing advertisement cannot restart an approved PAKE.
 TEST(Station, ExactApproval) {
@@ -188,6 +221,10 @@ TEST(Station, ExactApproval) {
   offer();
   EXPECT_EQ(events.candidates, 3);
   link.time = 13;
+  EXPECT_FALSE(hub.approve(sender, events.selection, "000001", 6));
+  ASSERT_TRUE(hub.begin());
+  EXPECT_FALSE(hub.pairing());
+  ASSERT_TRUE(hub.openPairing());
   EXPECT_FALSE(hub.approve(sender, events.selection, "000001", 6));
 }
 
@@ -260,7 +297,8 @@ TEST(Station, CommissionAndRecover) {
   ASSERT_TRUE(dev.probe());
   drain(52501);
   EXPECT_EQ(dev.endpoint()->status(), Status::PairingLost);
-  TerminalStation boot(dr, dl, de);
+  TestLink rebooted(2, bus);
+  TerminalStation boot(dr, rebooted, de);
   ASSERT_TRUE(boot.begin());
   EXPECT_EQ(boot.endpoint()->status(), Status::PairingLost);
 }

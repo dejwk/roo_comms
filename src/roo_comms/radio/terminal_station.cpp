@@ -49,7 +49,7 @@ bool TerminalStation::save(const Journal& journal) {
   return store_.save(pairing_id_, journal);
 }
 
-bool TerminalStation::ready() const {
+bool TerminalStation::storageReady() const {
   return store_.ready() &&
          (endpoint_ == nullptr ||
           (store_.current() != nullptr &&
@@ -93,14 +93,14 @@ void TerminalStation::cancel() {
   window_ = 0;
   local_.reset();
   pin_ = {};
-  if (channel() != 0) link_.tune(channel());
+  if (active() && channel() != 0) link_.tune(channel());
   update();
 }
 
 bool TerminalStation::openPairing(const Descriptor& role, const char* digits,
                                   size_t length, uint8_t capabilities) {
   const uint64_t now = link_.now();
-  if (!ready()) return false;
+  if (!active()) return false;
   cancel();
   Commission d{Step::Discover, own_, {}};
   size_t len;
@@ -191,7 +191,7 @@ void TerminalStation::data(uint64_t now, uint64_t utc, const Packet& packet) {
 }
 
 uint64_t TerminalStation::deadline() const {
-  if (!ready()) return UINT64_MAX;
+  if (!active()) return UINT64_MAX;
   uint64_t due = endpoint_ == nullptr ? UINT64_MAX : endpoint_->nextPoll();
   if (window_ == 0) return due;
   return std::min({due, window_,
@@ -199,7 +199,7 @@ uint64_t TerminalStation::deadline() const {
 }
 
 void TerminalStation::onTimer(uint64_t now) {
-  if (!ready()) return;
+  if (!active()) return;
   Packet out;
   if (window_ != 0 && now >= window_) cancel();
   if (window_ != 0) {
@@ -218,7 +218,7 @@ bool TerminalStation::publishState(const State& msg, Check check,
                                    uint16_t budget_ms) {
   const uint64_t now = link_.now();
   Packet out;
-  const bool sent = ready() && endpoint_ != nullptr &&
+  const bool sent = active() && endpoint_ != nullptr &&
                     endpoint_->publishState(now, msg, check, out, budget_ms) &&
                     sendEndpoint(*endpoint_, out);
   update();
@@ -228,7 +228,7 @@ bool TerminalStation::publishState(const State& msg, Check check,
 bool TerminalStation::setLocalOutputs(uint32_t outputs, Check mode) {
   const uint64_t now = link_.now();
   Packet out;
-  const bool sent = ready() && endpoint_ != nullptr &&
+  const bool sent = active() && endpoint_ != nullptr &&
                     endpoint_->setLocalOutputs(now, outputs, mode, out) &&
                     sendEndpoint(*endpoint_, out);
   update();
@@ -238,7 +238,7 @@ bool TerminalStation::setLocalOutputs(uint32_t outputs, Check mode) {
 bool TerminalStation::probe(uint16_t budget_ms) {
   const uint64_t now = link_.now();
   Packet out;
-  const bool sent = ready() && endpoint_ != nullptr &&
+  const bool sent = active() && endpoint_ != nullptr &&
                     endpoint_->probe(now, out, budget_ms) &&
                     sendEndpoint(*endpoint_, out);
   update();
@@ -248,7 +248,9 @@ bool TerminalStation::probe(uint16_t budget_ms) {
 void TerminalStation::resumeChecks(uint64_t asleep_ms,
                                    SleepSchedule& retained) {
   const uint64_t now = link_.now();
-  if (endpoint_ != nullptr) endpoint_->resumeChecks(now, asleep_ms, retained);
+  if (active() && endpoint_ != nullptr) {
+    endpoint_->resumeChecks(now, asleep_ms, retained);
+  }
   update();
 }
 

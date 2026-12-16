@@ -29,7 +29,7 @@ void RepeaterStation::data(uint64_t now, uint64_t utc, const Packet& packet) {
 
 uint64_t RepeaterStation::deadline() const {
   uint64_t due = TerminalStation::deadline();
-  if (ready() && repeater_ != nullptr) {
+  if (active() && repeater_ != nullptr) {
     due = std::min(due, repeater_->nextPoll());
   }
   return due;
@@ -37,7 +37,7 @@ uint64_t RepeaterStation::deadline() const {
 
 void RepeaterStation::onTimer(uint64_t now) {
   TerminalStation::onTimer(now);
-  if (!ready()) return;
+  if (!active()) return;
   Packet out;
   while (repeater_ != nullptr && repeater_->poll(now, out)) {
     link_.send(kBroadcast, out);

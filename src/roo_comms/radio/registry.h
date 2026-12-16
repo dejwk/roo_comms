@@ -25,6 +25,8 @@ struct Entry : Pairing {
 };
 
 /// Owns the authoritative membership catalog. Serialize all access on one task.
+/// After HubStation::begin(), mutate the catalog only through the station.
+/// If storage is reloaded, restart the station before resuming dispatch.
 class Registry {
  public:
   /// Binds to a private namespace in @p blobs.

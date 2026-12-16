@@ -57,6 +57,7 @@ class Station {
   virtual ~Station();
 
   /// Restores the role's enrolled endpoints and selects their channel.
+  /// Restarting abandons any pending pairing. A link can have one owner.
   virtual bool begin() = 0;
 
   /// Cancels pending commissioning and restores the enrolled channel.
@@ -92,7 +93,8 @@ class Station {
   bool activate(uint8_t channel);
   bool legal(uint8_t channel) const;
   bool sendEndpoint(Endpoint& endpoint, const Packet& packet);
-  virtual bool ready() const = 0;
+  bool active() const { return link_.station_ == this && storageReady(); }
+  virtual bool storageReady() const = 0;
   virtual uint8_t channel() const = 0;
   virtual void commission(uint64_t now, uint64_t utc, const Address& from,
                           const Address& dest, uint8_t channel,

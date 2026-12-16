@@ -77,7 +77,7 @@ class TerminalStation : public Station, private JournalStore, private Delivery {
   void onTimer(uint64_t now) override;
   uint64_t deadline() const override;
 
-  bool ready() const override;
+  bool storageReady() const override;
   virtual bool bind(const Pairing& entry, const Profile& role,
                     const Journal& journal);
 
