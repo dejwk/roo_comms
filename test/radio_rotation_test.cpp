@@ -182,6 +182,50 @@ TEST(Rotation, ClockAndCalendar) {
   ASSERT_TRUE(hub.receive(221, p, answer, 1234 + 86400000));
   EXPECT_EQ(answer.size, 80u);
 }
+
+// Verifies late enrollment starts a new age even on a long-running hub.
+// A trusted installation timestamp takes priority over boot-relative time.
+TEST(Rotation, AgeStartsAtAttachment) {
+  constexpr uint64_t day = 86400000;
+  Credentials credentials;
+  Descriptor role;
+  role.mutable_repeater();
+  for (bool trusted : {false, true}) {
+    Store terminal;
+    Store registry;
+    registry.saved.installed_utc = trusted ? 1000 : 0;
+    Endpoint device(false, credentials, role, terminal.saved, terminal,
+                    terminal);
+    Endpoint hub(true, credentials, role, registry.saved, registry, registry, 0,
+                 1, day);
+    Packet request;
+    Packet reply;
+    ASSERT_TRUE(device.probe(day, request));
+    ASSERT_TRUE(hub.receive(day + 1, request, reply, trusted ? 1001 : 0));
+    EXPECT_EQ(reply.size, 48u);
+    ASSERT_TRUE(device.probe(2 * day, request));
+    ASSERT_TRUE(hub.receive(2 * day, request, reply, trusted ? 1002 : 0));
+    EXPECT_EQ(reply.size, trusted ? 48u : 80u);
+  }
+}
+
+// Verifies a hard reset skips only the remaining normal-range IDs.
+TEST(Rotation, ReservationStopsAtRenewal) {
+  Credentials credentials;
+  Descriptor role;
+  role.mutable_repeater();
+  Store store;
+  store.saved.reserved = 0xbfffff00;
+  Endpoint device(false, credentials, role, store.saved, store, store);
+  Packet packet;
+  ASSERT_TRUE(device.probe(1, packet));
+  EXPECT_EQ(store.saved.reserved, 0xbfffffffu);
+  Endpoint reboot(false, credentials, role, store.saved, store, store);
+  EXPECT_EQ(reboot.rotationStatus(), RotationStatus::Due);
+  ASSERT_TRUE(reboot.poll(2, packet));
+  EXPECT_EQ(store.saved.reserved, 0xc00000ffu);
+}
+
 }  // namespace
 }  // namespace radio
 }  // namespace roo_comms

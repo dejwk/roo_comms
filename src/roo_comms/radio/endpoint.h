@@ -117,18 +117,19 @@ class Endpoint {
  public:
   /// Restores credentials and durable counters. The supplied store and sink
   /// must outlive the endpoint. Set @p check_interval_ms to zero to disable
-  /// scheduled checks while keeping explicit requests available.
+  /// scheduled checks while keeping explicit requests available. Supply the
+  /// monotonic time of attachment in @p installed_at for clockless rotation.
   Endpoint(bool hub, const Credentials& credentials, const Profile& profile,
            const Journal& restored, JournalStore& store, Delivery& sink,
            uint32_t check_interval_ms = kDefaultCheckIntervalMs,
-           uint32_t rotation_days = 90);
+           uint32_t rotation_days = 90, uint64_t installed_at = 0);
 
   /// Constructs a known role without optional power reporting.
   Endpoint(bool hub, const Credentials& credentials,
            const Descriptor& descriptor, const Journal& restored,
            JournalStore& store, Delivery& sink,
            uint32_t check_interval_ms = kDefaultCheckIntervalMs,
-           uint32_t rotation_days = 90);
+           uint32_t rotation_days = 90, uint64_t installed_at = 0);
   ~Endpoint();
 
   Endpoint(const Endpoint&) = delete;

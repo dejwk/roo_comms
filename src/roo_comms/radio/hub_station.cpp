@@ -29,7 +29,7 @@ struct HubStation::Peer : JournalStore, Delivery {
         mac(entry.device),
         pairing(entry.credentials.member.id),
         endpoint(true, entry.credentials, role, j, *this, *this, 0,
-                 station.options_.rotation_days) {}
+                 station.options_.rotation_days, station.link_.now()) {}
   bool save(const Journal& j) override { return registry.save(pairing, j); }
   void deliver(uint32_t id, const Snapshot& s) override {
     events.state(mac, id, s.has_ack ? &s.ack_id : nullptr, s.power, s.state);

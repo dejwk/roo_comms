@@ -38,16 +38,16 @@ uint64_t RetryAt(uint64_t start, uint8_t attempts) {
 
 Endpoint::Endpoint(bool hub, const Credentials& c, const Descriptor& d,
                    const Journal& j, JournalStore& store, Delivery& sink,
-                   uint32_t interval, uint32_t days)
+                   uint32_t interval, uint32_t days, uint64_t installed_at)
     : Endpoint(
           hub, c,
           Profile{d, static_cast<uint32_t>(d.role_case()),
                   static_cast<uint8_t>(OutputCount(d) != 0 ? kActuator : 0)},
-          j, store, sink, interval, days) {}
+          j, store, sink, interval, days, installed_at) {}
 
 Endpoint::Endpoint(bool hub, const Credentials& c, const Profile& p,
                    const Journal& j, JournalStore& store, Delivery& sink,
-                   uint32_t interval, uint32_t days)
+                   uint32_t interval, uint32_t days, uint64_t installed_at)
     : hub_(hub),
       credentials_(c),
       cipher_(credentials_.network, credentials_.member),
@@ -56,6 +56,7 @@ Endpoint::Endpoint(bool hub, const Credentials& c, const Profile& p,
       store_(store),
       sink_(sink),
       cursor_(j.reserved),
+      installed_at_(installed_at),
       rotation_ms_(days * kDay),
       check_interval_ms_(interval) {
   if (j.initialized != 0) {
@@ -154,7 +155,9 @@ bool Endpoint::next(uint32_t& number, bool maintenance) {
     if (cursor_ >= kReserve - 1) {
       state.reserved += std::min(uint32_t{4}, UINT32_MAX - cursor_);
     } else {
-      state.reserved += std::min(uint32_t{256}, kReserve - 1 - cursor_);
+      // End each reservation in its current range, even across a reboot.
+      const uint32_t limit = cursor_ < kRenew - 1 ? kRenew - 1 : kReserve - 1;
+      state.reserved += std::min(uint32_t{256}, limit - cursor_);
     }
     if (!persist(state)) return false;
   }
@@ -671,10 +674,10 @@ bool Endpoint::recognize(uint64_t now, uint64_t utc, const Header& h,
     state.installed_utc = utc;
     save = true;
   }
-  bool due = rotation_ms_ != 0 &&
-             ((utc >= state.installed_utc && state.installed_utc != 0 &&
-               utc - state.installed_utc >= rotation_ms_) ||
-              now - installed_at_ >= rotation_ms_);
+  const uint64_t age = state.installed_utc != 0 && utc >= state.installed_utc
+                           ? utc - state.installed_utc
+                           : now - installed_at_;
+  const bool due = rotation_ms_ != 0 && age >= rotation_ms_;
   if (state.staged == 0 &&
       (due || h.sequence >= kRenew || cursor_ >= kRenew - 1)) {
     if (!detail::Random(state.secret.data(), 32)) return false;
