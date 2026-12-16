@@ -51,15 +51,15 @@ TEST(Endpoint, ReportsAcrossReset) {
   EXPECT_FALSE(hub.receive(4, fresh, unused));
   EXPECT_EQ(b.samples, 2);
   EXPECT_FALSE(terminal.receive(5, ack, unused));
-  EXPECT_EQ(terminal.status(), Status::Recognized);
+  EXPECT_EQ(terminal.status(), RadioStatus::Recognized);
   ASSERT_TRUE(terminal.probe(60001, checked));
   EXPECT_FALSE(terminal.receive(60002, ack, unused));
-  EXPECT_EQ(terminal.status(), Status::Pending);
+  EXPECT_EQ(terminal.status(), RadioStatus::Pending);
   AbsenceResponder absent;
   ASSERT_TRUE(absent.answer(60003, c.network, seed, checked, nack));
   EXPECT_FALSE(absent.answer(60004, c.network, seed, checked, unused));
   EXPECT_FALSE(terminal.receive(60005, nack, unused));
-  EXPECT_EQ(terminal.status(), Status::PairingLost);
+  EXPECT_EQ(terminal.status(), RadioStatus::PairingLost);
   Endpoint reboot(false, c, role, a.j, a, a);
   EXPECT_FALSE(reboot.publishState(1, sample, Check::None, unused));
 }
@@ -86,7 +86,7 @@ TEST(Endpoint, CheckedReadingCanArriveAfterNewerTelemetry) {
   EXPECT_EQ(hub_store.j.last_checked, 81u);
   EXPECT_EQ(hub_store.samples, 1);
   device.receive(5, reply, unused);
-  EXPECT_EQ(device.status(), Status::Recognized);
+  EXPECT_EQ(device.status(), RadioStatus::Recognized);
 }
 // Verifies lost replies, retained request digests, restart reservation and
 // atomic actuator state.
@@ -114,7 +114,7 @@ TEST(Endpoint, RelayAndLoss) {
   EXPECT_EQ(b.writes, 1);
   EXPECT_FALSE(relay.receive(162, retry, none));
   EXPECT_FALSE(hub.receive(163, late, none));
-  EXPECT_EQ(hub.status(), Status::CommandCompleted);
+  EXPECT_EQ(hub.status(), RadioStatus::CommandCompleted);
   EXPECT_EQ(hub.nextPoll(), UINT64_MAX);
   EXPECT_FALSE(hub.receive(164, ack, none));
   EXPECT_EQ(a.samples, 2);
@@ -125,10 +125,10 @@ TEST(Endpoint, RelayAndLoss) {
   ASSERT_TRUE(Logical(c, retry, after));
   EXPECT_GT(after.sequence, before.sequence);
   EXPECT_FALSE(restarted.poll(550, none));
-  EXPECT_EQ(restarted.status(), Status::Unconfirmed);
+  EXPECT_EQ(restarted.status(), RadioStatus::Unconfirmed);
   b.available = false;
   EXPECT_FALSE(relay.receive(551, retry, none));
-  EXPECT_EQ(relay.status(), Status::LocalError);
+  EXPECT_EQ(relay.status(), RadioStatus::LocalError);
   EXPECT_EQ(b.writes, 1);
 }
 // Verifies a probe can run entirely from deadlines, including its timeout.
@@ -147,7 +147,7 @@ TEST(Endpoint, ProbeDeadlines) {
   ASSERT_TRUE(device.poll(device.nextPoll(), packet));
   EXPECT_EQ(device.nextPoll(), 560u);
   EXPECT_FALSE(device.poll(device.nextPoll(), packet));
-  EXPECT_EQ(device.status(), Status::Unconfirmed);
+  EXPECT_EQ(device.status(), RadioStatus::Unconfirmed);
   EXPECT_EQ(device.nextPoll(), UINT64_MAX);
 }
 
@@ -162,10 +162,10 @@ TEST(Endpoint, ShortWakeBudget) {
   ASSERT_TRUE(terminal.probe(5, p, 50));
   EXPECT_EQ(terminal.nextPoll(), 55u);
   EXPECT_FALSE(terminal.poll(54, p));
-  EXPECT_EQ(terminal.status(), Status::Pending);
+  EXPECT_EQ(terminal.status(), RadioStatus::Pending);
   EXPECT_FALSE(terminal.poll(55, p));
   EXPECT_EQ(terminal.nextPoll(), UINT64_MAX);
-  EXPECT_EQ(terminal.status(), Status::Unconfirmed);
+  EXPECT_EQ(terminal.status(), RadioStatus::Unconfirmed);
 }
 // Verifies 1,000 checked reports per topology with independent repeater chains
 // on the return leg.
@@ -209,7 +209,7 @@ TEST(Endpoint, FourCoverageProfiles) {
         ASSERT_TRUE(relay->poll(time, ack));
       }
       terminal.receive(time, ack, unused);
-      ASSERT_EQ(terminal.status(), Status::Recognized);
+      ASSERT_EQ(terminal.status(), RadioStatus::Recognized);
     }
     EXPECT_EQ(b.samples, 1000);
   }

@@ -10,6 +10,7 @@
 #include "roo_comms/radio/sleep.h"
 #include "roo_comms/radio/spake.h"
 
+using namespace roo_comms;
 using namespace roo_comms::radio;
 namespace {
 roo_scheduler::SchedulingService scheduler;
@@ -38,11 +39,11 @@ struct BenchLink : EspNowLink {
     return ok;
   }
 } bench_link(scheduler);
-struct Events : HubEvents, TerminalEvents {
+struct Events : HubEvents, DeviceEvents {
   Address pending{};
-  Selection selection;
+  PairingSelection selection;
   unsigned delivered = 0;
-  void candidate(const Selection& displayed, const Profile&) override {
+  void candidate(const PairingSelection& displayed, const Profile&) override {
     selection = displayed;
     pending = displayed.device;
     Serial.println("CANDIDATE");
@@ -271,7 +272,7 @@ void loop() {
           Serial.println("SLEEP_ERROR");
           sleep_run = false;
         }
-      } else if (now - sent_at >= 50 && ep->status() != Status::Pending) {
+      } else if (now - sent_at >= 50 && ep->status() != RadioStatus::Pending) {
         Serial.printf("WAKE,%u,%lu,%u,%u,%u\n", wakes_left,
                       (unsigned long)ep->sleepSchedule(now).cursor,
                       bench_link.last_checked, counters.saves,
@@ -288,7 +289,7 @@ void loop() {
         }
       }
     }
-    if (measuring && ep != nullptr && ep->status() != Status::Pending) {
+    if (measuring && ep != nullptr && ep->status() != RadioStatus::Pending) {
       Serial.printf("ROW,%u,%lu\n", unsigned(ep->status()),
                     (unsigned long)(now - start_ms));
       measuring = false;

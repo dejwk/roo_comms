@@ -72,7 +72,7 @@ Endpoint::Endpoint(bool hub, const Credentials& c, const Profile& p,
     journal_.root = c.member.root;
     journal_.initialized = 1;
   }
-  if (j.lost != 0) status_ = Status::PairingLost;
+  if (j.lost != 0) status_ = RadioStatus::PairingLost;
   if (hub && p.supported() && (p.flags & kActuator) != 0 &&
       OutputCount(p.descriptor) <= 8) {
     capacity_ = OutputCount(p.descriptor) + 1;
@@ -97,7 +97,7 @@ bool Endpoint::persist(const Journal& state) {
   if (failed_) return false;
   if (!store_.save(state)) {
     failed_ = true;
-    status_ = Status::LocalError;
+    status_ = RadioStatus::LocalError;
     finishAll(Outcome::LocalError);
     return false;
   }
@@ -111,7 +111,7 @@ bool Endpoint::persist(const Journal& state) {
     attempts_ = 0;
     can_resume_ = false;
     maintenance_at_ = 0;
-    status_ = Status::Idle;
+    status_ = RadioStatus::Idle;
     publish_outputs_at_ =
         !hub_ && (profile_.flags & kActuator) != 0 ? 0 : UINT64_MAX;
   }
@@ -171,7 +171,7 @@ bool Endpoint::next(uint32_t& number, bool maintenance) {
 
 uint64_t Endpoint::scheduledCheck() const {
   if (hub_ || failed_ || journal_.lost != 0 || cursor_ == UINT32_MAX ||
-      status_ == Status::Pending) {
+      status_ == RadioStatus::Pending) {
     return UINT64_MAX;
   }
   const uint64_t due = check_interval_ms_ == 0 ? UINT64_MAX : next_check_;
@@ -209,9 +209,9 @@ bool Endpoint::publishState(uint64_t now, const State& message, Check mode,
       plug->set_on(journal_.outputs != 0);
     }
   }
-  bool ask =
-      !maintenance() && ((mode == Check::Now && status_ != Status::Pending) ||
-                         (mode == Check::IfDue && checkDue(now)));
+  bool ask = !maintenance() &&
+             ((mode == Check::Now && status_ != RadioStatus::Pending) ||
+              (mode == Check::IfDue && checkDue(now)));
   Body body;
   size_t size;
   uint32_t id;
@@ -254,7 +254,7 @@ bool Endpoint::setLocalOutputs(uint64_t now, uint32_t outputs, Check mode,
 bool Endpoint::remember(uint64_t now, const Packet& p) {
   Attempt& a = attempts_sent_[attempts_];
   if (!Fingerprint(credentials_.network, p, a.digest)) {
-    status_ = Status::LocalError;
+    status_ = RadioStatus::LocalError;
     return false;
   }
   a.wire = WireId(p);
@@ -268,7 +268,7 @@ bool Endpoint::remember(uint64_t now, const Packet& p) {
                      ? kDefaultCheckIntervalMs
                      : std::min(check_interval_ms_, kDefaultCheckIntervalMs));
     }
-    status_ = Status::Pending;
+    status_ = RadioStatus::Pending;
     signature_checks_ = 0;
   }
   ++attempts_;
@@ -284,7 +284,7 @@ bool Endpoint::check(uint64_t now, Packet& out) {
            sequence_,
            (generation() & 1) != 0};
   if (!cipher_.seal(h, nullptr, 0, nullptr, out)) {
-    status_ = Status::LocalError;
+    status_ = RadioStatus::LocalError;
     return false;
   }
   return remember(now, out);
@@ -292,7 +292,7 @@ bool Endpoint::check(uint64_t now, Packet& out) {
 
 bool Endpoint::probe(uint64_t now, Packet& out, uint16_t budget) {
   expire(now);
-  if (hub_ || status_ == Status::Pending || !next(sequence_, true)) {
+  if (hub_ || status_ == RadioStatus::Pending || !next(sequence_, true)) {
     return false;
   }
   pending_ = Kind::MembershipProbe;
@@ -324,8 +324,8 @@ void Endpoint::finishAll(Outcome outcome) {
 
 void Endpoint::expire(uint64_t now) {
   if (!hub_) {
-    if (status_ == Status::Pending && now - start_ >= budget_ms_) {
-      status_ = Status::Unconfirmed;
+    if (status_ == RadioStatus::Pending && now - start_ >= budget_ms_) {
+      status_ = RadioStatus::Unconfirmed;
     }
     return;
   }
@@ -333,7 +333,7 @@ void Endpoint::expire(uint64_t now) {
     auto& g = goals_[i];
     if (g.id != 0 && now - g.start >= g.budget) {
       finish(g, Outcome::Unconfirmed);
-      status_ = Status::Unconfirmed;
+      status_ = RadioStatus::Unconfirmed;
     }
   }
 }
@@ -364,7 +364,7 @@ uint32_t Endpoint::command(uint64_t now, const Command& cmd, Packet& out,
   }
   if (slot == nullptr) return 0;
   *slot = {now, id, budget, mask, desired, 1, WireId(out)};
-  status_ = Status::Pending;
+  status_ = RadioStatus::Pending;
   return id;
 }
 
@@ -399,7 +399,7 @@ void Endpoint::resolve(const Snapshot& sample) {
     uint32_t different = (outputs ^ g.desired) & g.remaining;
     finish(g, different == 0 ? Outcome::Satisfied : Outcome::Mismatch,
            different);
-    status_ = Status::CommandCompleted;
+    status_ = RadioStatus::CommandCompleted;
   }
 }
 
@@ -415,7 +415,7 @@ uint64_t Endpoint::nextPoll() const {
   if (hub_) return due;
 
   // Scheduled report checks are driven by publishState(), not poll().
-  if (status_ == Status::Pending) {
+  if (status_ == RadioStatus::Pending) {
     due = start_ + budget_ms_;
     if (pending_ == Kind::MembershipProbe) {
       due = std::min(due, RetryAt(start_, attempts_));
@@ -445,7 +445,8 @@ bool Endpoint::pollFor(uint64_t now, Packet& out) {
     return false;
   }
   // A local failure must not keep an automatic transmission due immediately.
-  if (maintenance() && status_ != Status::Pending && now >= maintenance_at_) {
+  if (maintenance() && status_ != RadioStatus::Pending &&
+      now >= maintenance_at_) {
     if (probe(now, out)) return true;
     maintenance_at_ = now + 1000;
     return false;
@@ -457,7 +458,7 @@ bool Endpoint::pollFor(uint64_t now, Packet& out) {
     }
     publish_outputs_at_ = now + 1000;
   }
-  return !Hub && status_ == Status::Pending &&
+  return !Hub && status_ == RadioStatus::Pending &&
          pending_ == Kind::MembershipProbe &&
          now >= RetryAt(start_, attempts_) && check(now, out);
 }
@@ -492,7 +493,7 @@ void Endpoint::resumeChecks(uint64_t now, uint64_t asleep_ms,
   Bytes<32> checksum;
   if (!can_resume_) return;
   can_resume_ = false;
-  if (hub_ || status_ != Status::Idle ||
+  if (hub_ || status_ != RadioStatus::Idle ||
       kept.pairing != credentials_.member.id ||
       kept.generation != generation() ||
       kept.maintenance_ms > kDefaultCheckIntervalMs ||
@@ -527,19 +528,19 @@ void Endpoint::sendFailed(const Packet& p) {
       if (g.id != 0 && h.kind == Kind::Command && g.wire == h.sequence &&
           h.attempt + 1 == g.attempts) {
         finish(g, Outcome::LocalError);
-        status_ = Status::LocalError;
+        status_ = RadioStatus::LocalError;
         return;
       }
     }
-  } else if (status_ == Status::Pending && h.kind == pending_ &&
+  } else if (status_ == RadioStatus::Pending && h.kind == pending_ &&
              h.attempt + 1 == attempts_ &&
              h.sequence == attempts_sent_[h.attempt].wire) {
-    status_ = Status::LocalError;
+    status_ = RadioStatus::LocalError;
   }
 }
 
 bool Endpoint::complete(uint64_t now, const Packet& p, Header h) {
-  if (hub_ || status_ != Status::Pending || now - start_ >= budget_ms_ ||
+  if (hub_ || status_ != RadioStatus::Pending || now - start_ >= budget_ms_ ||
       h.attempt >= attempts_) {
     return false;
   }
@@ -553,7 +554,7 @@ bool Endpoint::complete(uint64_t now, const Packet& p, Header h) {
     }
     Journal state = journal_;
     state.lost = 1;
-    if (persist(state)) status_ = Status::PairingLost;
+    if (persist(state)) status_ = RadioStatus::PairingLost;
     return false;
   }
   Body body;
@@ -575,7 +576,7 @@ bool Endpoint::complete(uint64_t now, const Packet& p, Header h) {
     if (!persist(state)) return false;
   }
   recognized_at_ = now;
-  status_ = Status::Recognized;
+  status_ = RadioStatus::Recognized;
   if (utc != 0) sink_.hubTime(utc, now, now - a.sent);
   return false;
 }

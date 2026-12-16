@@ -22,7 +22,8 @@ bool RepeaterStation::bind(const Pairing& entry, const Profile& role,
 void RepeaterStation::data(uint64_t now, uint64_t utc, const Packet& packet) {
   if (repeater_ != nullptr) repeater_->receive(now, packet);
   TerminalStation::data(now, utc, packet);
-  if (endpoint() != nullptr && endpoint()->status() == Status::PairingLost) {
+  if (endpoint() != nullptr &&
+      endpoint()->status() == RadioStatus::PairingLost) {
     repeater_.reset();
   }
 }

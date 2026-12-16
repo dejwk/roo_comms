@@ -152,7 +152,7 @@ TEST(Rotation, LastIdAndFailedCommit) {
   EXPECT_EQ(b.saved.last_probe, 1u);
   a.writable = false;
   device.receive(5, answer, unused);
-  EXPECT_EQ(device.status(), Status::LocalError);
+  EXPECT_EQ(device.status(), RadioStatus::LocalError);
   EXPECT_TRUE(a.saved.confirming != 0);
   EXPECT_FALSE(device.probe(6, p));
 }

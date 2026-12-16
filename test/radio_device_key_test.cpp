@@ -123,7 +123,7 @@ TEST(DeviceKey, LocalButtonDispatch) {
   testing::MemoryBlobs blobs;
   PairingStore store(blobs);
   ASSERT_EQ(store.load(StorageSource::CurrentInstallation), Read::Ok);
-  TerminalEvents events;
+  DeviceEvents events;
   TerminalStation station(store, link, events);
   ASSERT_TRUE(station.begin());
   Descriptor descriptor;

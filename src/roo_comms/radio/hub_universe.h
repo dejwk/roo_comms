@@ -76,7 +76,8 @@ class HubUniverse final : public roo_transceivers::Universe, private HubEvents {
   void state(const Address& device, uint32_t sequence,
              const Snapshot& sample) override;
 
-  void candidate(const Selection& selection, const Profile& role) override {
+  void candidate(const PairingSelection& selection,
+                 const Profile& role) override {
     events_.candidate(selection, role);
   }
 

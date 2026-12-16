@@ -199,23 +199,6 @@ bool ValidState(const Profile& p, const State& s) {
 bool Charge(uint8_t percent) { return percent <= 100 || percent == 127; }
 }  // namespace
 
-unsigned OutputCount(const Descriptor& d) {
-  if (d.has_smart_plug()) return 1;
-  if (d.has_custom()) return d.custom().port_count();
-  return d.has_relay() ? d.relay().port_count() : 0;
-}
-
-bool Profile::supported() const {
-  if (role == kCustom) {
-    return descriptor.has_custom() && descriptor.custom().type() >= 1024 &&
-           OutputCount(descriptor) <= 8 &&
-           ((flags & kActuator) != 0) == (OutputCount(descriptor) != 0);
-  }
-  return role >= 2 && role <= 6 &&
-         (!descriptor.has_binary_sensor() ||
-          static_cast<uint32_t>(descriptor.binary_sensor().type()) <= 6);
-}
-
 bool DecodeProfile(const uint8_t* data, size_t size, uint8_t flags,
                    Profile& p) {
   if (data == nullptr || size < 2 || size > 64 || flags > 3 ||

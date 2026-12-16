@@ -11,6 +11,7 @@
 #endif
 #endif
 
+using namespace roo_comms;
 using namespace roo_comms::radio;
 namespace {
 #ifndef ROO_TESTING
@@ -25,11 +26,11 @@ PreferenceBlobs alternate("roo-v1-device-b");
 PreferenceBlobs heads("roo-v1-device-h");
 WitnessedBlobs blobs(primary, alternate, heads);
 PairingStore store(blobs);
-class Events : public TerminalEvents {
-  void statusChanged(Status status) override {
-    if (status == Status::PairingLost) {
+class Events : public DeviceEvents {
+  void statusChanged(RadioStatus status) override {
+    if (status == RadioStatus::PairingLost) {
       Serial.println("Hub has removed this pairing. Pair again.");
-    } else if (status == Status::Unconfirmed) {
+    } else if (status == RadioStatus::Unconfirmed) {
       Serial.println("No membership reply.");
     }
   }

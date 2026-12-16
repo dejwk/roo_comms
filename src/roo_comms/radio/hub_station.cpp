@@ -6,8 +6,8 @@ namespace roo_comms {
 namespace radio {
 namespace {
 
-Selection SelectionOf(const Commission& d, const Registry& registry) {
-  Selection out;
+PairingSelection SelectionOf(const Commission& d, const Registry& registry) {
+  PairingSelection out;
   out.device = d.device;
   out.replacement = registry.device(d.device) != nullptr;
   out.pin_profile = d.fields[0];
@@ -169,7 +169,7 @@ bool HubStation::openPairing() {
   return true;
 }
 
-bool HubStation::approve(const Selection& displayed, const char* digits,
+bool HubStation::approve(const PairingSelection& displayed, const char* digits,
                          size_t length, bool replace) {
   const uint64_t now = link_.now();
   const Address& mac = displayed.device;
@@ -193,7 +193,7 @@ bool HubStation::approve(const Selection& displayed, const char* digits,
       length < options_.minimum_pin) {
     return false;
   }
-  const Selection current = SelectionOf(d, registry_);
+  const PairingSelection current = SelectionOf(d, registry_);
   if (displayed.replacement != current.replacement ||
       displayed.pin_profile != current.pin_profile ||
       displayed.capabilities != current.capabilities ||

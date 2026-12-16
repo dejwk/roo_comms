@@ -30,9 +30,6 @@ struct Journal {
   uint8_t lost = 0;
 };
 
-/// Result of a tracked read or remaining output goal.
-enum class Outcome { Satisfied, Mismatch, Superseded, Unconfirmed, LocalError };
-
 /// Saves one complete journal atomically under the currently enrolled
 /// credentials.
 class JournalStore {
@@ -53,21 +50,6 @@ enum class RotationStatus {
   Emergency,
   Exhausted
 };
-
-enum class Status {
-  Idle,
-  Pending,
-  Recognized,
-  PairingLost,
-  Unconfirmed,
-  LocalError,
-  CommandCompleted
-};
-
-enum class Check { None, IfDue, Now };
-
-/// Default time between membership checks, measured from the last attempt.
-constexpr uint32_t kDefaultCheckIntervalMs = 5 * 60 * 1000;
 
 /// Single-use RTC checkpoint. Capture only after the last send before sleep.
 /// Never restore a backup of this structure.
@@ -185,11 +167,12 @@ class Endpoint {
   bool hasPendingCommands() const;
 
   /// Reports the current or most recently completed operation.
-  Status status() const { return status_; }
+  RadioStatus status() const { return status_; }
 
   /// True while the terminal owes an immediate probe or awaits its receipt.
   bool probePending(uint64_t now) const {
-    if (status_ == Status::Pending) return pending_ == Kind::MembershipProbe;
+    if (status_ == RadioStatus::Pending)
+      return pending_ == Kind::MembershipProbe;
     return maintenance() && nextPoll() <= now;
   }
 
@@ -277,7 +260,7 @@ class Endpoint {
   uint64_t next_check_ = 0;
   uint8_t signature_checks_ = 0;
   uint64_t recognized_at_ = 0;
-  Status status_ = Status::Idle;
+  RadioStatus status_ = RadioStatus::Idle;
   Kind pending_ = Kind::MembershipProbe;
   uint32_t sequence_ = 0;
   uint64_t start_ = 0;

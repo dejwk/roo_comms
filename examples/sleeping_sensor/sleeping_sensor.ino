@@ -17,6 +17,7 @@
 #ifndef ROO_CHECK_BUDGET_MS
 #define ROO_CHECK_BUDGET_MS 550
 #endif
+using namespace roo_comms;
 using namespace roo_comms::radio;
 
 namespace {

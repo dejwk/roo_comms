@@ -6,6 +6,7 @@
 #include "roo_comms/radio/terminal_station.h"
 
 namespace {
+using namespace roo_comms;
 using namespace roo_comms::radio;
 constexpr int kInput = 5;
 constexpr uint32_t kHoldMs = 3000;
@@ -20,7 +21,7 @@ PairingStore store(records);
 void Sample(bool edge);
 roo_scheduler::SingletonTask refresh(scheduler, [] { Sample(false); });
 
-struct Events : TerminalEvents {
+struct Events : DeviceEvents {
   void pairingChanged(bool active) override {
     if (!active) refresh.scheduleNow();
   }
@@ -35,7 +36,7 @@ LocalPairing pairing(scheduler, 4, memory);
 // Each edge extends the hold, even if a short pulse has already ended.
 void Sample(bool edge) {
   if (device.pairing() || device.endpoint() == nullptr ||
-      device.endpoint()->status() == Status::PairingLost) {
+      device.endpoint()->status() == RadioStatus::PairingLost) {
     return;
   }
   State state;

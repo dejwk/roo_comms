@@ -23,8 +23,7 @@ struct TerminalStation::Join : Attempt {
 };
 
 TerminalStation::TerminalStation(PairingStore& store, Link& link,
-                                 TerminalEvents& events,
-                                 TerminalOptions options)
+                                 DeviceEvents& events, TerminalOptions options)
     : Station(link), store_(store), events_(events), options_(options) {}
 
 TerminalStation::~TerminalStation() = default;
@@ -34,9 +33,9 @@ void TerminalStation::notifyChanges() {
     pairing_active_ = pairing();
     events_.pairingChanged(pairing_active_);
   }
-  const Status status = !store_.ready()        ? Status::LocalError
-                        : endpoint_ == nullptr ? Status::Idle
-                                               : endpoint_->status();
+  const RadioStatus status = !store_.ready()        ? RadioStatus::LocalError
+                             : endpoint_ == nullptr ? RadioStatus::Idle
+                                                    : endpoint_->status();
   if (last_status_ != status) {
     last_status_ = status;
     events_.statusChanged(status);

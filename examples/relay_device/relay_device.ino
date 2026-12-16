@@ -9,6 +9,7 @@
 #endif
 #endif
 
+using namespace roo_comms;
 using namespace roo_comms::radio;
 namespace {
 PairableDevice::Memory memory{};
@@ -16,15 +17,15 @@ constexpr int kOutput = 2;  // Example logic output for the first relay port.
 
 roo_scheduler::SchedulingService scheduler;
 PairableDevice device(scheduler, ROO_PAIRING_BUTTON, memory);
-class Events : public TerminalEvents {
+class Events : public DeviceEvents {
   bool apply(uint32_t state) override {
     digitalWrite(kOutput, (state & 1) != 0 ? HIGH : LOW);
     return true;
   }
-  void statusChanged(Status status) override {
-    if (status == Status::PairingLost) {
+  void statusChanged(RadioStatus status) override {
+    if (status == RadioStatus::PairingLost) {
       Serial.println("Hub has removed this pairing. Pair again.");
-    } else if (status == Status::Unconfirmed) {
+    } else if (status == RadioStatus::Unconfirmed) {
       Serial.println("No membership reply.");
     }
   }

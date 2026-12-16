@@ -45,9 +45,9 @@ struct TestLink : Link {
     return true;
   }
 };
-struct Events : HubEvents, TerminalEvents {
-  Status status = Status::Idle;
-  void statusChanged(Status current) override { status = current; }
+struct Events : HubEvents, DeviceEvents {
+  RadioStatus status = RadioStatus::Idle;
+  void statusChanged(RadioStatus current) override { status = current; }
   bool pairing = false;
   void pairingChanged(bool active) override { pairing = active; }
   int cleared = 0;
@@ -58,8 +58,8 @@ struct Events : HubEvents, TerminalEvents {
   int catalogs = 0;
   void devicesChanged() override { ++catalogs; }
   Address pending{};
-  Selection selection;
-  void candidate(const Selection& displayed, const Profile&) override {
+  PairingSelection selection;
+  void candidate(const PairingSelection& displayed, const Profile&) override {
     selection = displayed;
     ++candidates;
     pending = displayed.device;
@@ -124,10 +124,10 @@ TEST(Station, PeriodicProbes) {
   ASSERT_TRUE(device.begin());
   EXPECT_EQ(link.due, 0u);
   link.advance(1);
-  EXPECT_EQ(events.status, Status::Pending);
+  EXPECT_EQ(events.status, RadioStatus::Pending);
   ASSERT_EQ(bus.size(), 1u);
   link.advance(551);
-  EXPECT_EQ(events.status, Status::Unconfirmed);
+  EXPECT_EQ(events.status, RadioStatus::Unconfirmed);
   EXPECT_EQ(link.due, 5001u);
   link.time = 5000;
   ASSERT_TRUE(device.openPairing(role, "123456", 6));
@@ -136,7 +136,7 @@ TEST(Station, PeriodicProbes) {
   device.cancel();
   EXPECT_EQ(link.due, 5001u);
   link.advance(5001);
-  EXPECT_EQ(events.status, Status::Pending);
+  EXPECT_EQ(events.status, RadioStatus::Pending);
   EXPECT_GT(link.due, 5001u);
 }
 
@@ -168,7 +168,7 @@ TEST(Station, ForgetCancelsAllLocalWork) {
     EXPECT_FALSE(device.forget());
     ASSERT_TRUE(device.begin());
     link.advance(1);
-    ASSERT_EQ(events.status, Status::Pending);
+    ASSERT_EQ(events.status, RadioStatus::Pending);
     ASSERT_TRUE(device.openPairing(role, "123456", 6));
     ASSERT_TRUE(events.pairing);
     Member other{};
@@ -187,7 +187,8 @@ TEST(Station, ForgetCancelsAllLocalWork) {
     EXPECT_EQ(events.removals, fail ? 0 : 1);
     EXPECT_FALSE(device.pairing());
     EXPECT_FALSE(events.pairing);
-    EXPECT_EQ(events.status, fail ? Status::LocalError : Status::Idle);
+    EXPECT_EQ(events.status,
+              fail ? RadioStatus::LocalError : RadioStatus::Idle);
     EXPECT_EQ(device.endpoint(), nullptr);
     EXPECT_EQ(link.due, UINT64_MAX);
     EXPECT_FALSE(device.probe());
@@ -292,10 +293,10 @@ TEST(Station, ExactApproval) {
     link.received(10, 0, sender, link.mac, 3, p);
   };
   offer();
-  Selection old = events.selection;
+  PairingSelection old = events.selection;
   EXPECT_EQ(old.device, sender);
   EXPECT_FALSE(old.replacement);
-  Selection stale = old;
+  PairingSelection stale = old;
   stale.replacement = true;
   EXPECT_FALSE(hub.approve(stale, "000001", 6, true));
   offer();
@@ -393,8 +394,8 @@ TEST(Station, CommissionAndRecover) {
   ASSERT_TRUE(dev.publishState(sample));
   drain(40002);
   EXPECT_EQ(he.samples, 2);
-  EXPECT_EQ(dev.endpoint()->status(), Status::Recognized);
-  EXPECT_EQ(de.status, Status::Recognized);
+  EXPECT_EQ(dev.endpoint()->status(), RadioStatus::Recognized);
+  EXPECT_EQ(de.status, RadioStatus::Recognized);
   EXPECT_EQ(dl.due, UINT64_MAX);
   EXPECT_FALSE(dev.endpoint()->checkDue(52499));
   EXPECT_TRUE(dev.endpoint()->checkDue(52500));
@@ -402,11 +403,11 @@ TEST(Station, CommissionAndRecover) {
   dl.time = 52500;
   ASSERT_TRUE(dev.probe());
   drain(52501);
-  EXPECT_EQ(dev.endpoint()->status(), Status::PairingLost);
+  EXPECT_EQ(dev.endpoint()->status(), RadioStatus::PairingLost);
   TestLink rebooted(2, bus);
   TerminalStation boot(dr, rebooted, de);
   ASSERT_TRUE(boot.begin());
-  EXPECT_EQ(boot.endpoint()->status(), Status::PairingLost);
+  EXPECT_EQ(boot.endpoint()->status(), RadioStatus::PairingLost);
 }
 // Drop each direct commissioning flight once, separately, including the
 // broadcast discovery and its ready response. Use a single approval per run.
@@ -594,12 +595,12 @@ TEST(Station, TerminalResetPreservesItsOnlyRepeater) {
   rl.time = 1;
   ASSERT_TRUE(relay.probe());
   advance(1);
-  ASSERT_EQ(relay.endpoint()->status(), Status::Recognized);
+  ASSERT_EQ(relay.endpoint()->status(), RadioStatus::Recognized);
   awake = true;
   sl.time = 60000;
   ASSERT_TRUE(sensor.probe());
   advance(60000);
-  EXPECT_EQ(sensor.endpoint()->status(), Status::PairingLost);
+  EXPECT_EQ(sensor.endpoint()->status(), RadioStatus::PairingLost);
 }
 // Verifies removing another device preserves an outstanding relay command,
 // its alarm and the active admission window.

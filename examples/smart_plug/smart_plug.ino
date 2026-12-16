@@ -4,6 +4,7 @@
 #include "roo_prefs/retained_pref.h"
 
 namespace {
+using namespace roo_comms;
 using namespace roo_comms::radio;
 constexpr int kIndicator = 2;
 roo_scheduler::SchedulingService scheduler;
@@ -18,7 +19,7 @@ roo_prefs::RetainedPref<uint64_t> total(meter, "wh", total_cache);
 void Report();
 roo_scheduler::SingletonTask report(scheduler, Report);
 
-struct Events : TerminalEvents {
+struct Events : DeviceEvents {
   bool on = false;
   bool apply(uint32_t value) override {
     on = value != 0;

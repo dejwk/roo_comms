@@ -7,6 +7,7 @@
 #include "roo_comms/radio/hub_station.h"
 #include "roo_io/net/mac_address.h"
 
+using namespace roo_comms;
 using namespace roo_comms::radio;
 namespace {
 roo_scheduler::SchedulingService scheduler;
@@ -26,7 +27,7 @@ class Events : public HubEvents {
     used = 0;
     overflow = false;
   }
-  std::map<Address, Selection> displayed;
+  std::map<Address, PairingSelection> displayed;
 
   void selectionCleared(const Address& mac) override {
     displayed.erase(mac);
@@ -42,7 +43,8 @@ class Events : public HubEvents {
     }
   }
 
-  void candidate(const Selection& selection, const Profile& profile) override {
+  void candidate(const PairingSelection& selection,
+                 const Profile& profile) override {
     const Address& mac = selection.device;
     const bool replacement = selection.replacement;
     displayed[mac] = selection;

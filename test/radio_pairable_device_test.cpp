@@ -63,7 +63,7 @@ struct Sensor : ::testing::Test {
 TEST_F(Sensor, PoweredActuator) {
   descriptor.mutable_relay()->set_port_count(2);
   enroll(kPower | kActuator);
-  struct Hardware : TerminalEvents {
+  struct Hardware : DeviceEvents {
     uint32_t outputs = 99;
     int samples = 0;
     bool removed = false;
@@ -204,7 +204,7 @@ TEST_F(Sensor, ChangedActuatorHardware) {
   journal.outputs = 2;
   ASSERT_TRUE(boot.save(boot.current()->credentials.member.id, journal));
   descriptor.mutable_relay()->set_port_count(1);
-  struct Hardware : TerminalEvents {
+  struct Hardware : DeviceEvents {
     bool apply(uint32_t) override {
       ADD_FAILURE() << "Incompatible target reached the hardware";
       return false;
@@ -239,9 +239,9 @@ TEST_F(Sensor, ConfirmationOnWake) {
   j.generation = 1;
   j.confirming = 1;
   ASSERT_TRUE(boot.save(boot.current()->credentials.member.id, j));
-  struct Events : TerminalEvents {
-    Status status = Status::Idle;
-    void statusChanged(Status s) override { status = s; }
+  struct Events : DeviceEvents {
+    RadioStatus status = RadioStatus::Idle;
+    void statusChanged(RadioStatus s) override { status = s; }
   } events;
   PairableDevice::Options options;
   options.events = &events;
@@ -259,7 +259,7 @@ TEST_F(Sensor, ConfirmationOnWake) {
       Check::None, 15));
   scheduler.executeEligibleTasks();
   EXPECT_FALSE(done);
-  EXPECT_EQ(events.status, Status::Pending);
+  EXPECT_EQ(events.status, RadioStatus::Pending);
   roo::this_thread::sleep_for(roo_time::Millis(130));
   scheduler.executeEligibleTasks();
   EXPECT_TRUE(done);

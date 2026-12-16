@@ -125,14 +125,14 @@ bool PairableDevice::apply(uint32_t outputs) {
   return options_.events != nullptr && options_.events->apply(outputs);
 }
 
-void PairableDevice::statusChanged(Status status) {
+void PairableDevice::statusChanged(RadioStatus status) {
   // A rotation receipt can immediately trigger a separate probe. Preserve
   // the result of the report before the probe changes the endpoint status.
-  if (awaiting_receipt_ && status != Status::Pending) {
+  if (awaiting_receipt_ && status != RadioStatus::Pending) {
     awaiting_receipt_ = false;
-    if (status == Status::Recognized) {
+    if (status == RadioStatus::Recognized) {
       result_ = ReportResult::Confirmed;
-    } else if (status == Status::Unconfirmed) {
+    } else if (status == RadioStatus::Unconfirmed) {
       result_ = ReportResult::Unconfirmed;
     } else {
       result_ = ReportResult::Failed;
@@ -173,7 +173,7 @@ bool PairableDevice::startRadio() {
   if (station_ != nullptr) return true;
   if (!link_.begin(options_.mode)) return false;
   auto station = std::make_unique<TerminalStation>(
-      store_, link_, static_cast<TerminalEvents&>(*this),
+      store_, link_, static_cast<DeviceEvents&>(*this),
       TerminalOptions{options_.check_interval_ms, options_.always_on});
   if (!station->begin(*descriptor_, flags_)) return false;
   if (IsTimerWake()) {
@@ -244,7 +244,7 @@ void PairableDevice::service() {
                store_.journal().lost == 0) {
       transition(DeviceState::Incompatible);
     } else if (endpoint == nullptr ||
-               endpoint->status() == Status::PairingLost) {
+               endpoint->status() == RadioStatus::PairingLost) {
       paired_until_ = 0;
       transition(DeviceState::Unpaired);
     } else if (now >= paired_until_) {
@@ -282,12 +282,12 @@ bool PairableDevice::publishState(const State& reading,
   flashed_ = false;
   done_ = std::move(done);
   const uint64_t now = NowMs();
-  const bool pending = station_->endpoint()->status() == Status::Pending;
+  const bool pending = station_->endpoint()->status() == RadioStatus::Pending;
   failures_before_ = link_.broadcastFailures();
   const bool queued = station_->publishState(reading, check, budget_ms);
   result_ = queued ? ReportResult::Sent : ReportResult::Failed;
-  awaiting_receipt_ =
-      queued && !pending && station_->endpoint()->status() == Status::Pending;
+  awaiting_receipt_ = queued && !pending &&
+                      station_->endpoint()->status() == RadioStatus::Pending;
   report_deadline_ = now + budget_ms + 100;
   wake();
   return true;

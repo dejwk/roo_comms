@@ -76,7 +76,7 @@ TEST(SecureTransport, LocalCompletionWithoutSchedulerDispatch) {
   RecordingLink link(scheduler);
   ASSERT_TRUE(link.begin());
   const auto addr = roo_io::MacAddress::Broadcast();
-  radio::Address dest;
+  Address dest;
   addr.writeTo(dest.data());
   radio::Packet packet;
   packet.size = 44;
@@ -98,7 +98,7 @@ TEST(SecureTransport, TimeoutAndLateCompletion) {
   ASSERT_TRUE(link.begin());
   ASSERT_EQ(esp_now_unregister_send_cb(), ESP_OK);
   const auto addr = roo_io::MacAddress::Broadcast();
-  radio::Address dest;
+  Address dest;
   addr.writeTo(dest.data());
   radio::Packet packet;
   packet.size = 44;
@@ -160,7 +160,7 @@ TEST(SecureTransport, ShutdownWakesWriter) {
 // Verifies only the final send completion notifies the terminal, on its
 // scheduler task, even if the last delivery failed.
 TEST(SecureTransport, TransmitDrainOnScheduler) {
-  struct Events : radio::TerminalEvents {
+  struct Events : DeviceEvents {
     unsigned drained = 0;
     void transmitDrained() override { ++drained; }
   } events;
@@ -226,9 +226,9 @@ TEST(SecureTransport, ExclusiveOwnershipAndRestart) {
 // Verifies an ESP-NOW callback queues work, then the scheduler delivers the
 // candidate and cancels the station alarm on teardown.
 TEST(SecureTransport, DispatchOnScheduler) {
-  struct Events : radio::HubEvents {
+  struct Events : HubEvents {
     unsigned candidates = 0;
-    void candidate(const radio::Selection&, const radio::Profile&) override {
+    void candidate(const PairingSelection&, const Profile&) override {
       ++candidates;
     }
   } events;
@@ -242,7 +242,7 @@ TEST(SecureTransport, DispatchOnScheduler) {
     radio::HubStation hub(registry, link, events);
     ASSERT_TRUE(hub.begin());
     ASSERT_TRUE(hub.openPairing());
-    radio::Address sender{2};
+    Address sender{2};
     radio::Commission d{radio::Step::Discover, sender, {}};
     d.size = 4;
     d.fields[0] = 6;

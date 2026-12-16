@@ -14,6 +14,7 @@
 #ifndef ROO_CHECK_BUDGET_MS
 #define ROO_CHECK_BUDGET_MS 550
 #endif
+using namespace roo_comms;
 using namespace roo_comms::radio;
 namespace {
 #ifndef ROO_TESTING
@@ -35,21 +36,21 @@ void Measure();
 roo_scheduler::RepetitiveTask measurements(scheduler, roo_time::Seconds(1),
                                            Measure);
 
-class Events : public TerminalEvents {
-  void statusChanged(Status status) override {
-    if (!waiting || status == Status::Pending) return;
+class Events : public DeviceEvents {
+  void statusChanged(RadioStatus status) override {
+    if (!waiting || status == RadioStatus::Pending) return;
     const char* outcome = "local_error";
-    if (status == Status::Recognized) {
+    if (status == RadioStatus::Recognized) {
       outcome = "recognized";
-    } else if (status == Status::Unconfirmed) {
+    } else if (status == RadioStatus::Unconfirmed) {
       outcome = "timeout";
-    } else if (status == Status::PairingLost) {
+    } else if (status == RadioStatus::PairingLost) {
       outcome = "pairing_lost";
     }
     Serial.printf("%u,%s,%lu\n", sent, outcome,
                   static_cast<unsigned long>(radio_link.now() - started));
     waiting = false;
-    if (sent == 1000 || status == Status::PairingLost) measurements.stop();
+    if (sent == 1000 || status == RadioStatus::PairingLost) measurements.stop();
   }
 
   void enrolled(const Address&) override {
@@ -73,7 +74,7 @@ void Measure() {
   ++sent;
   started = radio_link.now();
   const bool queued = device.publishState(msg, Check::Now, ROO_CHECK_BUDGET_MS);
-  waiting = queued && device.endpoint()->status() == Status::Pending;
+  waiting = queued && device.endpoint()->status() == RadioStatus::Pending;
   if (!waiting) {
     Serial.printf("%u,local_error,0\n", sent);
     if (sent == 1000) measurements.stop();

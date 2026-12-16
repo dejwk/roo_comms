@@ -220,7 +220,7 @@ TEST(CommandGoals, LocalPlugOverride) {
   ASSERT_TRUE(hub.poll(162, request));
   ASSERT_TRUE(plug.receive(163, request, state));
   EXPECT_EQ(b.saved.outputs, 0u);
-  EXPECT_EQ(plug.status(), Status::Pending);
+  EXPECT_EQ(plug.status(), RadioStatus::Pending);
   hub.receive(164, state, unused);
   hub.receive(165, state, unused);
   EXPECT_EQ(a.results.at(2), Outcome::Mismatch);

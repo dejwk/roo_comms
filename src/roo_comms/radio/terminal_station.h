@@ -2,47 +2,11 @@
 #include <memory>
 
 #include "pairing_store.h"
+#include "roo_comms/device/device_events.h"
 #include "station.h"
 
 namespace roo_comms {
 namespace radio {
-/// Local device callbacks on the station task. Defer reentrant mutations.
-class TerminalEvents {
- public:
-  virtual ~TerminalEvents() = default;
-
-  /// Samples common power information for a local State.
-  virtual PowerState powerState() { return {}; }
-
-  /// Supplies available meter readings before the endpoint sets the switch.
-  virtual void plugMeasurements(roo::comms::SmartPlugState&) {}
-
-  /// Supplies available measurements before replying to a custom device read.
-  virtual void customMeasurements(roo::comms::CustomState&) {}
-
-  /// Receives authenticated UTC, local monotonic receipt time and elapsed
-  /// milliseconds.
-  virtual void hubTime(uint64_t utc, uint64_t received_at, uint64_t elapsed) {}
-
-  /// Applies and, on restart, reconciles the local relay output state.
-  virtual bool apply(uint32_t) { return false; }
-
-  /// Announces the opening or closing of the pairing window.
-  virtual void pairingChanged(bool active) {}
-
-  /// Announces transitions such as receipt, timeout and pairing loss.
-  virtual void statusChanged(Status status) {}
-
-  /// Signals that all enqueued frames completed locally.
-  virtual void transmitDrained() {}
-
-  /// Reports that credentials were installed.
-  virtual void enrolled(const Address&) {}
-
-  /// Reports a successful local removal of an existing pairing.
-  virtual void unpaired() {}
-};
-
 /// Membership check policy for a terminal or repeater.
 struct TerminalOptions {
   /// Zero disables routine checks. Explicit checks and key maintenance remain.
@@ -58,7 +22,7 @@ class TerminalStation : public Station, private JournalStore, private Delivery {
   /// Uses the loaded local pairing @p store and legal channel range on @p link.
   /// @p events supplies local device actions. By default routine checks
   /// accompany reports and never wake the station on their own.
-  TerminalStation(PairingStore& store, Link& link, TerminalEvents& events,
+  TerminalStation(PairingStore& store, Link& link, DeviceEvents& events,
                   TerminalOptions options = {});
   ~TerminalStation() override;
 
@@ -120,7 +84,7 @@ class TerminalStation : public Station, private JournalStore, private Delivery {
   void transmitDrained() override { events_.transmitDrained(); }
   void notifyChanges() override;
   bool pairing_active_ = false;
-  Status last_status_ = Status::Idle;
+  RadioStatus last_status_ = RadioStatus::Idle;
 
   struct Join;
   bool attach();
@@ -144,7 +108,7 @@ class TerminalStation : public Station, private JournalStore, private Delivery {
 
   PairingStore& store_;
   Bytes<8> pairing_id_{};
-  TerminalEvents& events_;
+  DeviceEvents& events_;
   TerminalOptions options_;
   uint64_t scan_due_ = 0;
   uint8_t scanned_ = 0;

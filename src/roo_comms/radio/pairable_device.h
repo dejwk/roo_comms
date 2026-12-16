@@ -32,7 +32,7 @@ enum class ReportResult { Sent, Confirmed, Unconfirmed, Failed, Interrupted };
 /// Optional device behavior. Actuators always keep the radio on.
 struct DeviceOptions {
   /// Supplies output control and measurements. Must outlive this device.
-  TerminalEvents* events = nullptr;
+  DeviceEvents* events = nullptr;
 
   /// Include the common power sample in each report.
   bool reports_power = false;
@@ -49,7 +49,7 @@ struct DeviceOptions {
 
 /// Scheduler-driven secure ESP-NOW terminal. Keep one instance alive for the
 /// lifetime of the radio. Call application methods on the scheduler task.
-class PairableDevice final : private TerminalEvents {
+class PairableDevice final : private DeviceEvents {
  public:
   using Options = DeviceOptions;
 
@@ -72,7 +72,7 @@ class PairableDevice final : private TerminalEvents {
   /// Keep @p descriptor alive and unchanged. @p on_state runs on the scheduler
   /// after transitions, including initial readiness. Routine sampling starts
   /// with Wi-Fi off. Use @p options to supply long-lived hardware callbacks
-  /// and configure checks. Actuators require TerminalEvents::apply().
+  /// and configure checks. Actuators require DeviceEvents::apply().
   void begin(const Descriptor& descriptor,
              std::function<void(DeviceState)> on_state, Options options = {});
 
@@ -117,7 +117,7 @@ class PairableDevice final : private TerminalEvents {
   bool apply(uint32_t outputs) override;
   void enrolled(const Address& device) override;
   void unpaired() override;
-  void statusChanged(Status status) override;
+  void statusChanged(RadioStatus status) override;
   void pairingChanged(bool active) override;
   void transmitDrained() override;
   void transition(DeviceState state);
