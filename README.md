@@ -28,6 +28,19 @@ The [motion example](examples/binary_sensor/binary_sensor.ino) uses GPIO 5 and a
 
 A hub receives every committed snapshot through `state()` and common power through `powerStateReceived()`. Track the pairing, generation and ID returned by `command()`. A covering State resolves each still-live goal through `commandFinished()`. A mismatch reports only the remaining differing bits. Issuing a corrective Command is an application decision.
 
+### Serve a secure hub through roo_transceivers
+
+Use `roo_comms/radio/hub_universe.h` to expose the hub as a `roo_transceivers::Universe`. The adapter owns the hub station and forwards its callbacks to your `HubEvents`. With a loaded registry, a started link and a channel and executor that run on the station task, keep these objects alive for the lifetime of the server.
+
+```cpp
+roo_comms::radio::HubUniverse hub(registry, link, events);
+roo_transceivers::UniverseServer server(hub, channel, executor);
+if (!hub.station().begin()) return;
+server.begin();
+```
+
+Include `roo_transceivers/remote/server.h` for the server. Devices retain the `roo` schema, MAC address and existing AHT20, BMP280 and relay port IDs. Remote clients can enumerate terminals, read authenticated snapshots and set relay or plug outputs. A successful write means the command was submitted. Readings change only on a device report. Refresh requests skip pending commands and sleeping sensors. Pairing approval and removal stay on `hub.station()`. Repeaters have no remote ports.
+
 ## Reporting and sleep
 
 For a sleeping sensor, use `roo_comms::radio::PairableDevice` from `roo_comms/radio/pairable_device.h`. It owns local pairing, the secure terminal, ESP-NOW callbacks, receipt timeouts and the single-use sleep checkpoint. Supply a `roo_comms::RgbLedSignaler` or `MonochromeLedSignaler` for pairing indications. The RGB signaler also flashes white or red after a report.
