@@ -73,7 +73,10 @@ class PairableDevice final : private TerminalEvents {
   void statusChanged(Status) override { wake(); }
   void pairingChanged(bool) override { wake(); }
   void transmitDrained() override {
-    if (done_ != nullptr) wake();
+    if (done_ != nullptr) {
+      drained_ = true;
+      wake();
+    }
   }
   void transition(DeviceState state);
   void finish(ReportResult result);
@@ -93,6 +96,8 @@ class PairableDevice final : private TerminalEvents {
   ReportResult result_ = ReportResult::Failed;
   bool queued_ = false;
   bool checked_ = false;
+  bool drained_ = false;
+  bool flashed_ = false;
   bool button_wake_ = false;
   uint64_t paired_until_ = 0;
   uint64_t report_deadline_ = UINT64_MAX;

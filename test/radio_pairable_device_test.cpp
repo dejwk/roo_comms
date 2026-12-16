@@ -2,11 +2,9 @@
 #include <esp_wifi.h>
 #include <gtest/gtest.h>
 
-#include <chrono>
-#include <thread>
-
 #include "radio_test_blobs.h"
 #include "roo_comms/radio/pairable_device.h"
+#include "roo_threads/thread.h"
 
 namespace roo_comms {
 namespace radio {
@@ -116,10 +114,15 @@ TEST_F(Sensor, ReceiptTimeout) {
         ++completions;
         EXPECT_EQ(result, ReportResult::Unconfirmed);
       },
-      Check::Now, 5));
-  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+      Check::Now, 50));
+  scheduler.executeEligibleTasks();
+  EXPECT_EQ(indicators.reports, 1);
+  EXPECT_TRUE(indicators.success);
+  EXPECT_EQ(completions, 0u);
+  roo::this_thread::sleep_for(roo_time::Millis(70));
   scheduler.executeEligibleTasks();
   EXPECT_EQ(completions, 1u);
+  EXPECT_EQ(indicators.reports, 2);
   EXPECT_FALSE(indicators.success);
   ASSERT_TRUE(device.publishState(
       sample,

@@ -179,6 +179,8 @@ bool PairableDevice::publishState(const State& reading,
     transition(DeviceState::Error);
     return false;
   }
+  drained_ = false;
+  flashed_ = false;
   done_ = std::move(done);
   const uint64_t now = NowMs();
   const bool pending = station_->endpoint()->status() == Status::Pending;
@@ -196,12 +198,27 @@ void PairableDevice::serviceReport(uint64_t now, bool holding) {
     }
     return;
   }
-  if (feedback_until_ == UINT64_MAX) {
+  if (feedback_until_ <= now) {
+    if (signaler_ != nullptr) signaler_->turnOff();
+    feedback_until_ = UINT64_MAX;
+  }
+  if (report_deadline_ != UINT64_MAX) {
     const Status status = station_->endpoint()->status();
-    const bool drained = status != Status::Pending && link_.idle();
-    if (!drained && now < report_deadline_) return;
+    const bool waiting = checked_ && status == Status::Pending;
+    const bool idle = link_.idle();
+    if (queued_ && (waiting || !idle) && now < report_deadline_) {
+      // Flash once for each completed attempt, with no extra radio traffic
+      // or animation timer between retries.
+      if (drained_ && idle && signaler_ != nullptr) {
+        drained_ = false;
+        flashed_ = true;
+        feedback_until_ = now + signaler_->signalReport(true).inMillis();
+      }
+      return;
+    }
     report_deadline_ = UINT64_MAX;
-    if (!queued_ || !drained || (checked_ && status == Status::LocalError)) {
+    if (!queued_ || !idle || waiting ||
+        (checked_ && status == Status::LocalError)) {
       result_ = ReportResult::Failed;
     } else if (checked_ && status == Status::Unconfirmed) {
       result_ = ReportResult::Unconfirmed;
@@ -212,13 +229,14 @@ void PairableDevice::serviceReport(uint64_t now, bool holding) {
     }
     const bool ok =
         result_ == ReportResult::Sent || result_ == ReportResult::Confirmed;
-    feedback_until_ = now;
-    if (signaler_ != nullptr) {
-      feedback_until_ += signaler_->signalReport(ok).inMillis();
+    if (signaler_ != nullptr && (!ok || !flashed_)) {
+      feedback_until_ = now + signaler_->signalReport(ok).inMillis();
     }
   }
-  if (now < feedback_until_) return;
-  if (signaler_ != nullptr) signaler_->turnOff();
+  if (feedback_until_ != UINT64_MAX) {
+    if (now < feedback_until_) return;
+    if (signaler_ != nullptr) signaler_->turnOff();
+  }
   finish(result_);
 }
 

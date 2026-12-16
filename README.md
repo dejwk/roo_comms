@@ -47,7 +47,7 @@ Supply a `HubDeviceFactory` as the fifth constructor argument to map a custom ro
 
 ## Reporting and sleep
 
-For a sleeping sensor, use `roo_comms::radio::PairableDevice` from `roo_comms/radio/pairable_device.h`. It owns local pairing, the secure terminal, ESP-NOW callbacks, receipt timeouts and the single-use sleep checkpoint. Supply a `roo_comms::RgbLedSignaler` or `MonochromeLedSignaler` for pairing indications. The RGB signaler also flashes white or red after a report.
+For a sleeping sensor, use `roo_comms::radio::PairableDevice` from `roo_comms/radio/pairable_device.h`. It owns local pairing, the secure terminal, ESP-NOW callbacks, receipt timeouts and the single-use sleep checkpoint. Supply a `roo_comms::RgbLedSignaler` or `MonochromeLedSignaler` for pairing indications. The RGB signaler flashes white on local transmission, including retries while waiting for a requested receipt. A missed receipt or local report failure flashes red. Only `ReportResult::Confirmed` establishes hub reception.
 
 Keep a `PairableDevice::Memory` in trusted RTC memory. Pass the descriptor and a state callback to `device.begin()`, then run `scheduler.run()`. Measure on `DeviceState::Ready` and call `device.publishState(reading, done)`. Wait for the completion callback before calling `device.sleepFor()`. On `ReportResult::Interrupted`, let the next state transition handle pairing or recovery. See the [sleeping sensor](examples/sleeping_sensor/sleeping_sensor.ino) for a complete sketch.
 
