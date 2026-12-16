@@ -1,6 +1,6 @@
 #include <Arduino.h>
 
-#include "roo_comms/radio/pairable_device.h"
+#include "roo_comms/device/pairable_device.h"
 #ifndef ROO_PAIRING_BUTTON
 #if defined(CONFIG_IDF_TARGET_ESP32C3) || defined(CONFIG_IDF_TARGET_ESP32S3)
 #define ROO_PAIRING_BUTTON 4
@@ -10,7 +10,6 @@
 #endif
 
 using namespace roo_comms;
-using namespace roo_comms::radio;
 namespace {
 PairableDevice::Memory memory{};
 constexpr int kOutput = 2;  // Example logic output for the first relay port.

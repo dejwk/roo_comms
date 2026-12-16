@@ -4,11 +4,11 @@
 #include <esp_timer.h>
 #include <sys/time.h>
 
+#include "roo_comms/internal/spake.h"
 #include "roo_comms/radio/esp_now_link.h"
 #include "roo_comms/radio/hub_station.h"
 #include "roo_comms/radio/repeater_station.h"
 #include "roo_comms/radio/sleep.h"
-#include "roo_comms/radio/spake.h"
 
 using namespace roo_comms;
 using namespace roo_comms::radio;

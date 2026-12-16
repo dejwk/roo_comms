@@ -1,17 +1,16 @@
 #include <Arduino.h>
 
-#include "roo_comms/radio/pairable_device.h"
+#include "roo_comms/device/pairable_device.h"
 #include "roo_prefs/retained_pref.h"
 
 namespace {
 using namespace roo_comms;
-using namespace roo_comms::radio;
 constexpr int kIndicator = 2;
 roo_scheduler::SchedulingService scheduler;
-PreferenceBlobs primary("plug");
-PreferenceBlobs backup("plug-b");
-PreferenceBlobs heads("plug-h");
-WitnessedBlobs records(primary, backup, heads);
+radio::PreferenceBlobs primary("plug");
+radio::PreferenceBlobs backup("plug-b");
+radio::PreferenceBlobs heads("plug-h");
+radio::WitnessedBlobs records(primary, backup, heads);
 roo_prefs::Collection meter("plug-meter");
 roo_prefs::RetainedPref<uint64_t>::Cache total_cache{};
 roo_prefs::RetainedPref<uint64_t> total(meter, "wh", total_cache);

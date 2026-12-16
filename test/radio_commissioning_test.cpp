@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 
-#include "roo_comms/radio/commissioning.h"
+#include "roo_comms/internal/commissioning.h"
 namespace roo_comms {
 namespace radio {
 namespace {

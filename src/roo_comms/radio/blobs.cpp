@@ -2,7 +2,7 @@
 
 #include <algorithm>
 
-#include "crypto.h"
+#include "roo_comms/internal/crypto.h"
 #include "roo_prefs/transaction.h"
 
 namespace roo_comms {

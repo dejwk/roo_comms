@@ -3,8 +3,8 @@
 #include <gtest/gtest.h>
 
 #include "radio_test_blobs.h"
-#include "roo_comms/radio/pairable_device.h"
-#include "roo_comms/transport/esp_now_transport.h"
+#include "roo_comms/device/pairable_device.h"
+#include "roo_comms/internal/esp_now_transport.h"
 #include "roo_threads/thread.h"
 
 namespace roo_comms {

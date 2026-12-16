@@ -2,8 +2,8 @@
 
 #include <cstring>
 
-#include "roo_comms/radio/crypto_psa.h"
-#include "roo_comms/radio/spake.h"
+#include "roo_comms/internal/crypto_psa.h"
+#include "roo_comms/internal/spake.h"
 
 namespace roo_comms {
 namespace radio {

@@ -1,11 +1,14 @@
 #pragma once
 #include <functional>
 
-#include "roo_comms/radio/device_key.h"
+#include "roo_comms/internal/device_key.h"
 #include "roo_comms/radio/terminal_station.h"
 #include "roo_scheduler.h"
 
 namespace roo_comms {
+
+class PairableDevice;
+
 namespace radio {
 
 /// Retain in RTC memory only on boards with a trusted deep sleep wake path.
@@ -33,7 +36,7 @@ class LocalPairing {
               uint8_t flags = 0);
 
  private:
-  friend class PairableDevice;
+  friend class ::roo_comms::PairableDevice;
   static void ButtonChanged(void* context);
   void watch(std::function<void()> changed);
   void sample(TerminalStation* station);

@@ -1,5 +1,5 @@
 #pragma once
-#include "endpoint.h"
+#include "roo_comms/internal/endpoint.h"
 
 namespace roo_comms {
 namespace radio {

@@ -3,8 +3,8 @@
 #include <memory>
 #include <vector>
 
-#include "roo_comms/radio/endpoint.h"
-#include "roo_comms/radio/repeater.h"
+#include "roo_comms/internal/endpoint.h"
+#include "roo_comms/internal/forwarding_queue.h"
 namespace roo_comms {
 namespace radio {
 namespace {
@@ -186,10 +186,10 @@ TEST(Endpoint, FourCoverageProfiles) {
     Memory a, b;
     Endpoint terminal(false, c, sensor, a.j, a, a),
         hub(true, c, sensor, b.j, b, b);
-    std::vector<std::unique_ptr<Repeater>> forward, reverse;
+    std::vector<std::unique_ptr<ForwardingQueue>> forward, reverse;
     for (int i = 0; i < hops; ++i) {
-      forward.push_back(std::make_unique<Repeater>(c.network));
-      reverse.push_back(std::make_unique<Repeater>(c.network));
+      forward.push_back(std::make_unique<ForwardingQueue>(c.network));
+      reverse.push_back(std::make_unique<ForwardingQueue>(c.network));
     }
     for (int i = 0; i < 1000; ++i) {
       uint64_t time = 60000ULL * i;

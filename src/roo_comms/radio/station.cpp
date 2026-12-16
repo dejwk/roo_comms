@@ -2,7 +2,7 @@
 
 #include <algorithm>
 
-#include "pairing.h"
+#include "roo_comms/internal/pairing.h"
 
 namespace roo_comms {
 namespace radio {

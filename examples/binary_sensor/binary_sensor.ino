@@ -1,6 +1,6 @@
 #include <Arduino.h>
 
-#include "roo_comms/radio/binary_reports.h"
+#include "roo_comms/device/binary_reports.h"
 #include "roo_comms/radio/esp_now_link.h"
 #include "roo_comms/radio/local_pairing.h"
 #include "roo_comms/radio/terminal_station.h"

@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 
-#include "roo_comms/radio/binary_reports.h"
+#include "roo_comms/device/binary_reports.h"
 
 namespace roo_comms {
 namespace radio {

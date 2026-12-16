@@ -3,8 +3,8 @@
 #include <vector>
 
 #include "blobs.h"
-#include "endpoint.h"
-#include "pairing.h"
+#include "roo_comms/internal/endpoint.h"
+#include "roo_comms/internal/pairing.h"
 
 namespace roo_comms {
 namespace radio {

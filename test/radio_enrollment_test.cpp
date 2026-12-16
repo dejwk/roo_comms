@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 
-#include "roo_comms/radio/enrollment.h"
+#include "roo_comms/internal/enrollment.h"
 namespace roo_comms {
 namespace radio {
 namespace {

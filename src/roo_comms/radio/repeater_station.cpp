@@ -14,7 +14,7 @@ bool RepeaterStation::bind(const Pairing& entry, const Profile& role,
   repeater_.reset();
   if (!TerminalStation::bind(entry, role, journal)) return false;
   if (role.descriptor.has_repeater() && journal.lost == 0) {
-    repeater_ = std::make_unique<Repeater>(entry.credentials.network);
+    repeater_ = std::make_unique<ForwardingQueue>(entry.credentials.network);
   }
   return true;
 }

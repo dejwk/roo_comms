@@ -2,7 +2,7 @@
 
 #include <cstring>
 
-#include "storage_internal.h"
+#include "roo_comms/internal/storage_internal.h"
 
 namespace roo_comms {
 namespace radio {

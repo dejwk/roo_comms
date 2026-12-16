@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <string>
 
-#include "roo_comms/radio/frame.h"
+#include "roo_comms/internal/frame.h"
 namespace roo_comms {
 namespace radio {
 namespace {

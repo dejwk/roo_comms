@@ -1,5 +1,5 @@
 #pragma once
-#include "repeater.h"
+#include "roo_comms/internal/forwarding_queue.h"
 #include "terminal_station.h"
 
 namespace roo_comms {
@@ -18,7 +18,7 @@ class RepeaterStation final : public TerminalStation {
   bool bind(const Pairing& entry, const Profile& role,
             const Journal& journal) override;
   void data(uint64_t now, uint64_t utc, const Packet& packet) override;
-  std::unique_ptr<Repeater> repeater_;
+  std::unique_ptr<ForwardingQueue> repeater_;
 };
 
 }  // namespace radio

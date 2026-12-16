@@ -2,7 +2,7 @@
 #include <gtest/gtest.h>
 
 #include "radio_test_blobs.h"
-#include "roo_comms/radio/device_key.h"
+#include "roo_comms/internal/device_key.h"
 #include "roo_comms/radio/local_pairing.h"
 namespace roo_comms {
 namespace radio {

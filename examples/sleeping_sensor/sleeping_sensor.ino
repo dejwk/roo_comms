@@ -2,7 +2,7 @@
 #include <esp_system.h>
 #include <sys/time.h>
 
-#include "roo_comms/radio/pairable_device.h"
+#include "roo_comms/device/pairable_device.h"
 #include "roo_comms/radio/sleep.h"
 #include "roo_prefs/retained_pref.h"
 
@@ -18,7 +18,6 @@
 #define ROO_CHECK_BUDGET_MS 550
 #endif
 using namespace roo_comms;
-using namespace roo_comms::radio;
 
 namespace {
 struct SleepState {
@@ -84,7 +83,7 @@ void OnState(DeviceState state) {
 
 void setup() {
   Serial.begin(115200);
-  if (!IsTimerWake()) {
+  if (!radio::IsTimerWake()) {
     sleep_state.check = {};
     sleep_state.period = {};
   }

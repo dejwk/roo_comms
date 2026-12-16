@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
-#include "roo_comms/radio/codec.h"
+#include "roo_comms/internal/codec.h"
 namespace roo_comms {
 namespace radio {
 namespace {
