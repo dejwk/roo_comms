@@ -18,7 +18,7 @@ constexpr bool TimerOnly(uint32_t causes) {
 /// Checks whether a scheduled deep sleep ended solely on the report timer.
 inline bool IsTimerWake() {
   if (esp_reset_reason() != ESP_RST_DEEPSLEEP) return false;
-#if ESP_IDF_VERSION_MAJOR >= 6 && !defined(ROO_TESTING)
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 5, 2) && !defined(ROO_TESTING)
   return detail::TimerOnly(esp_sleep_get_wakeup_causes());
 #else
   // Early IDF 5.5 releases and the host shim expose only the single cause.
