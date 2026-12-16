@@ -35,7 +35,8 @@ class Hub final : public roo_transceivers::Universe, private HubEvents {
   /// Restores the saved channel and enrollments. On empty storage, use
   /// @p initial_channel or the first legal channel if zero. Set @p mode to
   /// match the devices. For an injected link, start it and load its registry
-  /// first, then call begin() with no arguments.
+  /// first, then call begin() with no arguments. Restarting clears readings
+  /// and reports outstanding commands as unconfirmed.
   bool begin(uint8_t initial_channel = 0, Mode mode = kLongRangeMode);
 
   /// Opens a two-minute admission window after explicit user interaction.

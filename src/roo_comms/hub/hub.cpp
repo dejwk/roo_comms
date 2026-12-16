@@ -14,6 +14,23 @@ namespace tx = roo_transceivers;
 struct Hub::Resources {
   explicit Resources(roo_scheduler::Scheduler& scheduler) : link(scheduler) {}
 
+  // Create an identity only if no current installation exists.
+  bool start(uint8_t initial_channel, Mode mode) {
+    if (!link.begin(mode)) return false;
+    const radio::Read loaded =
+        registry.load(radio::StorageSource::CurrentInstallation);
+    if (loaded == radio::Read::Error) return false;
+    if (loaded == radio::Read::Missing) {
+      const uint8_t channel =
+          initial_channel == 0 ? link.first() : initial_channel;
+      if (channel < link.first() || channel >= link.first() + link.count() ||
+          !registry.createHub(channel)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   radio::PreferenceBlobs primary{"roo-v1-hub"};
   radio::PreferenceBlobs alternate{"roo-v1-hub-b"};
   radio::PreferenceBlobs heads{"roo-v1-hub-h"};
@@ -41,23 +58,21 @@ Hub::~Hub() = default;
 
 bool Hub::begin(uint8_t initial_channel, Mode mode) {
   if (resources_ == nullptr) {
-    return initial_channel == 0 && mode == kLongRangeMode && station_.begin();
+    if (initial_channel != 0 || mode != kLongRangeMode) return false;
+  } else if (!resources_->start(initial_channel, mode)) {
+    return false;
   }
-  radio::EspNowLink& link = resources_->link;
-  if (!link.begin(mode)) return false;
-  radio::Registry& registry = resources_->registry;
-  const radio::Read loaded =
-      registry.load(radio::StorageSource::CurrentInstallation);
-  if (loaded == radio::Read::Error) return false;
-  if (loaded == radio::Read::Missing) {
-    const uint8_t channel =
-        initial_channel == 0 ? link.first() : initial_channel;
-    if (channel < link.first() || channel >= link.first() + link.count() ||
-        !registry.createHub(channel)) {
-      return false;
-    }
+
+  // A new session has no fresh measurements, even if the same enrollment
+  // is restored. Historical output masks remain available via lastOutputs().
+  const bool restarting = !devices_.empty();
+  devices_.clear();
+  const bool started = station_.begin();
+  if (restarting) {
+    if (devices_.empty()) notify(&tx::EventListener::devicesChanged);
+    notify(&tx::EventListener::newReadingsAvailable);
   }
-  return station_.begin();
+  return started;
 }
 
 bool Hub::getProfile(const Address& device, Profile& profile) const {
@@ -170,7 +185,7 @@ void Hub::refresh() {
         role.descriptor.has_repeater()) {
       continue;
     }
-    if (!factory_) continue;
+    if (factory_ == nullptr) continue;
     std::unique_ptr<HubDevice> adapter = factory_(entry.device, role);
     if (adapter != nullptr) {
       devices_.push_back(

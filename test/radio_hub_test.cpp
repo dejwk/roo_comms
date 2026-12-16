@@ -480,11 +480,24 @@ TEST_F(HubTest, HistoricalOutputs) {
   EXPECT_EQ(journal.ack_id, 1u);
   EXPECT_EQ(journal.outputs, 2u);
   EXPECT_EQ(universe.lastOutputs(Address{2}), 2u);
+  EXPECT_TRUE(universe.read({device, "relay_2"}).isInitial());
   sample.state.mutable_relay()->set_outputs(0);
   report(sample, 2, packet);
   EXPECT_EQ(universe.lastOutputs(Address{2}), 0u);
   install(role, kActuator, 3);
   EXPECT_FALSE(universe.lastOutputs(Address{2}).has_value());
+}
+
+// Verifies restarting the same hub ends outstanding commands before
+// restoring the enrolled devices from their journals.
+TEST_F(HubTest, RestartRetiresWrites) {
+  Descriptor role;
+  role.mutable_smart_plug();
+  install(role, kActuator);
+  ASSERT_TRUE(universe.write({device, "on"}, 1));
+  ASSERT_TRUE(universe.begin());
+  EXPECT_EQ(events.finished, 1u);
+  EXPECT_EQ(events.outcome, Outcome::Unconfirmed);
 }
 
 // Verifies reset retires outstanding writes before the catalog disappears.

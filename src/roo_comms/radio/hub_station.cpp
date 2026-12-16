@@ -140,8 +140,12 @@ bool HubStation::attach(const Entry& entry) {
 }
 
 bool HubStation::begin() {
-  if (!initialize()) return false;
+  const bool initialized = initialize();
+  for (const auto& peer : peers_) {
+    peer->endpoint.finishAll(Outcome::Unconfirmed);
+  }
   peers_.clear();
+  if (!initialized) return false;
   for (const Entry& entry : registry_.entries()) {
     if (entry.hub != own_ || !legal(entry.channel) || !attach(entry)) {
       return false;
