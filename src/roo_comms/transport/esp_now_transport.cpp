@@ -30,7 +30,9 @@ void EspNowTransport::end() {
   }
   {
     roo::lock_guard<roo::mutex> lock(pending_send_mutex_);
+    ++session_;
     pending_.clear();
+    pending_emptied_.notify_all();
     for (auto& peer : auto_peers_) delete peer.second;
     auto_peers_.clear();
   }
@@ -80,8 +82,8 @@ bool EspNowTransport::sendAsync(const EspNowPeer& peer, const void* data,
 }
 
 bool EspNowTransport::sendOnce(const roo_io::MacAddress& addr, const void* data,
-                               size_t len) {
-  return sendImpl(addr, nullptr, data, len);
+                               size_t len, uint16_t timeout_ms) {
+  return sendImpl(addr, nullptr, data, len, timeout_ms);
 }
 
 bool EspNowTransport::sendOnceAsync(const roo_io::MacAddress& addr,
@@ -140,99 +142,84 @@ void EspNowTransport::releaseAutoPeer(const roo_io::MacAddress& addr) {
 
 bool EspNowTransport::sendImpl(const roo_io::MacAddress& addr,
                                const esp_now_peer_info_t* peer,
-                               const void* data, size_t len) {
-  bool autopeer = (peer == nullptr);
-  {
-    roo::unique_lock<roo::mutex> lock(pending_send_mutex_);
-    if (peer == nullptr) {
-      peer = getOrCreateAutoPeer(addr);
-      if (peer == nullptr) return false;
-    }
-    while (true) {
-      auto itr = pending_.find(addr);
-      if (itr == pending_.end()) {
-        pending_[addr] = Outbox(Outbox::kSyncPending);
-        break;
-      }
-      pending_emptied_.wait(lock);
-    }
-  }
-  uint8_t destination[6];
-  addr.writeTo(destination);
-  esp_err_t result = esp_now_send(destination, (const uint8_t*)data, len);
-  if (result != ESP_OK) {
-    LOG(ERROR) << "ESP-NOW sending data message failed with code "
-               << (int)result;
-    roo::unique_lock<roo::mutex> lock(pending_send_mutex_);
-    pending_.erase(addr);
-    pending_emptied_.notify_all();
-    if (autopeer) releaseAutoPeer(addr);
+                               const void* data, size_t len,
+                               uint16_t timeout_ms) {
+  const auto deadline = roo_time::Uptime::Now() + roo_time::Millis(timeout_ms);
+  roo::unique_lock<roo::mutex> lock(pending_send_mutex_);
+  const auto session = session_;
+  // The SDK identifies completions only by destination. Drain older requests
+  // to this peer before reserving its next completion for this caller.
+  if (!pending_emptied_.wait_until(
+          lock, deadline,
+          [&] {
+            return session != session_ || pending_.find(addr) == pending_.end();
+          }) ||
+      session != session_ || roo_time::Uptime::Now() >= deadline) {
     return false;
   }
-  // Wait for the send to be acknowledged.
-  // Note: since we released the mutex above, the ack may have already been
-  // delivered before we reacquire it. Therefore we check the state before
-  // waiting.
-  {
-    roo::unique_lock<roo::mutex> lock(pending_send_mutex_);
-    bool is_success = false;
-    while (true) {
-      Outbox& pending = pending_[addr];
-      if (pending.status == Outbox::kSyncSuccessful) {
-        is_success = true;
-        break;
-      } else if (pending.status == Outbox::kSyncFailed) {
-        break;
-      } else if (pending.count == 0) {
-        LOG(ERROR) << "Unexpected status: " << pending.status;
-        break;
-      }
-      CHECK_EQ(pending.status, Outbox::kSyncPending);
-      pending_emptied_.wait(lock);
+  const bool autopeer = peer == nullptr;
+  if (autopeer && getOrCreateAutoPeer(addr) == nullptr) return false;
+  pending_[addr] = Outbox(Outbox::kSyncPending);
+  pending_[addr].auto_refs = autopeer ? 1 : 0;
+
+  // The Wi-Fi callback can run before esp_now_send returns.
+  lock.unlock();
+  uint8_t destination[6];
+  addr.writeTo(destination);
+  esp_err_t result =
+      esp_now_send(destination, static_cast<const uint8_t*>(data), len);
+  lock.lock();
+  if (session != session_) return false;
+  if (result == ESP_OK) {
+    const bool completed = pending_emptied_.wait_until(lock, deadline, [&] {
+      return session != session_ ||
+             pending_.find(addr)->second.status != Outbox::kSyncPending;
+    });
+    if (session != session_) return false;
+    if (!completed) {
+      // The SDK still owes a callback. Leave the peer and its reference in
+      // the asynchronous outbox until then, even if a later send starts.
+      pending_.find(addr)->second.status = Outbox::kAsyncPending;
+      return false;
     }
-    MLOG(roo_esp_now_transport)
-        << "Sent sync packet of " << len << " bytes to: " << addr
-        << ", success=" << is_success;
-    pending_.erase(addr);
-    pending_emptied_.notify_all();
-    if (autopeer) releaseAutoPeer(addr);
-    return is_success;
   }
+  const bool success =
+      pending_.find(addr)->second.status == Outbox::kSyncSuccessful;
+  pending_.erase(addr);
+  if (autopeer) releaseAutoPeer(addr);
+  pending_emptied_.notify_all();
+  return success;
 }
 
 bool EspNowTransport::sendAsyncImpl(const roo_io::MacAddress& addr,
                                     const esp_now_peer_info_t* peer,
                                     const void* data, size_t len) {
-  bool autopeer = (peer == nullptr);
-  while (true) {
-    roo::unique_lock<roo::mutex> lock(pending_send_mutex_);
-    if (peer == nullptr) {
-      peer = getOrCreateAutoPeer(addr);
-      if (peer == nullptr) return false;
-    }
-    auto itr = pending_.find(addr);
-    if (itr == pending_.end()) {
-      pending_[addr] = Outbox(Outbox::kAsyncPending);
-      pending_[addr].auto_refs = autopeer ? 1 : 0;
-      break;
-    } else if (itr->second.status == Outbox::kAsyncPending) {
-      itr->second.count++;
-      if (autopeer) ++itr->second.auto_refs;
-      break;
-    }
-
-    // If there are any synchronous requests, wait for them to finish before
-    // sending new async requests. This is so that we can attribute delivery
-    // failures properly.
-    pending_emptied_.wait(lock);
+  const bool autopeer = peer == nullptr;
+  roo::unique_lock<roo::mutex> lock(pending_send_mutex_);
+  auto it = pending_.find(addr);
+  // Never block a scheduler or Wi-Fi callback behind a synchronous writer.
+  if (it != pending_.end() && it->second.status != Outbox::kAsyncPending) {
+    return false;
   }
+  if (autopeer && getOrCreateAutoPeer(addr) == nullptr) return false;
+  if (it == pending_.end()) {
+    pending_[addr] = Outbox(Outbox::kAsyncPending);
+  } else {
+    ++it->second.count;
+  }
+  if (autopeer) ++pending_[addr].auto_refs;
+  const auto session = session_;
+  lock.unlock();
+
   uint8_t destination[6];
   addr.writeTo(destination);
-  esp_err_t result = esp_now_send(destination, (const uint8_t*)data, len);
+  esp_err_t result =
+      esp_now_send(destination, static_cast<const uint8_t*>(data), len);
   if (result != ESP_OK) {
     LOG(ERROR) << "ESP-NOW sending data message failed with code "
                << (int)result;
-    roo::unique_lock<roo::mutex> lock(pending_send_mutex_);
+    lock.lock();
+    if (session != session_) return false;
     Outbox& pending = pending_[addr];
     CHECK_EQ(Outbox::kAsyncPending, pending.status);
     pending.count--;
@@ -245,7 +232,6 @@ bool EspNowTransport::sendAsyncImpl(const roo_io::MacAddress& addr,
     if (autopeer) releaseAutoPeer(addr);
     return false;
   }
-  // Not waiting for send ack.
   MLOG(roo_esp_now_transport)
       << "Sent async packet of " << len << " bytes to: " << addr;
   return true;

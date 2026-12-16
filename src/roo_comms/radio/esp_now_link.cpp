@@ -81,6 +81,13 @@ bool EspNowLink::send(const Address& dest, const Packet& p) {
          SendAsync(roo_io::MacAddress(dest.data()), p.bytes.data(), p.size);
 }
 
+bool EspNowLink::sendAndWait(const Address& dest, const Packet& p,
+                             uint16_t timeout_ms) {
+  return count_ != 0 && p.size <= 250 && p.size > 0 &&
+         Transport().sendOnce(roo_io::MacAddress(dest.data()), p.bytes.data(),
+                              p.size, timeout_ms);
+}
+
 bool EspNowLink::idle() { return Transport().idle(); }
 
 void EspNowLink::setTimer(uint64_t due) {

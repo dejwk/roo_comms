@@ -83,6 +83,13 @@ class HubStation final : public Station {
   uint32_t command(const Address& device, const Command& message,
                    uint16_t budget_ms = 550);
 
+  /// Waits for the initial local transmission, up to 100 ms within the
+  /// command budget. Returns the command ID on success or zero on failure.
+  /// A timeout leaves delivery uncertain. Retries and the actuator's response
+  /// are asynchronous. Observe commandFinished() for the remote outcome.
+  uint32_t commandAndWait(const Address& device, const Command& message,
+                          uint16_t budget_ms = 550);
+
   /// Removes an enrollment and any active approval for it.
   bool remove(Address device);
 
@@ -97,6 +104,9 @@ class HubStation final : public Station {
   struct Peer;
   struct Approval;
   struct Candidate;
+
+  uint32_t startCommand(const Address& device, const Command& message,
+                        uint16_t budget_ms, bool wait);
 
   Peer* lookup(const Address& device) const;
   uint8_t channel() const override { return registry_.identity().channel; }

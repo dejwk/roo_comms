@@ -30,6 +30,13 @@ class Link {
   /// Enqueues a direct unicast or broadcast on the currently selected channel.
   virtual bool send(const Address& target, const Packet& packet) = 0;
 
+  /// Waits up to @p timeout_ms for local radio completion. A link without
+  /// completion feedback rejects the request. Never dispatch station events
+  /// or run the scheduler while waiting.
+  virtual bool sendAndWait(const Address&, const Packet&, uint16_t timeout_ms) {
+    return false;
+  }
+
  protected:
   /// Delivers a received frame with monotonic time and optional trusted UTC,
   /// both in milliseconds. Use zero when UTC is unavailable.

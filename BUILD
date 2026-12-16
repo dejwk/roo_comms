@@ -48,6 +48,6 @@ cc_test(
     srcs = glob(["test/radio*_test.cpp", "test/radio_test_blobs.h"]),
     deps = [
         ":roo_comms",
-        "@googletest//:gtest_main",
+        "@roo_testing//:arduino_gtest_main",
     ],
 )

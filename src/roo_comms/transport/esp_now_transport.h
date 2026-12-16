@@ -36,8 +36,8 @@ class EspNowTransport {
 
   /// Initializes ESP-NOW and optional protocol mode.
   void begin(Mode mode);
-  /// Stops ESP-NOW and discards outstanding asynchronous sends. Finish
-  /// synchronous calls and unregister SDK callbacks before shutdown.
+  /// Stops ESP-NOW and wakes blocked senders. Stop producing new traffic
+  /// and unregister SDK callbacks before shutdown.
   void end();
 
   /// Returns the current Wi-Fi channel.
@@ -61,8 +61,10 @@ class EspNowTransport {
   /// Returns true if the message was enqueued; false otherwise.
   bool sendAsync(const EspNowPeer& peer, const void* data, size_t len);
 
-  /// Like send(), but for a raw MAC address without a configured peer.
-  bool sendOnce(const roo_io::MacAddress& addr, const void* data, size_t len);
+  /// Waits for local completion on a temporary peer. The timeout covers
+  /// earlier traffic to the same address and this packet's SDK callback.
+  bool sendOnce(const roo_io::MacAddress& addr, const void* data, size_t len,
+                uint16_t timeout_ms = 1000);
 
   /// Like sendAsync(), but for a raw MAC address without a configured peer.
   bool sendOnceAsync(const roo_io::MacAddress& addr, const void* data,
@@ -118,7 +120,7 @@ class EspNowTransport {
   void releaseAutoPeer(const roo_io::MacAddress& addr);
 
   bool sendImpl(const roo_io::MacAddress& addr, const esp_now_peer_info_t* peer,
-                const void* data, size_t len);
+                const void* data, size_t len, uint16_t timeout_ms = 1000);
 
   bool sendAsyncImpl(const roo_io::MacAddress& addr,
                      const esp_now_peer_info_t* peer, const void* data,
@@ -133,6 +135,8 @@ class EspNowTransport {
   friend class EspNowPeer;
   roo::mutex pending_send_mutex_;
   roo::condition_variable pending_emptied_;
+  uint32_t session_ =
+      0;  // A waiter must never consume a restarted radio's ACK.
 
   // Map of pending outboxes (unacknowledged requests).
   roo_collections::FlatSmallHashMap<roo_io::MacAddress, Outbox> pending_;

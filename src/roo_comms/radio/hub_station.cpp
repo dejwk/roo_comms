@@ -353,14 +353,37 @@ void HubStation::onTimer(uint64_t now) {
 
 uint32_t HubStation::command(const Address& device, const Command& msg,
                              uint16_t budget_ms) {
-  const uint64_t now = link_.now();
+  return startCommand(device, msg, budget_ms, false);
+}
+
+uint32_t HubStation::commandAndWait(const Address& device, const Command& msg,
+                                    uint16_t budget_ms) {
+  return startCommand(device, msg, budget_ms, true);
+}
+
+uint32_t HubStation::startCommand(const Address& device, const Command& msg,
+                                  uint16_t budget_ms, bool wait) {
   auto* p = lookup(device);
-  Packet out;
   if (!active() || p == nullptr) return 0;
+  Packet out;
+  const uint64_t now = link_.now();
   uint32_t id = p->endpoint.command(now, msg, out, budget_ms);
-  const bool sent = id != 0 && sendEndpoint(p->endpoint, out);
+  if (id != 0) {
+    if (wait) {
+      // Include time spent persisting a fresh counter reservation.
+      const uint64_t elapsed = link_.now() - now;
+      if (elapsed >= budget_ms ||
+          !link_.sendAndWait(kBroadcast, out,
+                             std::min<uint64_t>(100, budget_ms - elapsed))) {
+        p->endpoint.sendFailed(out);
+        id = 0;
+      }
+    } else if (!sendEndpoint(p->endpoint, out)) {
+      id = 0;
+    }
+  }
   update();
-  return sent ? id : 0;
+  return id;
 }
 
 bool HubStation::remove(Address mac) {

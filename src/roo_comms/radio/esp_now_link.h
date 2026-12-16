@@ -27,6 +27,8 @@ class EspNowLink : public Link {
   uint8_t count() const override { return count_; }
   bool tune(uint8_t channel) override;
   bool send(const Address& target, const Packet& packet) override;
+  bool sendAndWait(const Address& target, const Packet& packet,
+                   uint16_t timeout_ms) override;
 
   /// True after all queued ESP-NOW transmissions have completed locally.
   bool idle();

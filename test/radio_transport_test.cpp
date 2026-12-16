@@ -7,6 +7,7 @@
 #include "roo_comms/radio/hub_station.h"
 #include "roo_comms/radio/terminal_station.h"
 #include "roo_comms/transport/esp_now_transport.h"
+#include "roo_threads/thread.h"
 
 namespace roo_comms {
 namespace {
@@ -41,6 +42,94 @@ TEST(SecureTransport, PeerLifetime) {
   EXPECT_FALSE(transport.sendOnceAsync(dest, &body, 1));
   EXPECT_TRUE(transport.idle());
   EXPECT_TRUE(esp_now_is_peer_exist(raw));
+}
+
+// The host radio delivers a successful broadcast callback inline. A queued
+// receive must remain untouched until the scheduler runs.
+TEST(SecureTransport, LocalCompletionWithoutSchedulerDispatch) {
+  roo_scheduler::SchedulingService scheduler;
+  RecordingLink link(scheduler);
+  ASSERT_TRUE(link.begin());
+  const auto addr = roo_io::MacAddress::Broadcast();
+  radio::Address dest;
+  addr.writeTo(dest.data());
+  radio::Packet packet;
+  packet.size = 44;
+  Transport().onDataRecv(addr, packet.bytes.data(), packet.size, addr,
+                         link.first());
+  EXPECT_TRUE(link.sendAndWait(dest, packet, 100));
+  EXPECT_TRUE(link.idle());
+  EXPECT_TRUE(link.frames.empty());
+  scheduler.executeEligibleTasks();
+  EXPECT_EQ(link.frames.size(), 1u);
+}
+
+// A missing callback must bound both the initial send and a later attempt to
+// reserve the same destination. Its eventual callback cannot satisfy a new
+// synchronous write. Async sends can still share the peer.
+TEST(SecureTransport, TimeoutAndLateCompletion) {
+  roo_scheduler::SchedulingService scheduler;
+  radio::EspNowLink link(scheduler);
+  ASSERT_TRUE(link.begin());
+  ASSERT_EQ(esp_now_unregister_send_cb(), ESP_OK);
+  const auto addr = roo_io::MacAddress::Broadcast();
+  radio::Address dest;
+  addr.writeTo(dest.data());
+  radio::Packet packet;
+  packet.size = 44;
+  EXPECT_FALSE(link.sendAndWait(dest, packet, 0));
+  EXPECT_TRUE(link.idle());
+  EXPECT_FALSE(link.sendAndWait(dest, packet, 10));
+  EXPECT_FALSE(link.idle());
+  EXPECT_TRUE(esp_now_is_peer_exist(dest.data()));
+  ASSERT_TRUE(link.send(dest, packet));
+  EXPECT_FALSE(link.sendAndWait(dest, packet, 10));
+  Transport().ackSent(addr, true);
+  EXPECT_FALSE(link.idle());
+  Transport().ackSent(addr, false);
+  EXPECT_TRUE(link.idle());
+  EXPECT_FALSE(esp_now_is_peer_exist(dest.data()));
+}
+
+// The SDK callback itself, including its failure flag, wakes the caller.
+TEST(SecureTransport, DelayedSendStatus) {
+  EspNowTransport transport;
+  const auto addr = roo_io::MacAddress::Broadcast();
+  uint8_t bytes[44] = {};
+  for (bool success : {false, true}) {
+    roo::thread driver([&] {
+      const auto deadline = roo_time::Uptime::Now() + roo_time::Millis(500);
+      while (transport.idle() && roo_time::Uptime::Now() < deadline) {
+        roo::this_thread::sleep_for(roo_time::Millis(1));
+      }
+      transport.ackSent(addr, success);
+    });
+    const bool sent = transport.sendOnce(addr, bytes, sizeof(bytes), 500);
+    driver.join();
+    EXPECT_EQ(sent, success);
+    EXPECT_TRUE(transport.idle());
+  }
+}
+
+// A stopped radio cannot deliver the missing callback. The sender must
+// wake, report failure and leave the restarted transport alone.
+TEST(SecureTransport, ShutdownWakesWriter) {
+  EspNowTransport transport;
+  const auto addr = roo_io::MacAddress::Broadcast();
+  uint8_t bytes[44] = {};
+  bool success = true;
+  roo::thread writer(
+      [&] { success = transport.sendOnce(addr, bytes, sizeof(bytes), 2000); });
+  const auto deadline = roo_time::Uptime::Now() + roo_time::Millis(500);
+  while (transport.idle() && roo_time::Uptime::Now() < deadline) {
+    roo::this_thread::sleep_for(roo_time::Millis(1));
+  }
+  EXPECT_FALSE(transport.idle());
+  transport.end();
+  writer.join();
+  EXPECT_FALSE(success);
+  EXPECT_TRUE(transport.idle());
+  EXPECT_LT(roo_time::Uptime::Now().inMillis(), deadline.inMillis() + 500);
 }
 
 // Verifies only the final send completion notifies the terminal, on its
