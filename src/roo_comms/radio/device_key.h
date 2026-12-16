@@ -33,24 +33,28 @@ enum class Press { None, Pair, Cancel };
 class PairingButton {
  public:
   /// Restores consumption of a power-on or previously handled press.
-  void consume() { consumed_ = true; }
+  void consume();
 
   /// Returns the next action. Releasing a handled press rearms the button.
   Press update(uint64_t now, bool down, bool pairing);
 
-  /// True while the press may still trigger pairing and should inhibit sleep.
-  bool holding() const { return held_ && !consumed_; }
+  /// Inhibit sleep until the input settles or a hold completes.
+  bool holding() const { return nextPoll() != UINT64_MAX; }
 
-  /// Monotonic hold deadline in milliseconds, or UINT64_MAX until a new press.
-  uint64_t nextPoll() const { return holding() ? start_ + 2000 : UINT64_MAX; }
+  /// Next debounce or hold deadline in milliseconds. Wait for a GPIO edge
+  /// when this returns UINT64_MAX.
+  uint64_t nextPoll() const;
 
   /// While true, sleep should arm wake on release instead of another press.
   bool consumed() const { return consumed_; }
 
  private:
-  bool held_ = false;
+  static constexpr uint64_t kDebounceMs = 20;
+  bool raw_ = false;
+  bool pressed_ = false;
   bool consumed_ = false;
-  uint64_t start_ = 0;
+  uint64_t changed_at_ = 0;
+  uint64_t hold_at_ = UINT64_MAX;
 };
 
 }  // namespace radio

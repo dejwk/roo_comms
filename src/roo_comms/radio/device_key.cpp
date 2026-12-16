@@ -89,22 +89,38 @@ bool ReplacePin(Blobs& store, const Address& device, PinCache& cache, Pin& pin,
   return Access(store, device, cache, pin, false, true, width, random);
 }
 
+void PairingButton::consume() {
+  raw_ = true;
+  pressed_ = true;
+  consumed_ = true;
+  hold_at_ = UINT64_MAX;
+}
+
+uint64_t PairingButton::nextPoll() const {
+  return raw_ != pressed_ ? changed_at_ + kDebounceMs : hold_at_;
+}
+
 Press PairingButton::update(uint64_t now, bool down, bool pairing) {
-  if (!down) {
-    held_ = false;
-    consumed_ = false;
-    return Press::None;
+  if (down != raw_) {
+    raw_ = down;
+    changed_at_ = now;
   }
-  if (consumed_) return Press::None;
-  if (!held_) {
-    held_ = true;
-    start_ = now;
+  if (raw_ != pressed_) {
+    if (now - changed_at_ < kDebounceMs) return Press::None;
+    pressed_ = raw_;
+    if (!pressed_) {
+      consumed_ = false;
+      hold_at_ = UINT64_MAX;
+      return Press::None;
+    }
     if (pairing) {
       consume();
       return Press::Cancel;
     }
+    // Count the debounce interval toward the two-second hold.
+    hold_at_ = changed_at_ + 2000;
   }
-  if (now < nextPoll()) return Press::None;
+  if (!pressed_ || consumed_ || now < hold_at_) return Press::None;
   consume();
   return Press::Pair;
 }
