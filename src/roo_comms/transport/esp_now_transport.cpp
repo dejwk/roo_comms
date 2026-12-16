@@ -80,9 +80,9 @@ bool EspNowTransport::idle() {
   return pending_.empty();
 }
 
-void EspNowTransport::setAsyncIdleFn(void (*fn)()) {
+void EspNowTransport::setAsyncIdleFn(std::function<void()> fn) {
   roo::lock_guard<roo::mutex> lock(pending_send_mutex_);
-  async_idle_fn_ = fn;
+  async_idle_fn_ = std::move(fn);
 }
 
 void EspNowTransport::broadcastAsync(const void* data, size_t len) {

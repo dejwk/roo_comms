@@ -8,7 +8,7 @@
 #include "roo_comms/transport/esp_now_transport.h"
 namespace roo_comms {
 namespace radio {
-bool EspNowLink::begin(void (*wake)()) {
+bool EspNowLink::begin(std::function<void()> wake) {
   Begin(kLongRangeMode);
   wifi_country_t country{};
   if (esp_wifi_get_mac(WIFI_IF_STA, own_.data()) != ESP_OK ||

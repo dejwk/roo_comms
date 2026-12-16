@@ -32,9 +32,8 @@ TEST(SecureTransport, PeerLifetime) {
 // last send completion wakes it, even on a failed delivery.
 TEST(SecureTransport, WakeOnReceiveAndDrain) {
   radio::EspNowLink link;
-  static unsigned wakes;
-  wakes = 0;
-  ASSERT_TRUE(link.begin([] {
+  unsigned wakes = 0;
+  ASSERT_TRUE(link.begin([&wakes] {
     EXPECT_TRUE(Transport().idle());
     ++wakes;
   }));

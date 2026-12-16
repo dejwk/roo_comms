@@ -1,4 +1,6 @@
 #pragma once
+#include <functional>
+
 #include "roo_threads/mutex.h"
 #include "station.h"
 namespace roo_comms {
@@ -11,7 +13,7 @@ class EspNowLink final : public Link {
   /// range. The optional callback runs on the Wi-Fi task for accepted packets
   /// and when the asynchronous transmit queue drains. Only wake the station
   /// task here. It must also run service() at Station::nextPoll().
-  bool begin(void (*wake)() = nullptr);
+  bool begin(std::function<void()> wake = {});
   struct Received {
     Address source;
     Address dest;

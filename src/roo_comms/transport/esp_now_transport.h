@@ -1,5 +1,7 @@
 #pragma once
 
+#include <functional>
+
 #include "WiFi.h"
 #include "comms.pb.h"
 #include "esp_now.h"
@@ -69,7 +71,7 @@ class EspNowTransport {
 
   /// Called on the Wi-Fi task when an asynchronous send completion leaves
   /// the transport idle. Pass nullptr to disable notifications.
-  void setAsyncIdleFn(void (*fn)());
+  void setAsyncIdleFn(std::function<void()> fn);
 
   /// Broadcasts a message without waiting for delivery.
   void broadcastAsync(const void* data, size_t len);
@@ -123,7 +125,7 @@ class EspNowTransport {
   ReceiverFn receiver_fn_;
   friend class EspNowPeer;
   roo::mutex pending_send_mutex_;
-  void (*async_idle_fn_)() = nullptr;
+  std::function<void()> async_idle_fn_;
   roo::condition_variable pending_emptied_;
 
   // Map of pending outboxes (unacknowledged requests).
