@@ -23,7 +23,8 @@ RTC_DATA_ATTR
 PairingMemory pairing_memory{};
 LocalPairing pairing(ROO_PAIRING_BUTTON, pairing_memory);
 
-EspNowLink radio_link;
+roo_scheduler::SchedulingService scheduler;
+EspNowLink radio_link(scheduler);
 PreferenceBlobs primary("roo-v1-device");
 PreferenceBlobs alternate("roo-v1-device-b");
 PreferenceBlobs heads("roo-v1-device-h");
@@ -67,7 +68,7 @@ void loop() {
     return;
   }
   uint64_t now = esp_timer_get_time() / 1000;
-  radio_link.service(*device, now);
+  scheduler.executeEligibleTasks();
   pairing.poll(now, *device, descriptor);
   static Status previous = Status::Idle;
   const Endpoint* endpoint = device->endpoint(radio_link.address());
@@ -83,5 +84,5 @@ void loop() {
       Serial.println("No membership reply this wake.");
     }
   }
-  delay(1);
+  scheduler.delay(roo_time::Millis(1));
 }

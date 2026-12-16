@@ -21,6 +21,15 @@ class TerminalEvents {
   /// Applies and, on restart, reconciles the local relay output state.
   virtual bool apply(uint32_t) { return false; }
 
+  /// Announces the opening or closing of the pairing window.
+  virtual void pairingChanged(bool active) {}
+
+  /// Announces transitions such as receipt, timeout and pairing loss.
+  virtual void statusChanged(Status status) {}
+
+  /// Signals that all enqueued frames completed locally.
+  virtual void transmitDrained() {}
+
   /// Reports that credentials were installed.
   virtual void enrolled(const Address&) {}
 };
@@ -39,8 +48,6 @@ class TerminalStation : public Station, private JournalStore, private Delivery {
 
   bool begin() override;
   void cancel() override;
-  void poll(uint64_t now) override;
-  uint64_t nextPoll() const override;
   const Endpoint* endpoint(const Address& device) const override;
 
   /// Returns the local endpoint or nullptr before enrollment.
@@ -67,6 +74,9 @@ class TerminalStation : public Station, private JournalStore, private Delivery {
   void resumeChecks(uint64_t now, uint64_t asleep_ms, SleepSchedule& retained);
 
  protected:
+  void onTimer(uint64_t now) override;
+  uint64_t deadline() const override;
+
   bool bind(const Entry& entry, const Profile& role,
             const Journal& journal) override;
 
@@ -77,6 +87,11 @@ class TerminalStation : public Station, private JournalStore, private Delivery {
   void data(uint64_t now, uint64_t utc, const Packet& packet) override;
 
  private:
+  void transmitDrained() override { events_.transmitDrained(); }
+  void notifyChanges() override;
+  bool pairing_active_ = false;
+  Status last_status_ = Status::Idle;
+
   struct Join;
   void scan(uint64_t now);
   uint8_t channel() const override;

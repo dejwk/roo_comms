@@ -9,7 +9,8 @@
 namespace {
 using namespace roo_comms::radio;
 constexpr int kIndicator = 2;
-EspNowLink radio_link;
+roo_scheduler::SchedulingService scheduler;
+EspNowLink radio_link(scheduler);
 PreferenceBlobs primary("plug");
 PreferenceBlobs backup("plug-b");
 PreferenceBlobs heads("plug-h");
@@ -59,7 +60,7 @@ void loop() {
     return;
   }
   uint64_t now = esp_timer_get_time() / 1000;
-  radio_link.service(*device, now);
+  scheduler.executeEligibleTasks();
   pairing.poll(now, *device, role, kActuator);
   static uint64_t next = 0;
   if (!device->pairing() && device->endpoint(radio_link.address()) != nullptr) {

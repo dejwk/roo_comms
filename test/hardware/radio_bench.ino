@@ -12,15 +12,23 @@
 
 using namespace roo_comms::radio;
 namespace {
-EspNowLink radio;
-struct BenchLink : Link {
+roo_scheduler::SchedulingService scheduler;
+bool via = false;
+uint64_t utc = 1;
+struct BenchLink : EspNowLink {
+  using EspNowLink::EspNowLink;
+  void onFrame(uint64_t now, const Received& r) override {
+    // Ignore the direct copy at the two endpoints on a forced relay path.
+    if (via && r.packet.bytes[1] == 0xc1 && (r.packet.bytes[2] & 15) == 0)
+      return;
+    received(now, utc, r.source, r.dest, r.channel, r.packet);
+  }
+
   unsigned transmissions = 0;
 
   bool last_checked = false;
-  Address address() const override { return radio.address(); }
-  bool tune(uint8_t ch) override { return radio.tune(ch); }
   bool send(const Address& target, const Packet& p) override {
-    bool ok = radio.send(target, p);
+    bool ok = EspNowLink::send(target, p);
     if (ok && p.bytes[1] == 0xc1) {
       ++transmissions;
       if ((p.bytes[3] & 63) == unsigned(Kind::State)) {
@@ -29,7 +37,7 @@ struct BenchLink : Link {
     }
     return ok;
   }
-} bench_link;
+} bench_link(scheduler);
 struct Events : HubEvents, TerminalEvents {
   Address pending{};
   Selection selection;
@@ -79,14 +87,14 @@ std::unique_ptr<HubStation> controller;
 std::unique_ptr<TerminalStation> terminal;
 Station* station = nullptr;
 Descriptor role;
-bool via = false;
+
 bool measuring = false;
 unsigned remaining = 0;
 uint64_t start_ms = 0;
 uint64_t next_ms = 0;
 char line[64];
 unsigned pos = 0;
-uint64_t utc = 1;
+
 State sample() {
   State d;
   auto* s = d.mutable_sensor();
@@ -146,17 +154,17 @@ bool command(char* cmd, uint64_t now) {
     controller.reset();
     terminal.reset();
     if (hub) {
-      controller = std::make_unique<HubStation>(members, bench_link, events,
-                                                radio.first(), radio.count());
+      controller = std::make_unique<HubStation>(
+          members, bench_link, events, bench_link.first(), bench_link.count());
       station = controller.get();
     } else {
       if (role.has_repeater()) {
         terminal = std::make_unique<RepeaterStation>(
-            members, bench_link, events, radio.first(), radio.count(),
+            members, bench_link, events, bench_link.first(), bench_link.count(),
             kBenchCheckIntervalMs);
       } else {
         terminal = std::make_unique<TerminalStation>(
-            members, bench_link, events, radio.first(), radio.count(),
+            members, bench_link, events, bench_link.first(), bench_link.count(),
             kBenchCheckIntervalMs);
       }
       station = terminal.get();
@@ -165,7 +173,7 @@ bool command(char* cmd, uint64_t now) {
   }
   if (station == nullptr) return false;
   if (!strcmp(cmd, "sleep-run")) {
-    if (!station->endpoint(radio.address())) return false;
+    if (!station->endpoint(bench_link.address())) return false;
     wakes_left = 14;
     sleep_run = true;
     sleep_sent = false;
@@ -195,7 +203,7 @@ bool command(char* cmd, uint64_t now) {
     return true;
   }
   if (!strcmp(cmd, "generation")) {
-    auto* ep = station->endpoint(radio.address());
+    auto* ep = station->endpoint(bench_link.address());
     if (ep == nullptr) return false;
     Serial.printf("GEN,%lu,%u\n", static_cast<unsigned long>(ep->generation()),
                   unsigned(ep->rotationStatus()));
@@ -205,7 +213,7 @@ bool command(char* cmd, uint64_t now) {
     return controller != nullptr && controller->reset();
   if (!strcmp(cmd, "probe")) return terminal != nullptr && terminal->probe(now);
   if (!strcmp(cmd, "state")) {
-    auto* ep = station->endpoint(radio.address());
+    auto* ep = station->endpoint(bench_link.address());
     if (ep == nullptr) return false;
     Serial.printf("STATE,%u\n", unsigned(ep->status()));
     return true;
@@ -220,7 +228,7 @@ bool command(char* cmd, uint64_t now) {
 }  // namespace
 void setup() {
   Serial.begin(115200);
-  if (!radio.begin()) {
+  if (!bench_link.begin()) {
     Serial.println("RADIO_ERROR");
     return;
   }
@@ -253,16 +261,8 @@ void loop() {
     }
   }
   if (station != nullptr) {
-    EspNowLink::Received r;
-    for (unsigned i = 0; i < 8 && radio.receive(r); ++i) {
-      // Ignore the direct copy at the two endpoints on a forced relay path.
-      if (via && r.packet.bytes[1] == 0xc1 && (r.packet.bytes[2] & 15) == 0) {
-        continue;
-      }
-      station->receive(now, utc, r.source, r.dest, r.channel, r.packet);
-    }
-    station->poll(now);
-    auto* ep = station->endpoint(radio.address());
+    scheduler.executeEligibleTasks();
+    auto* ep = station->endpoint(bench_link.address());
     if (sleep_run && ep != nullptr) {
       if (!sleep_sent) {
         sent_at = now;

@@ -21,6 +21,19 @@ TerminalStation::TerminalStation(Registry& registry, Link& link,
 
 TerminalStation::~TerminalStation() = default;
 
+void TerminalStation::notifyChanges() {
+  if (pairing_active_ != pairing()) {
+    pairing_active_ = pairing();
+    events_.pairingChanged(pairing_active_);
+  }
+  const Status status =
+      endpoint_ == nullptr ? Status::Idle : endpoint_->status();
+  if (last_status_ != status) {
+    last_status_ = status;
+    events_.statusChanged(status);
+  }
+}
+
 bool TerminalStation::save(const Journal& journal) {
   return registry_.save(registry_.entries().front().credentials.member.id,
                         journal);
@@ -48,10 +61,10 @@ uint8_t TerminalStation::channel() const {
 bool TerminalStation::begin() {
   if (!initialize()) return false;
   endpoint_.reset();
-  if (registry_.entries().empty()) return link_.tune(first_);
+  if (registry_.entries().empty()) return activate(first_);
   const Entry& entry = registry_.entries().front();
   return registry_.entries().size() == 1 && entry.device == own_ &&
-         legal(channel()) && attach(entry) && link_.tune(channel());
+         legal(channel()) && attach(entry) && activate(channel());
 }
 
 void TerminalStation::cancel() {
@@ -59,6 +72,7 @@ void TerminalStation::cancel() {
   local_.reset();
   pin_ = {};
   if (channel() != 0) link_.tune(channel());
+  update();
 }
 
 bool TerminalStation::openDevice(uint64_t now, const Descriptor& role,
@@ -86,6 +100,7 @@ bool TerminalStation::openDevice(uint64_t now, const Descriptor& role,
   scanned_ = 0;
   scan_due_ = now;
   scan(now);
+  update();
   return window_ != 0;
 }
 
@@ -153,7 +168,7 @@ void TerminalStation::data(uint64_t now, uint64_t utc, const Packet& packet) {
   }
 }
 
-uint64_t TerminalStation::nextPoll() const {
+uint64_t TerminalStation::deadline() const {
   if (!registry_.ready()) return UINT64_MAX;
   uint64_t due = endpoint_ == nullptr ? UINT64_MAX : endpoint_->nextPoll();
   if (window_ == 0) return due;
@@ -161,7 +176,7 @@ uint64_t TerminalStation::nextPoll() const {
                    local_ == nullptr ? scan_due_ : local_->session.nextPoll()});
 }
 
-void TerminalStation::poll(uint64_t now) {
+void TerminalStation::onTimer(uint64_t now) {
   if (!registry_.ready()) return;
   Packet out;
   if (window_ != 0 && now >= window_) cancel();
@@ -180,28 +195,36 @@ void TerminalStation::poll(uint64_t now) {
 bool TerminalStation::publishState(uint64_t now, const State& msg, Check check,
                                    uint16_t budget_ms) {
   Packet out;
-  return registry_.ready() && endpoint_ != nullptr &&
-         endpoint_->publishState(now, msg, check, out, budget_ms) &&
-         sendEndpoint(*endpoint_, out);
+  const bool sent = registry_.ready() && endpoint_ != nullptr &&
+                    endpoint_->publishState(now, msg, check, out, budget_ms) &&
+                    sendEndpoint(*endpoint_, out);
+  update();
+  return sent;
 }
 
 bool TerminalStation::setLocalOutputs(uint64_t now, uint32_t outputs,
                                       Check mode) {
   Packet out;
-  return registry_.ready() && endpoint_ != nullptr &&
-         endpoint_->setLocalOutputs(now, outputs, mode, out) &&
-         sendEndpoint(*endpoint_, out);
+  const bool sent = registry_.ready() && endpoint_ != nullptr &&
+                    endpoint_->setLocalOutputs(now, outputs, mode, out) &&
+                    sendEndpoint(*endpoint_, out);
+  update();
+  return sent;
 }
 
 bool TerminalStation::probe(uint64_t now, uint16_t budget_ms) {
   Packet out;
-  return registry_.ready() && endpoint_ != nullptr &&
-         endpoint_->probe(now, out, budget_ms) && sendEndpoint(*endpoint_, out);
+  const bool sent = registry_.ready() && endpoint_ != nullptr &&
+                    endpoint_->probe(now, out, budget_ms) &&
+                    sendEndpoint(*endpoint_, out);
+  update();
+  return sent;
 }
 
 void TerminalStation::resumeChecks(uint64_t now, uint64_t asleep_ms,
                                    SleepSchedule& retained) {
   if (endpoint_ != nullptr) endpoint_->resumeChecks(now, asleep_ms, retained);
+  update();
 }
 
 }  // namespace radio

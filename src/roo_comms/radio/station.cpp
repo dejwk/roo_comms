@@ -4,6 +4,38 @@
 
 namespace roo_comms {
 namespace radio {
+void Link::received(uint64_t now, uint64_t utc, const Address& source,
+                    const Address& dest, uint8_t channel,
+                    const Packet& packet) {
+  if (station_ == nullptr) return;
+  station_->receive(now, utc, source, dest, channel, packet);
+  station_->update();
+}
+
+void Link::timerExpired(uint64_t now) {
+  if (station_ == nullptr) return;
+  station_->onTimer(now);
+  station_->update();
+}
+
+void Link::transmitDrained() {
+  if (station_ != nullptr) station_->transmitDrained();
+}
+
+Station::~Station() {
+  if (link_.station_ == this) {
+    link_.station_ = nullptr;
+    link_.setTimer(UINT64_MAX);
+  }
+}
+
+// Recompute once after each local request, packet or timer event.
+void Station::update() {
+  if (link_.station_ != this) return;
+  link_.setTimer(deadline());
+  notifyChanges();
+}
+
 bool Station::DescriptorOf(const Commission& d, Profile& role) {
   return d.step == Step::Discover && d.size >= 4 &&
          DecodeProfile(d.fields.data() + 2, d.size - 2, d.fields[1], role);
@@ -47,10 +79,22 @@ bool Station::attach(const Entry& entry) {
 }
 
 bool Station::initialize() {
+  if (link_.station_ == this) {
+    link_.station_ = nullptr;
+    link_.setTimer(UINT64_MAX);
+  }
   if (!registry_.ready() || first_ < 1 || count_ == 0 || first_ + count_ > 15) {
     return false;
   }
   own_ = link_.address();
+  return true;
+}
+
+// Dispatch events only after the station has successfully restored its peers.
+bool Station::activate(uint8_t channel) {
+  if (!legal(channel) || !link_.tune(channel)) return false;
+  link_.station_ = this;
+  update();
   return true;
 }
 

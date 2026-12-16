@@ -102,16 +102,18 @@ bool HubStation::begin() {
   if (!initialize()) return false;
   peers_.clear();
   for (const Entry& entry : registry_.entries()) {
-    if (entry.hub != own_ || !legal(entry.channel) || !attach(entry))
+    if (entry.hub != own_ || !legal(entry.channel) || !attach(entry)) {
       return false;
+    }
   }
-  return legal(channel()) && link_.tune(channel());
+  return activate(channel());
 }
 
 void HubStation::cancel() {
   window_ = 0;
   for (const auto& c : candidates_) events_.selectionCleared(c->mac);
   candidates_.clear();
+  update();
 }
 
 bool HubStation::openHub(uint64_t now) {
@@ -120,6 +122,7 @@ bool HubStation::openHub(uint64_t now) {
   }
   cancel();
   window_ = now + 120000;
+  update();
   return true;
 }
 
@@ -170,6 +173,7 @@ bool HubStation::approve(uint64_t now, const Address& mac,
   crypto::Wipe(&c, sizeof(c));
   if (!ok) return false;
   chosen->attempt = std::move(attempt);
+  update();
   return true;
 }
 
@@ -293,11 +297,12 @@ void HubStation::data(uint64_t now, uint64_t utc, const Packet& p) {
   }
   auto* peer = lookup(e->device);
   if (peer == nullptr) return;
-  if (peer->endpoint.receiveFor<true>(now, p, out, utc))
+  if (peer->endpoint.receiveFor<true>(now, p, out, utc)) {
     sendEndpoint(peer->endpoint, out);
+  }
 }
 
-uint64_t HubStation::nextPoll() const {
+uint64_t HubStation::deadline() const {
   if (!registry_.ready()) return UINT64_MAX;
   uint64_t due = UINT64_MAX;
   if (window_ != 0) {
@@ -312,7 +317,7 @@ uint64_t HubStation::nextPoll() const {
   return due;
 }
 
-void HubStation::poll(uint64_t now) {
+void HubStation::onTimer(uint64_t now) {
   if (!registry_.ready()) return;
   Packet out;
   if (window_ != 0 && now >= window_) cancel();
@@ -335,7 +340,9 @@ uint32_t HubStation::command(uint64_t now, const Address& device,
   Packet out;
   if (!registry_.ready() || p == nullptr) return 0;
   uint32_t id = p->endpoint.command(now, msg, out, budget_ms);
-  return id != 0 && sendEndpoint(p->endpoint, out) ? id : 0;
+  const bool sent = id != 0 && sendEndpoint(p->endpoint, out);
+  update();
+  return sent ? id : 0;
 }
 
 bool HubStation::remove(const Address& mac) {

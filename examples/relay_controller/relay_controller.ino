@@ -10,7 +10,8 @@
 
 using namespace roo_comms::radio;
 namespace {
-EspNowLink radio_link;
+roo_scheduler::SchedulingService scheduler;
+EspNowLink radio_link(scheduler);
 PreferenceBlobs primary("roo-v1-hub");
 PreferenceBlobs alternate("roo-v1-hub-b");
 PreferenceBlobs heads("roo-v1-hub-h");
@@ -184,7 +185,7 @@ void loop() {
   uint64_t now = esp_timer_get_time() / 1000;
   // This standalone hub has no trusted UTC source. A restart during final
   // enrollment delivery requires opening a new replacement pairing.
-  radio_link.service(*hub, now);
+  scheduler.executeEligibleTasks();
   auto& line = events.line;
   auto& used = events.used;
   auto& overflow = events.overflow;
@@ -203,5 +204,5 @@ void loop() {
       overflow = true;
     }
   }
-  delay(1);
+  scheduler.delay(roo_time::Millis(1));
 }

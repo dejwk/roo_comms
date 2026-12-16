@@ -26,7 +26,8 @@ RTC_DATA_ATTR
 PairingMemory pairing_memory{};
 LocalPairing pairing(ROO_PAIRING_BUTTON, pairing_memory);
 
-EspNowLink radio_link;
+roo_scheduler::SchedulingService scheduler;
+EspNowLink radio_link(scheduler);
 PreferenceBlobs primary("roo-v1-device");
 PreferenceBlobs alternate("roo-v1-device-b");
 PreferenceBlobs heads("roo-v1-device-h");
@@ -73,7 +74,7 @@ void loop() {
     return;
   }
   uint64_t now = esp_timer_get_time() / 1000;
-  radio_link.service(*device, now);
+  scheduler.executeEligibleTasks();
   pairing.poll(now, *device, descriptor);
   // Send 1,000 checked, environmental samples at one-second intervals. Each
   // row measures a real radio exchange. The five values are bench inputs.
@@ -129,5 +130,5 @@ void loop() {
       if (sent == 1000) running = false;
     }
   }
-  delay(1);
+  scheduler.delay(roo_time::Millis(1));
 }

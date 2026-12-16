@@ -56,8 +56,6 @@ class HubStation final : public Station {
 
   bool begin() override;
   void cancel() override;
-  void poll(uint64_t now) override;
-  uint64_t nextPoll() const override;
   const Endpoint* endpoint(const Address& device) const override;
 
   /// Opens the hub admission window after user interaction.
@@ -79,6 +77,9 @@ class HubStation final : public Station {
   bool reset();
 
  private:
+  void onTimer(uint64_t now) override;
+  uint64_t deadline() const override;
+
   struct Peer;
   struct Approval;
   struct Candidate;

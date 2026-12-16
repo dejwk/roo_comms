@@ -27,16 +27,16 @@ void RepeaterStation::data(uint64_t now, uint64_t utc, const Packet& packet) {
   }
 }
 
-uint64_t RepeaterStation::nextPoll() const {
-  uint64_t due = TerminalStation::nextPoll();
+uint64_t RepeaterStation::deadline() const {
+  uint64_t due = TerminalStation::deadline();
   if (registry_.ready() && repeater_ != nullptr) {
     due = std::min(due, repeater_->nextPoll());
   }
   return due;
 }
 
-void RepeaterStation::poll(uint64_t now) {
-  TerminalStation::poll(now);
+void RepeaterStation::onTimer(uint64_t now) {
+  TerminalStation::onTimer(now);
   if (!registry_.ready()) return;
   Packet out;
   while (repeater_ != nullptr && repeater_->poll(now, out)) {

@@ -6,7 +6,10 @@
 
 namespace roo_comms {
 namespace radio {
-/// Local ESP-NOW operations used by the single-task protocol driver.
+class Station;
+
+/// Radio and one-shot timer for one station. Dispatch incoming events on the
+/// station task. The link must outlive the station.
 class Link {
  public:
   virtual ~Link() = default;
@@ -19,13 +22,32 @@ class Link {
 
   /// Enqueues a direct unicast or broadcast on the currently selected channel.
   virtual bool send(const Address& target, const Packet& packet) = 0;
+
+ protected:
+  /// Delivers a received frame with monotonic time and optional trusted UTC,
+  /// both in milliseconds. Use zero when UTC is unavailable.
+  void received(uint64_t now, uint64_t utc, const Address& source,
+                const Address& dest, uint8_t channel, const Packet& packet);
+
+  /// Fires the one-shot alarm on the station task.
+  void timerExpired(uint64_t now);
+
+  /// Signals completion of the last pending local transmission.
+  void transmitDrained();
+
+ private:
+  friend class Station;
+  // Replace the alarm at an absolute monotonic millisecond, or cancel it
+  // for UINT64_MAX. Never invoke timerExpired inline.
+  virtual void setTimer(uint64_t due) = 0;
+  Station* station_ = nullptr;
 };
 
 /// Common radio framing and enrollment storage for one scheduler task.
 /// Construct a TerminalStation, RepeaterStation or HubStation for the role.
 class Station {
  public:
-  virtual ~Station() = default;
+  virtual ~Station();
 
   /// Restores the role's enrolled endpoints and selects their channel.
   virtual bool begin() = 0;
@@ -36,25 +58,22 @@ class Station {
   /// Returns whether the local commissioning window is open.
   bool pairing() const { return window_ != 0; }
 
-  /// Services timeouts, retries, discovery and forwarding on monotonic
-  /// milliseconds.
-  virtual void poll(uint64_t now) = 0;
-
-  /// Earliest monotonic millisecond requiring poll(), or UINT64_MAX when idle.
-  /// Recompute after each operation, including receives and local requests.
-  /// A time at or before now means more work is ready immediately.
-  virtual uint64_t nextPoll() const = 0;
-
-  /// Supplies exact radio metadata. UTC milliseconds may be zero when
-  /// unavailable.
-  void receive(uint64_t now, uint64_t utc, const Address& source,
-               const Address& dest, uint8_t channel, const Packet& packet);
-
   /// Exposes operation status and last recognition time for the specified
   /// device.
   virtual const Endpoint* endpoint(const Address& device) const = 0;
 
+ private:
+  friend class Link;
+  void receive(uint64_t now, uint64_t utc, const Address& source,
+               const Address& dest, uint8_t channel, const Packet& packet);
+  virtual void transmitDrained() {}
+  virtual void notifyChanges() {}
+
  protected:
+  void update();
+  virtual uint64_t deadline() const = 0;
+  virtual void onTimer(uint64_t now) = 0;
+
   Station(Registry& registry, Link& link, uint8_t first, uint8_t count);
 
   // The role supplies the commit policy for the negotiated credentials.
@@ -74,6 +93,7 @@ class Station {
   static constexpr Address kBroadcast = {255, 255, 255, 255, 255, 255};
   static bool DescriptorOf(const Commission& message, Profile& role);
   bool initialize();
+  bool activate(uint8_t channel);
   bool legal(uint8_t channel) const;
   bool attach(const Entry& entry);
   bool sendEndpoint(Endpoint& endpoint, const Packet& packet);

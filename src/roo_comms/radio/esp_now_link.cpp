@@ -8,6 +8,17 @@
 #include "roo_comms/transport/esp_now_transport.h"
 namespace roo_comms {
 namespace radio {
+EspNowLink::EspNowLink(roo_scheduler::Scheduler& scheduler)
+    : incoming_(scheduler, [this] { dispatch(); }),
+      drained_(scheduler,
+               [this] {
+                 if (idle()) transmitDrained();
+               }),
+      timer_(scheduler, [this] {
+        due_ = UINT64_MAX;
+        timerExpired(roo_time::Uptime::Now().inMillis());
+      }) {}
+
 bool EspNowLink::begin(std::function<void()> wake) {
   Begin(kLongRangeMode);
   wifi_country_t country{};
@@ -19,7 +30,10 @@ bool EspNowLink::begin(std::function<void()> wake) {
   }
   first_ = country.schan;
   count_ = country.nchan;
-  Transport().setAsyncIdleFn(wake);
+  Transport().setAsyncIdleFn([this, wake] {
+    if (!drained_.is_scheduled()) drained_.scheduleNow();
+    if (wake != nullptr) wake();
+  });
   SetReceiverFn(
       [this, wake](const Source& from, const void* bytes, size_t size) {
         if (size < 28 || size > 250 || from.channel == 0) return;
@@ -34,6 +48,7 @@ bool EspNowLink::begin(std::function<void()> wake) {
                     q.packet.bytes.begin());
         ++queued_;
         lock.unlock();
+        if (!incoming_.is_scheduled()) incoming_.scheduleNow();
         if (wake != nullptr) wake();
       });
   return true;
@@ -56,13 +71,27 @@ bool EspNowLink::receive(Received& packet) {
   --queued_;
   return true;
 }
-void EspNowLink::service(Station& station, uint64_t now, uint64_t utc) {
-  Received next;
-  for (unsigned i = 0; i < 8 && receive(next); ++i) {
-    station.receive(now, utc, next.source, next.dest, next.channel,
-                    next.packet);
+
+void EspNowLink::setTimer(uint64_t due) {
+  if (due == due_) return;
+  due_ = due;
+  if (due == UINT64_MAX) {
+    timer_.cancel();
+  } else {
+    timer_.scheduleOn(roo_time::Uptime::Start() + roo_time::Millis(due));
   }
-  station.poll(now);
 }
+
+void EspNowLink::onFrame(uint64_t now, const Received& frame) {
+  received(now, 0, frame.source, frame.dest, frame.channel, frame.packet);
+}
+
+void EspNowLink::dispatch() {
+  Received frame;
+  for (unsigned i = 0; i < 8 && receive(frame); ++i) {
+    onFrame(roo_time::Uptime::Now().inMillis(), frame);
+  }
+}
+
 }  // namespace radio
 }  // namespace roo_comms

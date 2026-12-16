@@ -11,7 +11,8 @@ using namespace roo_comms::radio;
 constexpr int kInput = 5;
 constexpr uint32_t kHoldMs = 3000;
 BinaryReports reports(kHoldMs);
-EspNowLink radio_link;
+roo_scheduler::SchedulingService scheduler;
+EspNowLink radio_link(scheduler);
 PreferenceBlobs primary("motion");
 PreferenceBlobs backup("motion-b");
 PreferenceBlobs heads("motion-h");
@@ -46,7 +47,7 @@ void loop() {
     return;
   }
   uint64_t now = esp_timer_get_time() / 1000;
-  radio_link.service(*device, now);
+  scheduler.executeEligibleTasks();
   pairing.poll(now, *device, role);
   State state;
   if (!device->pairing() && device->endpoint(radio_link.address()) != nullptr &&

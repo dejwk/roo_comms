@@ -10,10 +10,11 @@ class RepeaterStation final : public TerminalStation {
  public:
   using TerminalStation::TerminalStation;
   bool begin() override;
-  void poll(uint64_t now) override;
-  uint64_t nextPoll() const override;
 
  private:
+  void onTimer(uint64_t now) override;
+  uint64_t deadline() const override;
+
   bool bind(const Entry& entry, const Profile& role,
             const Journal& journal) override;
   void data(uint64_t now, uint64_t utc, const Packet& packet) override;

@@ -16,6 +16,16 @@ struct Air {
   Packet packet;
 };
 struct TestLink : Link {
+  using Link::received;
+  uint64_t due = UINT64_MAX;
+  void setTimer(uint64_t deadline) override { due = deadline; }
+
+  void advance(uint64_t now) {
+    if (due > now) return;
+    due = UINT64_MAX;
+    timerExpired(now);
+  }
+
   Address mac;
   std::deque<Air>& air;
   uint8_t channel = 0;
@@ -31,6 +41,10 @@ struct TestLink : Link {
   }
 };
 struct Events : HubEvents, TerminalEvents {
+  Status status = Status::Idle;
+  void statusChanged(Status current) override { status = current; }
+  bool pairing = false;
+  void pairingChanged(bool active) override { pairing = active; }
   int cleared = 0;
   void selectionCleared(const Address&) override { ++cleared; }
   int candidates = 0;
@@ -78,10 +92,10 @@ TEST(Station, ForwardingRequiresRepeaterStation) {
   Header header{Kind::MembershipProbe, 0, 0, false, other.id, 7};
   ASSERT_TRUE(Seal(entry.credentials.network, other, header, nullptr, 0,
                    nullptr, packet));
-  device.receive(0, 0, Address{4}, Address{255, 255, 255, 255, 255, 255}, 1,
-                 packet);
-  EXPECT_EQ(device.nextPoll(), UINT64_MAX);
-  device.poll(20);
+  link.received(0, 0, Address{4}, Address{255, 255, 255, 255, 255, 255}, 1,
+                packet);
+  EXPECT_EQ(link.due, UINT64_MAX);
+  link.advance(20);
   EXPECT_TRUE(bus.empty());
 }
 
@@ -97,19 +111,21 @@ TEST(Station, DiscoveryDeadlines) {
   Events events;
   TerminalStation device(registry, link, events, 1, 3);
   ASSERT_TRUE(device.begin());
-  EXPECT_EQ(device.nextPoll(), UINT64_MAX);
+  EXPECT_EQ(link.due, UINT64_MAX);
   Descriptor role;
   role.mutable_sensor()->set_temperature_probe_count(1);
   ASSERT_TRUE(device.openDevice(1, role, "0000000042", 10));
-  EXPECT_EQ(device.nextPoll(), 101u);
-  device.poll(device.nextPoll());
+  EXPECT_TRUE(events.pairing);
+  EXPECT_EQ(link.due, 101u);
+  link.advance(link.due);
   EXPECT_EQ(link.channel, 2);
-  EXPECT_EQ(device.nextPoll(), 201u);
-  device.poll(120000);
-  EXPECT_EQ(device.nextPoll(), 120001u);
-  device.poll(device.nextPoll());
+  EXPECT_EQ(link.due, 201u);
+  link.advance(120000);
+  EXPECT_EQ(link.due, 120001u);
+  link.advance(link.due);
   EXPECT_FALSE(device.pairing());
-  EXPECT_EQ(device.nextPoll(), UINT64_MAX);
+  EXPECT_FALSE(events.pairing);
+  EXPECT_EQ(link.due, UINT64_MAX);
 }
 
 // Verifies nonce-only restarts preserve input, changes invalidate stale
@@ -133,7 +149,7 @@ TEST(Station, ExactApproval) {
     Packet p;
     ++d.transaction[0];
     ASSERT_TRUE(Encode(d, p));
-    hub.receive(10, 0, sender, link.mac, 3, p);
+    link.received(10, 0, sender, link.mac, 3, p);
   };
   offer();
   Selection old = events.selection;
@@ -150,13 +166,13 @@ TEST(Station, ExactApproval) {
   d.fields[0] = 6;
   offer();
   ASSERT_TRUE(hub.approve(12, sender, events.selection, "000001", 6));
-  hub.poll(12);
+  link.advance(12);
   ASSERT_FALSE(bus.empty());
   Packet invite = bus.back().packet;
   Packet repeat;
   ASSERT_TRUE(Encode(d, repeat));
   bus.clear();
-  hub.receive(13, 0, sender, link.mac, 3, repeat);
+  link.received(13, 0, sender, link.mac, 3, repeat);
   ASSERT_EQ(bus.size(), 1u);
   EXPECT_EQ(invite.bytes, bus.back().packet.bytes);
   d.fields[1] = 0;
@@ -196,13 +212,13 @@ TEST(Station, CommissionAndRecover) {
         continue;
       }
       if (a.channel == (from_hub ? dl : hl).channel)
-        (from_hub ? static_cast<Station&>(dev) : hub)
-            .receive(t, 0, a.source, a.dest, a.channel, a.packet);
+        (from_hub ? dl : hl)
+            .received(t, 0, a.source, a.dest, a.channel, a.packet);
     }
   };
   for (unsigned t = 1; t <= 37000; t += 100) {
-    dev.poll(t);
-    hub.poll(t);
+    dl.advance(t);
+    hl.advance(t);
     drain(t);
     if (t == 31001) {
       ASSERT_EQ(he.candidates, 1);
@@ -220,6 +236,8 @@ TEST(Station, CommissionAndRecover) {
   drain(40002);
   EXPECT_EQ(he.samples, 2);
   EXPECT_EQ(dev.endpoint(dl.mac)->status(), Status::Recognized);
+  EXPECT_EQ(de.status, Status::Recognized);
+  EXPECT_EQ(dl.due, UINT64_MAX);
   EXPECT_FALSE(dev.endpoint(dl.mac)->checkDue(52499));
   EXPECT_TRUE(dev.endpoint(dl.mac)->checkDue(52500));
   ASSERT_TRUE(hub.reset());
@@ -256,8 +274,8 @@ TEST(Station, PacketLossAtEachCommissioningFlight) {
     uint64_t time = 1;
     for (int wakes = 0; time < 25001 && de.pairs == 0; ++wakes) {
       ASSERT_LT(wakes, 100);
-      if (hub.nextPoll() <= time) hub.poll(time);
-      if (dev.nextPoll() <= time) dev.poll(time);
+      hl.advance(time);
+      dl.advance(time);
       while (!bus.empty()) {
         auto a = bus.front();
         bus.pop_front();
@@ -274,14 +292,14 @@ TEST(Station, PacketLossAtEachCommissioningFlight) {
           lost = true;
           continue;
         }
-        (from_hub ? static_cast<Station&>(dev) : hub)
-            .receive(time, 0, a.source, a.dest, a.channel, a.packet);
+        (from_hub ? dl : hl)
+            .received(time, 0, a.source, a.dest, a.channel, a.packet);
       }
       if (he.candidates && !approved) {
         ASSERT_TRUE(hub.approve(time, dl.mac, he.selection, "0000000042", 10));
         approved = true;
       }
-      time = std::max(time, std::min(hub.nextPoll(), dev.nextPoll()));
+      time = std::max(time, std::min(hl.due, dl.due));
     }
     EXPECT_TRUE(lost);
     EXPECT_EQ(he.candidates, 1);
@@ -319,8 +337,8 @@ TEST(Station, LostEnrollmentAcrossHubRestart) {
       ASSERT_TRUE(device.openDevice(start, role, "0000000042", 10));
       bool approved = false;
       for (unsigned t = start; t < start + 22000; t += 100) {
-        device.poll(t);
-        hub->poll(t);
+        dl.advance(t);
+        hl.advance(t);
         while (!bus.empty()) {
           Air a = bus.front();
           bus.pop_front();
@@ -332,9 +350,9 @@ TEST(Station, LostEnrollmentAcrossHubRestart) {
             continue;
           }
           if (a.channel == (from_hub ? dl : hl).channel)
-            (from_hub ? static_cast<Station&>(device) : *hub)
-                .receive(t, clock ? 1000000 + t : 0, a.source, a.dest,
-                         a.channel, a.packet);
+            (from_hub ? dl : hl)
+                .received(t, clock ? 1000000 + t : 0, a.source, a.dest,
+                          a.channel, a.packet);
         }
         if (!approved && he.candidates == int(round + 1)) {
           ASSERT_TRUE(hub->approve(t, dl.mac, he.selection, "0000000042", 10,
@@ -393,17 +411,17 @@ TEST(Station, TerminalResetPreservesItsOnlyRepeater) {
   bool awake = false;
   auto advance = [&](unsigned start) {
     for (unsigned t = start; t < start + 150; ++t) {
-      relay.poll(t);
-      hub.poll(t);
-      if (awake) sensor.poll(t);
+      rl.advance(t);
+      hl.advance(t);
+      if (awake) sl.advance(t);
       while (!bus.empty()) {
         auto a = bus.front();
         bus.pop_front();
         if (a.source == rl.mac) {
-          hub.receive(t, 0, a.source, a.dest, 3, a.packet);
-          if (awake) sensor.receive(t, 0, a.source, a.dest, 3, a.packet);
+          hl.received(t, 0, a.source, a.dest, 3, a.packet);
+          if (awake) sl.received(t, 0, a.source, a.dest, 3, a.packet);
         } else
-          relay.receive(t, 0, a.source, a.dest, 3, a.packet);
+          rl.received(t, 0, a.source, a.dest, 3, a.packet);
       }
     }
   };
@@ -431,12 +449,12 @@ TEST(Station, UntrustedRestoreSuppressesAbsenceFromAnAlreadyRunningHub) {
       Seal(hr.identity().network, unknown, header, nullptr, 0, nullptr, check));
   Address broadcast;
   broadcast.fill(255);
-  hub.receive(10, 0, Address{2}, broadcast, 3, check);
+  link.received(10, 0, Address{2}, broadcast, 3, check);
   ASSERT_EQ(bus.size(), 1u);
   bus.clear();
   ASSERT_EQ(hr.load(true, Registry::Source::RestoredOrUnknown), Read::Error);
-  hub.receive(10000, 0, Address{2}, broadcast, 3, check);
-  hub.poll(10001);
+  link.received(10000, 0, Address{2}, broadcast, 3, check);
+  link.advance(10001);
   EXPECT_TRUE(bus.empty());
   EXPECT_FALSE(hub.openHub(10002));
 }

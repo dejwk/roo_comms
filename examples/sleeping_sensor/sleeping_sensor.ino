@@ -31,7 +31,8 @@ RTC_DATA_ATTR
 PairingMemory pairing_memory{};
 LocalPairing pairing(ROO_PAIRING_BUTTON, pairing_memory);
 
-EspNowLink radio_link;
+roo_scheduler::SchedulingService scheduler;
+EspNowLink radio_link(scheduler);
 PreferenceBlobs primary("roo-v1-device");
 PreferenceBlobs alternate("roo-v1-device-b");
 PreferenceBlobs heads("roo-v1-device-h");
@@ -143,10 +144,10 @@ void loop() {
     return;
   }
   uint64_t now = esp_timer_get_time() / 1000;
-  radio_link.service(*device, now);
+  scheduler.executeEligibleTasks();
   if (pairing.poll(now, *device, descriptor) || device->pairing()) {
     started = now;
-    delay(1);
+    scheduler.delay(roo_time::Millis(1));
     return;
   }
   const auto* endpoint = device->endpoint(radio_link.address());
@@ -163,5 +164,5 @@ void loop() {
     sleep_state.schedule = endpoint->sleepSchedule(now);
     Sleep();
   }
-  delay(1);
+  scheduler.delay(roo_time::Millis(1));
 }
