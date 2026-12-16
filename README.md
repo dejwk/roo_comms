@@ -21,6 +21,7 @@ Prefix each role header with `roo_comms/`. [messages.h](src/roo_comms/messages.h
 
 - **From the non-secure API**, update both ends and enroll each device using its PIN. The old pairing records, raw sends, `WriteRelay` helpers and unprotected protobuf messages are retired. The familiar `Hub` and `PairableDevice` names now use secure v1 exclusively.
 - **From the earlier secure API**, keep your current NVS data and PINs. Move role and message names from `roo_comms::radio` to `roo_comms`. Replace `HubUniverse` with `Hub`, `TerminalEvents` with `DeviceEvents`, `Status` with `RadioStatus` and `Selection` with `PairingSelection`. Call hub operations directly, including `begin()` and `cancelPairing()`. The wire format and existing v1 enrollments are preserved.
+- **For explicit timing settings**, replace `check_interval_ms` with `check_interval` and `rotation_days` with `rotation_interval`. Pass `roo_time::Duration` values for these fields, report and command budgets, and binary sensor hold and refresh intervals. Custom links and clock callbacks use the [clock types below](#clocks-and-deadlines). The v1 timestamps and retained sleep checkpoint keep their existing formats.
 - **After changing hardware**, a differing descriptor or capability set puts `PairableDevice` in `DeviceState::Incompatible`. The device keeps the old credentials disabled and skips output restoration. Pair again with explicit replacement approval or call `forget()`.
 
 ## Run the secure protocol
@@ -105,7 +106,7 @@ To handle a local button with a station, construct `LocalPairing pairing(schedul
 
 For an injected hub, load the registry, start the link and construct `Hub hub(registry, link, events)`. Call `hub.begin()` with no arguments. A standalone `HubStation` also provides `commandAndWait()` for a bounded local wait without a transceiver universe.
 
-Construct `EspNowLink` with a `roo_scheduler::SchedulingService`, call `link.begin()`, then `station.begin(descriptor, flags)` for a terminal or `station.begin()` for a hub. Long range is the default. For standard Wi-Fi rates, use `link.begin(roo_comms::kNormalMode)` and the same `PairableDevice::Options::mode` on all terminals. Dispatch the scheduler with `scheduler.run()`. ESP-NOW receive and transmit callbacks queue work on that task. Each station arms its own one-shot alarm for discovery, retries, timeouts and forwarding. Terminal applications can handle `pairingChanged`, `statusChanged` and `transmitDrained` on `DeviceEvents`. For trusted UTC, override `EspNowLink::onFrame` and supply UTC milliseconds to `received`. UTC lets a restarted hub recover a lost final enrollment reply within its original expiry. The link supplies the monotonic clock and legal channel range. Call `hub.openPairing()` on the hub or `terminal.openPairing(descriptor, digits, length)` on the device. Keep a single station and storage owner per radio and NVS namespace.
+Construct `EspNowLink` with a `roo_scheduler::SchedulingService`, call `link.begin()`, then `station.begin(descriptor, flags)` for a terminal or `station.begin()` for a hub. Long range is the default. For standard Wi-Fi rates, use `link.begin(roo_comms::kNormalMode)` and the same `PairableDevice::Options::mode` on all terminals. Dispatch the scheduler with `scheduler.run()`. ESP-NOW receive and transmit callbacks queue work on that task. Each station arms its own one-shot alarm for discovery, retries, timeouts and forwarding. Terminal applications can handle `pairingChanged`, `statusChanged` and `transmitDrained` on `DeviceEvents`. The link supplies the monotonic clock and legal channel range. Call `hub.openPairing()` on the hub or `terminal.openPairing(descriptor, digits, length)` on the device. Keep a single station and storage owner per radio and NVS namespace.
 
 ```cpp
 // Enroll with one independent temperature probe.
@@ -114,13 +115,31 @@ reading.mutable_sensor()->add_probe_temperatures_celsius(temperature);
 station.publishState(reading);  // Checks on the first reporting wake and every five minutes by default.
 ```
 
-The optional `TerminalOptions` argument sets the local check interval in milliseconds. For a one-minute cadence, pass `TerminalOptions{60000}` after the events object. Zero disables routine checks. The optional `HubOptions` argument to `HubStation` sets the hub PIN minimum and rotation interval in days (default 90). Zero days disables calendar rotation. Counter maintenance and successor confirmation remain automatic. `Check::Now` and `probe()` explicitly request a receipt and restart the interval. Set `TerminalOptions::periodic_probes` on a powered station to check automatically between reports. The relay and repeater examples use this option and sleep in the scheduler between events. A changed interval takes effect on the first eligible report after wake.
+### Clocks and deadlines
 
-A low-level terminal station can send a new reading while an earlier check is pending. The higher-level `PairableDevice` accepts one report at a time. Read `station.endpoint()->status()` after enrollment. `Recognized` means the hub received the checked frame under the current pairing. `Unconfirmed` means the deadline expired. Only a verified `PairingLost` disables the terminal’s enrolled traffic. The optional final argument to `publishState`, `probe` and `command` sets the wake budget in milliseconds. Use `Check::None` for transmit-only samples.
+A clock adjustment must leave a pending retry at its original deadline. Use `roo_time::Uptime` for instants on the current boot's monotonic clock, `roo_time::Duration` for intervals and `roo_time::WallTime` for UTC. A custom `Link` uses the same monotonic clock for `now()`, `received()`, `setTimer()` and `timerExpired()`. Cancel the alarm when given `Uptime::Max()`.
+
+| Setting | Default | Example |
+| --- | --- | --- |
+| `DeviceOptions::check_interval` or `TerminalOptions::check_interval` | Five minutes | `roo_time::Minutes(1)` |
+| `HubOptions::rotation_interval` | 90 days | `roo_time::Hours(24 * 30)` |
+| Last argument of `publishState()`, `probe()` or `command()` | 550 ms | `roo_time::Millis(750)` |
+
+For a one-minute cadence, pass `TerminalOptions{roo_time::Minutes(1)}` after the events object. Set `check_interval` or `rotation_interval` to `roo_time::Duration()` to disable routine checks or calendar rotation, respectively. Explicit checks, counter maintenance and successor confirmation remain available. Check intervals must fit the retained 32-bit unsigned millisecond field. Budgets must be positive and have a finite deadline.
+
+`Check::Now` and `probe()` request a receipt and restart the interval. Set `TerminalOptions::periodic_probes` on a powered station to check automatically between reports. A changed interval takes effect on the first eligible report after wake.
+
+By default, `EspNowLink` supplies `roo_time::WallTime::Unset()`. A hub with trusted UTC can override `EspNowLink::onFrame` and pass that time to `received()`. UTC lets a restarted hub recover a lost final enrollment reply within its original expiry. When a receipt contains a usable time, the device receives it through `DeviceEvents::hubTime(utc, received_at, elapsed)`. The last argument measures time since the matching attempt. An absent or unusable timestamp still allows a valid receipt to confirm membership. The library never sets the system clock from a receipt.
+
+### Reporting and recovery
+
+A low-level terminal station can send a new reading while an earlier check is pending. The higher-level `PairableDevice` accepts one report at a time. Read `station.endpoint()->status()` after enrollment. `Recognized` means the hub received the checked frame under the current pairing. `Unconfirmed` means the deadline expired. Only a verified `PairingLost` disables the terminal’s enrolled traffic. Use `Check::None` for transmit-only samples. To request an immediate receipt with an explicit budget, call `station.publishState(reading, Check::Now, roo_time::Millis(750))`.
 
 The [sleeping sensor example](examples/sleeping_sensor/sleeping_sensor.ino) sends a synthetic temperature, waits for local ESP-NOW transmit completion and enters timer-driven deep sleep between notifications.
 
-For deep sleep, retain `endpoint->sleepSchedule(now_ms)` in RTC memory immediately before sleeping. Only after an ESP32 deep-sleep reset with the expected timer wake, call `station.resumeChecks(actual_sleep_ms, retained)` after `begin()`. The call consumes the RTC checkpoint and resumes the unused shared sender reservation. Discard RTC state on every other reset. Cold boots start a new check schedule. Protect the NVS recovery and pairing records as device secrets. Restoring old counter images or copying active credentials to another board requires new enrollment. Use `HubStation::reset()` for an intentional terminal reset that preserves the signing identity and enrolled repeaters. Keep the two roo_prefs payload collections and their authoritative head collection private. A raw full-flash restore requires a fresh identity and new enrollment.
+For low-level deep sleep, retain `endpoint->sleepSchedule(link.now())` in RTC memory immediately before sleeping. Uptime restarts at boot, so measure `elapsed` on a clock that continues across sleep. On the expected ESP32 timer wake, call `station.resumeChecks(elapsed, retained)` after `begin()` and before sending. This consumes the checkpoint and resumes the unused sender reservation. Discard the checkpoint on any other reset or if the clock is unavailable or moved backward. Cold boots start a new check schedule.
+
+Protect the NVS recovery and pairing records as device secrets. Restoring old counter images or copying active credentials to another board requires new enrollment. Use `HubStation::reset()` for an intentional terminal reset that preserves the signing identity and enrolled repeaters. Keep the two roo_prefs payload collections and their authoritative head collection private. A raw full-flash restore requires a fresh identity and new enrollment.
 
 ## Coverage measurements
 
