@@ -619,6 +619,49 @@ bool Endpoint::acceptCommand(uint64_t now, const Header& h, const Body& body,
   return !duplicate(h, now) && publishState(now, {}, Check::None, reply);
 }
 
+// Commit replay cursors and output history before delivering a fresh sample.
+// A duplicate may still need a receipt, but must never trigger delivery.
+bool Endpoint::acceptSnapshot(const Header& h, const Body& body, size_t size,
+                              Journal& state) {
+  const bool promoting = state.generation != generation();
+  Snapshot sample;
+  if (h.sequence >= kReserve || !DecodeState(profile_, body, size, sample)) {
+    return false;
+  }
+  bool fresh = h.sequence > state.last_state;
+  if (!fresh && (!h.check || state.last_state - h.sequence >= 32)) {
+    return false;
+  }
+  if (h.check && h.sequence < state.last_checked) return false;
+  if (fresh) {
+    if (sample.has_ack && (sample.ack_id < state.ack_id ||
+                           sample.ack_id > (promoting ? 0 : cursor_))) {
+      return false;
+    }
+    state.last_state = h.sequence;
+    state.ack_id = sample.ack_id;
+    if (sample.has_ack && profile_.supported()) {
+      state.outputs = OutputBits(sample.state);
+      state.observed = 1;
+    }
+  }
+  if (h.check) state.last_checked = h.sequence;
+  if ((fresh || state.last_checked != journal_.last_checked) &&
+      !persist(state)) {
+    return false;
+  }
+  if (fresh) {
+    if ((profile_.flags & kPower) != 0) {
+      sink_.powerStateReceived(generation(), h.sequence, sample.power);
+    }
+    if (profile_.supported()) {
+      sink_.deliver(h.sequence, sample);
+      if (sample.has_ack) resolve(sample);
+    }
+  }
+  return true;
+}
+
 bool Endpoint::acceptReport(uint64_t now, const Header& h, const Body& body,
                             const Packet& p, Packet& reply, uint64_t utc,
                             Journal& state) {
@@ -631,42 +674,7 @@ bool Endpoint::acceptReport(uint64_t now, const Header& h, const Body& body,
     state.answered_attempt = 2;
   }
   if (h.kind == Kind::State) {
-    Snapshot sample;
-    if (h.sequence >= kReserve ||
-        !DecodeState(profile_, body, p.size - 40, sample)) {
-      return false;
-    }
-    bool fresh = h.sequence > state.last_state;
-    if (!fresh && (!h.check || state.last_state - h.sequence >= 32)) {
-      return false;
-    }
-    if (h.check && h.sequence < state.last_checked) return false;
-    if (fresh) {
-      if (sample.has_ack && (sample.ack_id < state.ack_id ||
-                             sample.ack_id > (promoting ? 0 : cursor_))) {
-        return false;
-      }
-      state.last_state = h.sequence;
-      state.ack_id = sample.ack_id;
-      if (sample.has_ack && profile_.supported()) {
-        state.outputs = OutputBits(sample.state);
-        state.observed = 1;
-      }
-    }
-    if (h.check) state.last_checked = h.sequence;
-    if ((fresh || state.last_checked != journal_.last_checked) &&
-        !persist(state)) {
-      return false;
-    }
-    if (fresh) {
-      if ((profile_.flags & kPower) != 0) {
-        sink_.powerStateReceived(generation(), h.sequence, sample.power);
-      }
-      if (profile_.supported()) {
-        sink_.deliver(h.sequence, sample);
-        if (sample.has_ack) resolve(sample);
-      }
-    }
+    if (!acceptSnapshot(h, body, p.size - 40, state)) return false;
     if (!h.check) {
       if (promoting) installed_at_ = now;
       return false;

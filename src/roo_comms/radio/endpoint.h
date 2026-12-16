@@ -251,6 +251,9 @@ class Endpoint {
   bool complete(uint64_t now, const Packet& packet, Header h);
   bool acceptCommand(uint64_t now, const Header& h, const Body& body,
                      size_t size, Packet& reply);
+  bool acceptSnapshot(const Header& h, const Body& body, size_t size,
+                      Journal& state);
+
   bool acceptReport(uint64_t now, const Header& h, const Body& body,
                     const Packet& p, Packet& reply, uint64_t utc,
                     Journal& state);
