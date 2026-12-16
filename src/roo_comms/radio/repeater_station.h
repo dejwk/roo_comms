@@ -1,6 +1,7 @@
 #pragma once
 
 #include "roo_comms/internal/forwarding_queue.h"
+#include "roo_time.h"
 #include "terminal_station.h"
 
 namespace roo_comms {
@@ -19,7 +20,8 @@ class RepeaterStation final : public TerminalStation {
   void unbind() override;
   bool bind(const Pairing& entry, const Profile& role,
             const Journal& journal) override;
-  void data(uint64_t now, uint64_t utc, const Packet& packet) override;
+  void data(uint64_t now, roo_time::WallTime utc,
+            const Packet& packet) override;
   std::unique_ptr<ForwardingQueue> repeater_;
 };
 

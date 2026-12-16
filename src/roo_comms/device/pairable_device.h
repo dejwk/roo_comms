@@ -7,6 +7,7 @@
 #include "roo_comms/radio/esp_now_link.h"
 #include "roo_comms/radio/local_pairing.h"
 #include "roo_scheduler.h"
+#include "roo_time.h"
 
 namespace roo_comms {
 
@@ -112,7 +113,8 @@ class PairableDevice final : private DeviceEvents {
   PowerState powerState() override;
   void plugMeasurements(roo::comms::SmartPlugState& sample) override;
   void customMeasurements(roo::comms::CustomState& sample) override;
-  void hubTime(uint64_t utc, uint64_t now, uint64_t elapsed) override;
+  void hubTime(roo_time::WallTime utc, roo_time::Uptime now,
+               roo_time::Duration elapsed) override;
   bool apply(uint32_t outputs) override;
   void enrolled(const Address& device) override;
   void unpaired() override;

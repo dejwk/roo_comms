@@ -41,7 +41,8 @@ bool PairingStore::install(Pairing pairing) {
        old->credentials.member.id == pairing.credentials.member.id)) {
     return false;
   }
-  const Journal fresh = detail::PrepareJournal(pairing, old, 0);
+  const Journal fresh =
+      detail::PrepareJournal(pairing, old, roo_time::WallTime::Unset());
   Bytes<1 + detail::kEntrySize> data{};
   data[0] = detail::kBookVersion;
   memcpy(data.data() + 1, &pairing, sizeof(pairing));

@@ -7,7 +7,7 @@
 namespace roo_comms {
 namespace radio {
 
-void Link::received(uint64_t now, uint64_t utc, const Address& source,
+void Link::received(uint64_t now, roo_time::WallTime utc, const Address& source,
                     const Address& dest, uint8_t channel,
                     const Packet& packet) {
   if (station_ == nullptr) return;
@@ -88,7 +88,7 @@ bool Station::sendEndpoint(Endpoint& endpoint, const Packet& packet) {
   return false;
 }
 
-void Station::receive(uint64_t now, uint64_t utc, const Address& from,
+void Station::receive(uint64_t now, roo_time::WallTime utc, const Address& from,
                       const Address& dest, uint8_t channel, const Packet& p) {
   if (!storageReady() || !legal(channel)) return;
   Commission m;

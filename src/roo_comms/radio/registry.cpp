@@ -4,6 +4,7 @@
 #include <cstring>
 #include <type_traits>
 
+#include "roo_comms/internal/protocol_time.h"
 #include "roo_comms/internal/storage_internal.h"
 
 namespace roo_comms {
@@ -111,7 +112,7 @@ bool Registry::publish(const std::vector<Entry>& entries) {
   return true;
 }
 
-bool Registry::install(Entry e, bool replace, uint64_t utc) {
+bool Registry::install(Entry e, bool replace, roo_time::WallTime utc) {
   if (!ready_ || !detail::ValidPairing(e) || !Matches(identity_, e) ||
       find(e.credentials.member.id) != nullptr) {
     return false;
@@ -182,27 +183,31 @@ bool Registry::save(const Bytes<8>& id, const Journal& j) {
 }
 
 bool Registry::Cache(Entry& e, const Packet& proof, const Packet& final,
-                     uint64_t expires) {
+                     roo_time::WallTime expires) {
   if (proof.size != 76 || final.size != 164 ||
       !crypto::Hash(proof.bytes.data(), proof.size, e.proof_hash)) {
     return false;
   }
   std::copy_n(final.bytes.begin(), 164, e.final.begin());
-  for (unsigned i = 0; i < 8; ++i) e.expires[i] = expires >> (56 - 8 * i);
+  const uint64_t millis = detail::EncodeUtc(expires);
+  for (unsigned i = 0; i < 8; ++i) e.expires[i] = millis >> (56 - 8 * i);
   return true;
 }
 
-bool Registry::recover(const Address& from, const Packet& proof, uint64_t utc,
-                       Packet& final) const {
+bool Registry::recover(const Address& from, const Packet& proof,
+                       roo_time::WallTime utc, Packet& final) const {
   const Entry* e = device(from);
   Commission m;
-  if (!ready_ || e == nullptr || utc == 0 || !Decode(proof, m) ||
-      m.step != Step::DeviceProof || m.device != from) {
+  if (!ready_ || e == nullptr || detail::EncodeUtc(utc) == 0 ||
+      !Decode(proof, m) || m.step != Step::DeviceProof || m.device != from) {
     return false;
   }
   uint64_t end = 0;
   for (uint8_t v : e->expires) end = (end << 8) | v;
-  if (utc >= end || end - utc > 120000) return false;
+  const roo_time::WallTime expiry = detail::DecodeUtc(end);
+  if (!expiry.isSet() || utc >= expiry || expiry - utc > roo_time::Minutes(2)) {
+    return false;
+  }
   Bytes<32> digest;
   if (!crypto::Hash(proof.bytes.data(), proof.size, digest) ||
       digest != e->proof_hash) {

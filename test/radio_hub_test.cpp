@@ -38,8 +38,8 @@ struct Radio : Link {
   }
 
   void deliver(const Packet& packet) {
-    received(now(), 0, Address{2}, Address{255, 255, 255, 255, 255, 255}, 3,
-             packet);
+    received(now(), roo_time::WallTime::Unset(), Address{2},
+             Address{255, 255, 255, 255, 255, 255}, 3, packet);
   }
 
   int waits = 0;

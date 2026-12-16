@@ -1,6 +1,7 @@
 #pragma once
 
 #include "roo_comms/messages.h"
+#include "roo_time.h"
 
 namespace roo_comms {
 
@@ -18,9 +19,10 @@ class DeviceEvents {
   /// Supplies available measurements before replying to a custom device read.
   virtual void customMeasurements(roo::comms::CustomState&) {}
 
-  /// Receives authenticated UTC, local monotonic receipt time and elapsed
-  /// milliseconds.
-  virtual void hubTime(uint64_t utc, uint64_t received_at, uint64_t elapsed) {}
+  /// Receives authenticated UTC, local monotonic receipt time and the time
+  /// elapsed since the matching transmission attempt.
+  virtual void hubTime(roo_time::WallTime utc, roo_time::Uptime received_at,
+                       roo_time::Duration elapsed) {}
 
   /// Applies and, on restart, reconciles the local relay output state.
   virtual bool apply(uint32_t) { return false; }

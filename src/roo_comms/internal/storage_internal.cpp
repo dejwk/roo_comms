@@ -6,6 +6,8 @@
 #include <cstring>
 #include <type_traits>
 
+#include "roo_comms/internal/protocol_time.h"
+
 namespace roo_comms {
 namespace radio {
 
@@ -54,11 +56,11 @@ bool ValidPairing(const Pairing& e) {
 }
 
 Journal PrepareJournal(Pairing& pairing, const Pairing* previous,
-                       uint64_t utc) {
+                       roo_time::WallTime utc) {
   pairing.bank = previous == nullptr ? 0 : 1 - previous->bank;
   Journal fresh{};
   fresh.initialized = 1;
-  fresh.installed_utc = utc;
+  fresh.installed_utc = EncodeUtc(utc);
   auto& root = pairing.credentials.member.root;
   fresh.root = root;
   crypto::Wipe(root.data(), root.size());

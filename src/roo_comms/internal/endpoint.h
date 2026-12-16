@@ -5,6 +5,7 @@
 
 #include "roo_comms/internal/codec.h"
 #include "roo_comms/internal/enrollment.h"
+#include "roo_time.h"
 
 namespace roo_comms {
 namespace radio {
@@ -94,7 +95,8 @@ class Delivery {
                                uint32_t different) {}
 
   /// Reports a nonzero UTC sample with its monotonic arrival and round trip.
-  virtual void hubTime(uint64_t utc, uint64_t received_at, uint64_t elapsed) {}
+  virtual void hubTime(roo_time::WallTime utc, roo_time::Uptime received_at,
+                       roo_time::Duration elapsed) {}
 
   /// Applies the durable relay target. False leaves the command eligible for
   /// reconciliation on retry.
@@ -157,7 +159,7 @@ class Endpoint {
   /// Authenticates incoming data, commits accepted state, and optionally emits
   /// a reply.
   bool receive(uint64_t now, const Packet& packet, Packet& reply,
-               uint64_t utc = 0);
+               roo_time::WallTime utc = roo_time::WallTime::Unset());
 
   /// Returns the last committed output bits, including historical observations
   /// from an earlier boot or generation. No value means no observation yet.
@@ -210,7 +212,7 @@ class Endpoint {
 
   template <bool Hub>
   bool receiveFor(uint64_t now, const Packet& packet, Packet& reply,
-                  uint64_t utc);
+                  roo_time::WallTime utc);
 
   bool persist(const Journal& next);
 
@@ -227,8 +229,8 @@ class Endpoint {
   uint64_t scheduledCheck() const;
   bool maintenance() const;
   bool successor(const uint8_t* secret, Journal& state) const;
-  bool recognize(uint64_t now, uint64_t utc, const Header& h, const Packet& p,
-                 Packet& reply);
+  bool recognize(uint64_t now, roo_time::WallTime utc, const Header& h,
+                 const Packet& p, Packet& reply);
   bool sendCommand(Goal& goal, Packet& out);
   void finish(Goal& goal, Outcome outcome, uint32_t different = 0);
   void finishAll(Outcome outcome);
@@ -243,7 +245,7 @@ class Endpoint {
                       Journal& state);
 
   bool acceptReport(uint64_t now, const Header& h, const Body& body,
-                    const Packet& p, Packet& reply, uint64_t utc,
+                    const Packet& p, Packet& reply, roo_time::WallTime utc,
                     Journal& state);
   bool duplicate(const Header& h, uint64_t now);
   bool applied_ = false;

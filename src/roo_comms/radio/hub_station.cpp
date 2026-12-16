@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+#include "roo_comms/internal/protocol_time.h"
+
 namespace roo_comms {
 namespace radio {
 
@@ -69,8 +71,8 @@ struct HubStation::Approval : Attempt {
   HubStation& station;
   Entry entry{};
   bool replace;
-  uint64_t expiry = 0;
-  uint64_t installed_utc = 0;
+  roo_time::WallTime expiry = roo_time::WallTime::Unset();
+  roo_time::WallTime installed_utc = roo_time::WallTime::Unset();
 
   bool commit(const Credentials& c, const Packet& proof,
               const Packet& final) override {
@@ -227,7 +229,7 @@ bool HubStation::approve(const PairingSelection& displayed, const char* digits,
 }
 
 // An exact retransmission can recover a lost final response outside the window.
-bool HubStation::recoverEnrollment(uint64_t now, uint64_t utc,
+bool HubStation::recoverEnrollment(uint64_t now, roo_time::WallTime utc,
                                    const Address& from, const Packet& p,
                                    Packet& out) {
   Peer* prior = lookup(from);
@@ -297,9 +299,10 @@ void HubStation::discover(Candidate* cand, const Packet& p,
   events_.candidate(SelectionOf(m, registry_), role);
 }
 
-void HubStation::commission(uint64_t now, uint64_t utc, const Address& from,
-                            const Address& dest, uint8_t channel,
-                            const Packet& p, const Commission& m) {
+void HubStation::commission(uint64_t now, roo_time::WallTime utc,
+                            const Address& from, const Address& dest,
+                            uint8_t channel, const Packet& p,
+                            const Commission& m) {
   Packet out;
   if (dest == own_ && channel == registry_.identity().channel &&
       m.step == Step::DeviceProof && m.device == from) {
@@ -340,7 +343,7 @@ void HubStation::commission(uint64_t now, uint64_t utc, const Address& from,
   if (cand->attempt == nullptr) return;
   auto& a = *cand->attempt;
   a.installed_utc = utc;
-  a.expiry = utc == 0 ? 0 : utc + (window_ - now);
+  a.expiry = detail::RecoveryExpiry(utc, roo_time::Millis(window_ - now));
   if (a.session.receiveFor<true>(now, from, p, a, out)) link_.send(from, out);
   if (a.installed) {
     lookup(from)->cache_until = window_;
@@ -352,7 +355,7 @@ void HubStation::commission(uint64_t now, uint64_t utc, const Address& from,
   }
 }
 
-void HubStation::data(uint64_t now, uint64_t utc, const Packet& p) {
+void HubStation::data(uint64_t now, roo_time::WallTime utc, const Packet& p) {
   Bytes<8> id;
   std::copy_n(p.bytes.begin() + 4, 8, id.begin());
   const Entry* e = registry_.find(id);

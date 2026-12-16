@@ -4,6 +4,7 @@
 
 #include "pairing_store.h"
 #include "roo_comms/device/device_events.h"
+#include "roo_time.h"
 #include "station.h"
 
 namespace roo_comms {
@@ -76,11 +77,12 @@ class TerminalStation : public Station, private JournalStore, private Delivery {
   virtual bool bind(const Pairing& entry, const Profile& role,
                     const Journal& journal);
 
-  void commission(uint64_t now, uint64_t utc, const Address& from,
+  void commission(uint64_t now, roo_time::WallTime utc, const Address& from,
                   const Address& dest, uint8_t channel, const Packet& packet,
                   const Commission& message) override;
 
-  void data(uint64_t now, uint64_t utc, const Packet& packet) override;
+  void data(uint64_t now, roo_time::WallTime utc,
+            const Packet& packet) override;
 
  private:
   void transmitDrained() override { events_.transmitDrained(); }
@@ -102,7 +104,8 @@ class TerminalStation : public Station, private JournalStore, private Delivery {
     events_.customMeasurements(sample);
   }
 
-  void hubTime(uint64_t utc, uint64_t now, uint64_t elapsed) override {
+  void hubTime(roo_time::WallTime utc, roo_time::Uptime now,
+               roo_time::Duration elapsed) override {
     events_.hubTime(utc, now, elapsed);
   }
 

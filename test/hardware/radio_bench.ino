@@ -16,7 +16,7 @@ namespace {
 
 roo_scheduler::SchedulingService scheduler;
 bool via = false;
-uint64_t utc = 1;
+roo_time::WallTime utc = roo_time::WallTime::SinceEpoch(roo_time::Millis(1));
 struct BenchLink : EspNowLink {
   using EspNowLink::EspNowLink;
   void onFrame(uint64_t now, const Received& r) override {
@@ -209,7 +209,7 @@ bool RunCommand(char* cmd, uint64_t now) {
     return true;
   }
   if (strcmp(cmd, "advance") == 0) {
-    utc += 91ULL * 86400000;
+    utc += roo_time::Hours(91 * 24);
     return true;
   }
   if (strcmp(cmd, "generation") == 0) {

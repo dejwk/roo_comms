@@ -38,7 +38,9 @@ TEST(Registry, RebootAndAtomicReplacement) {
   p.step = Step::Enroll;
   p.size = 136;
   ASSERT_TRUE(Encode(p, final));
-  ASSERT_TRUE(Registry::Cache(e, proof, final, 120001));
+  ASSERT_TRUE(Registry::Cache(
+      e, proof, final,
+      roo_time::WallTime::SinceEpoch(roo_time::Millis(120001))));
   ASSERT_TRUE(r.install(e, false));
   Journal j;
   j.initialized = 1;
@@ -47,9 +49,13 @@ TEST(Registry, RebootAndAtomicReplacement) {
   Registry boot(blobs);
   ASSERT_EQ(boot.load(StorageSource::CurrentInstallation), Read::Ok);
   Packet out;
-  EXPECT_TRUE(boot.recover(e.device, proof, 120000, out));
-  EXPECT_FALSE(boot.recover(e.device, proof, 120001, out));
-  EXPECT_FALSE(boot.recover(e.device, proof, 0, out));
+  EXPECT_TRUE(boot.recover(
+      e.device, proof, roo_time::WallTime::SinceEpoch(roo_time::Millis(120000)),
+      out));
+  EXPECT_FALSE(boot.recover(
+      e.device, proof, roo_time::WallTime::SinceEpoch(roo_time::Millis(120001)),
+      out));
+  EXPECT_FALSE(boot.recover(e.device, proof, roo_time::WallTime::Unset(), out));
   EXPECT_EQ(out.bytes, final.bytes);
   e.credentials.member.id[0] = 17;
   EXPECT_FALSE(boot.install(e, false));

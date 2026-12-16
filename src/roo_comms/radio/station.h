@@ -1,6 +1,7 @@
 #pragma once
 
 #include "roo_comms/internal/endpoint.h"
+#include "roo_time.h"
 
 namespace roo_comms {
 namespace radio {
@@ -40,9 +41,9 @@ class Link {
   }
 
  protected:
-  /// Delivers a received frame with monotonic time and optional trusted UTC,
-  /// both in milliseconds. Use zero when UTC is unavailable.
-  void received(uint64_t now, uint64_t utc, const Address& source,
+  /// Delivers a received frame with monotonic time and optional trusted UTC.
+  /// Supply WallTime::Unset() when no trusted UTC source is available.
+  void received(uint64_t now, roo_time::WallTime utc, const Address& source,
                 const Address& dest, uint8_t channel, const Packet& packet);
 
   /// Fires the one-shot alarm on the station task.
@@ -77,7 +78,7 @@ class Station {
 
  private:
   friend class Link;
-  void receive(uint64_t now, uint64_t utc, const Address& source,
+  void receive(uint64_t now, roo_time::WallTime utc, const Address& source,
                const Address& dest, uint8_t channel, const Packet& packet);
   virtual void transmitDrained() {}
   virtual void notifyChanges() {}
@@ -105,10 +106,12 @@ class Station {
   bool active() const { return link_.station_ == this && storageReady(); }
   virtual bool storageReady() const = 0;
   virtual uint8_t channel() const = 0;
-  virtual void commission(uint64_t now, uint64_t utc, const Address& from,
-                          const Address& dest, uint8_t channel,
-                          const Packet& packet, const Commission& message) = 0;
-  virtual void data(uint64_t now, uint64_t utc, const Packet& packet) = 0;
+  virtual void commission(uint64_t now, roo_time::WallTime utc,
+                          const Address& from, const Address& dest,
+                          uint8_t channel, const Packet& packet,
+                          const Commission& message) = 0;
+  virtual void data(uint64_t now, roo_time::WallTime utc,
+                    const Packet& packet) = 0;
 
   Link& link_;
   Address own_{};

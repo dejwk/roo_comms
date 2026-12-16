@@ -177,9 +177,10 @@ void TerminalStation::scan(uint64_t now) {
   scan_due_ = now + 100;
 }
 
-void TerminalStation::commission(uint64_t now, uint64_t, const Address& from,
-                                 const Address& dest, uint8_t channel,
-                                 const Packet& p, const Commission& m) {
+void TerminalStation::commission(uint64_t now, roo_time::WallTime,
+                                 const Address& from, const Address& dest,
+                                 uint8_t channel, const Packet& p,
+                                 const Commission& m) {
   Packet out;
   if (now >= window_) return;
   if (m.step == Step::Ready && dest == own_ && legal(channel)) {
@@ -202,7 +203,8 @@ void TerminalStation::commission(uint64_t now, uint64_t, const Address& from,
   }
 }
 
-void TerminalStation::data(uint64_t now, uint64_t utc, const Packet& packet) {
+void TerminalStation::data(uint64_t now, roo_time::WallTime utc,
+                           const Packet& packet) {
   Packet reply;
   if (endpoint_ != nullptr &&
       endpoint_->receiveFor<false>(now, packet, reply, utc)) {

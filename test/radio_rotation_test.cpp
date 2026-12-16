@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include "roo_comms/internal/endpoint.h"
+#include "roo_comms/internal/protocol_time.h"
 
 namespace roo_comms {
 namespace radio {
@@ -11,8 +12,9 @@ struct Store : JournalStore, Delivery {
   Journal saved;
   bool writable = true;
   bool can_apply = true;
-  uint64_t elapsed = 0;
-  uint64_t time = 0;
+  roo_time::Duration elapsed;
+  roo_time::Uptime received;
+  roo_time::WallTime time = roo_time::WallTime::Unset();
   unsigned samples = 0;
   bool save(const Journal& state) override {
     if (!writable) return false;
@@ -20,8 +22,10 @@ struct Store : JournalStore, Delivery {
     return true;
   }
   bool apply(uint32_t) override { return can_apply; }
-  void hubTime(uint64_t utc, uint64_t now, uint64_t duration) override {
+  void hubTime(roo_time::WallTime utc, roo_time::Uptime now,
+               roo_time::Duration duration) override {
     ++samples;
+    received = now;
     time = utc;
     elapsed = duration;
   }
@@ -51,15 +55,17 @@ TEST(Rotation, LostOfferAndRestart) {
     auto secret = b.saved.secret;
     ASSERT_TRUE(device.poll(160, p));
     Endpoint restarted(true, c, d, b.saved, b, b, 0);
-    ASSERT_TRUE(restarted.receive(161, p, offer, 12345));
+    ASSERT_TRUE(restarted.receive(
+        161, p, offer,
+        roo_time::WallTime::SinceEpoch(roo_time::Millis(12345))));
     ASSERT_EQ(secret, b.saved.secret);
     auto stale = device.sleepSchedule(162);
     device.receive(163, offer, unused);
     ASSERT_EQ(device.generation(), gen + 1);
     EXPECT_EQ(device.rotationStatus(), RotationStatus::Confirming);
     EXPECT_EQ(a.saved.outputs, 2u);
-    EXPECT_EQ(a.time, 12345u);
-    EXPECT_EQ(a.elapsed, 3u);
+    EXPECT_EQ(a.time.sinceEpoch().inMillis(), 12345u);
+    EXPECT_EQ(a.elapsed, roo_time::Millis(3));
     Endpoint wake(false, c, d, a.saved, a, a, 0);
     wake.resumeChecks(0, 5, stale);
     ASSERT_TRUE(wake.poll(0, p));
@@ -172,16 +178,20 @@ TEST(Rotation, ClockAndCalendar) {
   Packet answer;
   Packet unused;
   ASSERT_TRUE(device.probe(0, p));
-  ASSERT_TRUE(hub.receive(1, p, answer, 1234));
+  ASSERT_TRUE(hub.receive(
+      1, p, answer, roo_time::WallTime::SinceEpoch(roo_time::Millis(1234))));
   ASSERT_EQ(answer.size, 48u);
   ASSERT_TRUE(device.poll(160, p));
   device.receive(200, answer, unused);
   device.receive(210, answer, unused);
   EXPECT_EQ(a.samples, 1u);
-  EXPECT_EQ(a.elapsed, 200u);
-  EXPECT_EQ(a.time, 1234u);
+  EXPECT_EQ(a.received, roo_time::Uptime::Start() + roo_time::Millis(200));
+  EXPECT_EQ(a.elapsed, roo_time::Millis(200));
+  EXPECT_EQ(a.time.sinceEpoch().inMillis(), 1234u);
   ASSERT_TRUE(device.probe(220, p));
-  ASSERT_TRUE(hub.receive(221, p, answer, 1234 + 86400000));
+  ASSERT_TRUE(hub.receive(
+      221, p, answer,
+      roo_time::WallTime::SinceEpoch(roo_time::Millis(1234 + 86400000))));
   EXPECT_EQ(answer.size, 80u);
 }
 
@@ -203,10 +213,16 @@ TEST(Rotation, AgeStartsAtAttachment) {
     Packet request;
     Packet reply;
     ASSERT_TRUE(device.probe(day, request));
-    ASSERT_TRUE(hub.receive(day + 1, request, reply, trusted ? 1001 : 0));
+    ASSERT_TRUE(hub.receive(
+        day + 1, request, reply,
+        trusted ? roo_time::WallTime::SinceEpoch(roo_time::Millis(1001))
+                : roo_time::WallTime::Unset()));
     EXPECT_EQ(reply.size, 48u);
     ASSERT_TRUE(device.probe(2 * day, request));
-    ASSERT_TRUE(hub.receive(2 * day, request, reply, trusted ? 1002 : 0));
+    ASSERT_TRUE(hub.receive(
+        2 * day, request, reply,
+        trusted ? roo_time::WallTime::SinceEpoch(roo_time::Millis(1002))
+                : roo_time::WallTime::Unset()));
     EXPECT_EQ(reply.size, trusted ? 48u : 80u);
   }
 }
@@ -226,6 +242,50 @@ TEST(Rotation, ReservationStopsAtRenewal) {
   EXPECT_EQ(reboot.rotationStatus(), RotationStatus::Due);
   ASSERT_TRUE(reboot.poll(2, packet));
   EXPECT_EQ(store.saved.reserved, 0xc00000ffu);
+}
+
+// Verifies the unsigned v1 clock cannot overflow signed microseconds, and
+// a missing clock cannot enable recovery across a restart.
+TEST(Rotation, WallTimeBounds) {
+  constexpr uint64_t last = INT64_MAX / 1000;
+  EXPECT_EQ(detail::EncodeUtc(detail::DecodeUtc(last)), last);
+  EXPECT_FALSE(detail::DecodeUtc(last + 1).isSet());
+  EXPECT_FALSE(detail::DecodeUtc(UINT64_MAX).isSet());
+  EXPECT_FALSE(detail::DecodeUtc(0).isSet());
+  EXPECT_EQ(detail::EncodeUtc(roo_time::WallTime::Unset()), 0u);
+  EXPECT_EQ(detail::EncodeUtc(roo_time::WallTime::Epoch()), 0u);
+  EXPECT_EQ(
+      detail::EncodeUtc(roo_time::WallTime::SinceEpoch(roo_time::Micros(1999))),
+      1u);
+  EXPECT_FALSE(
+      detail::RecoveryExpiry(detail::DecodeUtc(last), roo_time::Seconds(1))
+          .isSet());
+  EXPECT_FALSE(
+      detail::RecoveryExpiry(roo_time::WallTime::Unset(), roo_time::Seconds(1))
+          .isSet());
+}
+
+// Verifies an unrepresentable clock sample does not invalidate a receipt.
+TEST(Rotation, RecognizedWithoutUsableClock) {
+  Credentials c;
+  Descriptor d;
+  d.mutable_repeater();
+  Store a;
+  Endpoint device(false, c, d, a.saved, a, a);
+  Packet request;
+  Packet reply;
+  Packet unused;
+  ASSERT_TRUE(device.probe(0, request));
+  Bytes<16> digest;
+  ASSERT_TRUE(Fingerprint(c.network, request, digest));
+  Bytes<8> utc;
+  utc.fill(0xff);
+  Header header{Kind::Recognized, 0, 0, false, c.member.id, 1};
+  ASSERT_TRUE(Seal(c.network, c.member, header, utc.data(), utc.size(), &digest,
+                   reply));
+  device.receive(1, reply, unused);
+  EXPECT_EQ(device.status(), RadioStatus::Recognized);
+  EXPECT_EQ(a.samples, 0u);
 }
 
 }  // namespace

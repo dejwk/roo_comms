@@ -109,7 +109,8 @@ void PairableDevice::customMeasurements(roo::comms::CustomState& sample) {
   if (options_.events != nullptr) options_.events->customMeasurements(sample);
 }
 
-void PairableDevice::hubTime(uint64_t utc, uint64_t now, uint64_t elapsed) {
+void PairableDevice::hubTime(roo_time::WallTime utc, roo_time::Uptime now,
+                             roo_time::Duration elapsed) {
   if (options_.events != nullptr) options_.events->hubTime(utc, now, elapsed);
 }
 

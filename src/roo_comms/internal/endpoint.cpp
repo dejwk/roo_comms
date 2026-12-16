@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cstddef>
 
+#include "roo_comms/internal/protocol_time.h"
+
 namespace roo_comms {
 namespace radio {
 
@@ -566,8 +568,9 @@ bool Endpoint::complete(uint64_t now, const Packet& p, Header h) {
       (h.sequence >= kReserve && p.size != 80)) {
     return false;
   }
-  uint64_t utc = 0;
-  for (unsigned i = 0; i < 8; ++i) utc = (utc << 8) | body[i];
+  uint64_t utc_ms = 0;
+  for (unsigned i = 0; i < 8; ++i) utc_ms = (utc_ms << 8) | body[i];
+  const roo_time::WallTime utc = detail::DecodeUtc(utc_ms);
   if (p.size == 80) {
     Journal fresh;
     bool ok = successor(body.data() + 8, fresh);
@@ -581,7 +584,10 @@ bool Endpoint::complete(uint64_t now, const Packet& p, Header h) {
   }
   recognized_at_ = now;
   status_ = RadioStatus::Recognized;
-  if (utc != 0) sink_.hubTime(utc, now, now - a.sent);
+  if (utc.isSet()) {
+    sink_.hubTime(utc, roo_time::Uptime::Start() + roo_time::Millis(now),
+                  roo_time::Millis(now - a.sent));
+  }
   return false;
 }
 
@@ -668,10 +674,10 @@ bool Endpoint::acceptSnapshot(const Header& h, const Body& body, size_t size,
 }
 
 bool Endpoint::acceptReport(uint64_t now, const Header& h, const Body& body,
-                            const Packet& p, Packet& reply, uint64_t utc,
-                            Journal& state) {
+                            const Packet& p, Packet& reply,
+                            roo_time::WallTime utc, Journal& state) {
   bool promoting = state.generation != generation();
-  if (promoting) state.installed_utc = utc;
+  if (promoting) state.installed_utc = detail::EncodeUtc(utc);
   // Initialize the emergency replay floor before the first reserve request
   // contributes to the receive cursors.
   if (!promoting && cursor_ >= kReserve - 1 && state.answered == 0) {
@@ -696,19 +702,23 @@ bool Endpoint::acceptReport(uint64_t now, const Header& h, const Body& body,
   return recognize(now, utc, h, p, reply);
 }
 
-bool Endpoint::recognize(uint64_t now, uint64_t utc, const Header& h,
+bool Endpoint::recognize(uint64_t now, roo_time::WallTime utc, const Header& h,
                          const Packet& p, Packet& reply) {
   if (duplicate(h, now) || cursor_ == UINT32_MAX) return false;
   Journal state = journal_;
   bool save = false;
-  if (state.installed_utc == 0 && utc != 0 && rotation_ms_ != 0) {
-    state.installed_utc = utc;
+  const uint64_t utc_ms = detail::EncodeUtc(utc);
+  roo_time::WallTime installed = detail::DecodeUtc(state.installed_utc);
+  if (!installed.isSet() && utc_ms != 0 && rotation_ms_ != 0) {
+    state.installed_utc = utc_ms;
+    installed = utc;
     save = true;
   }
-  const uint64_t age = state.installed_utc != 0 && utc >= state.installed_utc
-                           ? utc - state.installed_utc
-                           : now - installed_at_;
-  const bool due = rotation_ms_ != 0 && age >= rotation_ms_;
+  const roo_time::Duration age =
+      installed.isSet() && utc.isSet() && utc >= installed
+          ? utc - installed
+          : roo_time::Millis(now - installed_at_);
+  const bool due = rotation_ms_ != 0 && age >= roo_time::Millis(rotation_ms_);
   if (state.staged == 0 &&
       (due || h.sequence >= kRenew || cursor_ >= kRenew - 1)) {
     if (!detail::Random(state.secret.data(), 32)) return false;
@@ -732,7 +742,7 @@ bool Endpoint::recognize(uint64_t now, uint64_t utc, const Header& h,
     return false;
   }
   Bytes<40> response;
-  for (unsigned i = 0; i < 8; ++i) response[i] = utc >> (56 - 8 * i);
+  for (unsigned i = 0; i < 8; ++i) response[i] = utc_ms >> (56 - 8 * i);
   if (state.staged != 0) {
     std::copy(state.secret.begin(), state.secret.end(), response.begin() + 8);
   }
@@ -745,14 +755,14 @@ bool Endpoint::recognize(uint64_t now, uint64_t utc, const Header& h,
 }
 
 bool Endpoint::receive(uint64_t now, const Packet& p, Packet& reply,
-                       uint64_t utc) {
+                       roo_time::WallTime utc) {
   return hub_ ? receiveFor<true>(now, p, reply, utc)
               : receiveFor<false>(now, p, reply, utc);
 }
 
 template <bool Hub>
 bool Endpoint::receiveFor(uint64_t now, const Packet& p, Packet& reply,
-                          uint64_t utc) {
+                          roo_time::WallTime utc) {
   reply.size = 0;
   expire(now);
   Header h;
@@ -783,9 +793,10 @@ bool Endpoint::receiveFor(uint64_t now, const Packet& p, Packet& reply,
 }
 
 template bool Endpoint::receiveFor<false>(uint64_t now, const Packet& p,
-                                          Packet& reply, uint64_t utc);
+                                          Packet& reply,
+                                          roo_time::WallTime utc);
 template bool Endpoint::receiveFor<true>(uint64_t now, const Packet& p,
-                                         Packet& reply, uint64_t utc);
+                                         Packet& reply, roo_time::WallTime utc);
 
 bool AbsenceResponder::answer(uint64_t now, const Network& n,
                               const Bytes<32>& seed, const Packet& req,

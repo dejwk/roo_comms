@@ -108,7 +108,8 @@ void EspNowLink::setTimer(uint64_t due) {
 }
 
 void EspNowLink::onFrame(uint64_t now, const Received& frame) {
-  received(now, 0, frame.source, frame.dest, frame.channel, frame.packet);
+  received(now, roo_time::WallTime::Unset(), frame.source, frame.dest,
+           frame.channel, frame.packet);
 }
 
 void EspNowLink::dispatch() {

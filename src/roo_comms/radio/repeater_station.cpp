@@ -20,7 +20,8 @@ bool RepeaterStation::bind(const Pairing& entry, const Profile& role,
   return true;
 }
 
-void RepeaterStation::data(uint64_t now, uint64_t utc, const Packet& packet) {
+void RepeaterStation::data(uint64_t now, roo_time::WallTime utc,
+                           const Packet& packet) {
   if (repeater_ != nullptr) repeater_->receive(now, packet);
   TerminalStation::data(now, utc, packet);
   if (endpoint() != nullptr &&

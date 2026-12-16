@@ -5,6 +5,7 @@
 #include "blobs.h"
 #include "roo_comms/internal/endpoint.h"
 #include "roo_comms/internal/pairing.h"
+#include "roo_time.h"
 
 namespace roo_comms {
 namespace radio {
@@ -61,7 +62,8 @@ class Registry {
   const Entry* device(const Address& mac) const;
 
   /// Atomically installs an approved replacement and a fresh counter journal.
-  bool install(Entry entry, bool replace, uint64_t utc = 0);
+  bool install(Entry entry, bool replace,
+               roo_time::WallTime utc = roo_time::WallTime::Unset());
 
   /// Retires a pairing. It can subsequently receive signed absence.
   bool remove(const Address& mac);
@@ -78,11 +80,11 @@ class Registry {
   /// Stores a final enrollment and the verified proof fingerprint with trusted
   /// UTC expiry.
   static bool Cache(Entry& entry, const Packet& proof, const Packet& final,
-                    uint64_t expires);
+                    roo_time::WallTime expires);
 
   /// Replays a cached enrollment only for an active member, matching proof and
   /// trustworthy UTC.
-  bool recover(const Address& from, const Packet& proof, uint64_t utc,
+  bool recover(const Address& from, const Packet& proof, roo_time::WallTime utc,
                Packet& final) const;
 
  private:

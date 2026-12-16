@@ -100,8 +100,8 @@ TEST(Station, ForwardingRequiresRepeaterStation) {
   Header header{Kind::MembershipProbe, 0, 0, false, other.id, 7};
   ASSERT_TRUE(Seal(entry.credentials.network, other, header, nullptr, 0,
                    nullptr, packet));
-  link.received(0, 0, Address{4}, Address{255, 255, 255, 255, 255, 255}, 1,
-                packet);
+  link.received(0, roo_time::WallTime::Unset(), Address{4},
+                Address{255, 255, 255, 255, 255, 255}, 1, packet);
   EXPECT_EQ(link.due, UINT64_MAX);
   link.advance(20);
   EXPECT_TRUE(bus.empty());
@@ -184,7 +184,8 @@ TEST(Station, ForgetCancelsAllLocalWork) {
     ASSERT_TRUE(Seal(entry.credentials.network, other, header, nullptr, 0,
                      nullptr, packet));
     const Address broadcast{255, 255, 255, 255, 255, 255};
-    link.received(1, 0, Address{4}, broadcast, 1, packet);
+    link.received(1, roo_time::WallTime::Unset(), Address{4}, broadcast, 1,
+                  packet);
     ASSERT_LT(link.due, 20u);
     bus.clear();
 
@@ -198,7 +199,8 @@ TEST(Station, ForgetCancelsAllLocalWork) {
     EXPECT_EQ(device.endpoint(), nullptr);
     EXPECT_EQ(link.due, UINT64_MAX);
     EXPECT_FALSE(device.probe());
-    link.received(2, 0, Address{4}, broadcast, 1, packet);
+    link.received(2, roo_time::WallTime::Unset(), Address{4}, broadcast, 1,
+                  packet);
     link.advance(20);
     link.advance(10000);
     EXPECT_TRUE(bus.empty());
@@ -296,7 +298,7 @@ TEST(Station, ExactApproval) {
     Packet p;
     ++d.transaction[0];
     ASSERT_TRUE(Encode(d, p));
-    link.received(10, 0, sender, link.mac, 3, p);
+    link.received(10, roo_time::WallTime::Unset(), sender, link.mac, 3, p);
   };
   offer();
   PairingSelection old = events.selection;
@@ -327,7 +329,7 @@ TEST(Station, ExactApproval) {
   Packet repeat;
   ASSERT_TRUE(Encode(d, repeat));
   bus.clear();
-  link.received(13, 0, sender, link.mac, 3, repeat);
+  link.received(13, roo_time::WallTime::Unset(), sender, link.mac, 3, repeat);
   ASSERT_EQ(bus.size(), 1u);
   EXPECT_EQ(invite.bytes, bus.back().packet.bytes);
   d.fields[1] = 0;
@@ -378,7 +380,8 @@ TEST(Station, CommissionAndRecover) {
       }
       if (a.channel == (from_hub ? dl : hl).channel) {
         (from_hub ? dl : hl)
-            .received(t, 0, a.source, a.dest, a.channel, a.packet);
+            .received(t, roo_time::WallTime::Unset(), a.source, a.dest,
+                      a.channel, a.packet);
       }
     }
   };
@@ -471,7 +474,8 @@ TEST(Station, PacketLossAtEachCommissioningFlight) {
           continue;
         }
         (from_hub ? dl : hl)
-            .received(time, 0, a.source, a.dest, a.channel, a.packet);
+            .received(time, roo_time::WallTime::Unset(), a.source, a.dest,
+                      a.channel, a.packet);
       }
       if (he.candidates && !approved) {
         ASSERT_TRUE(hub.approve(he.selection, "0000000042", 10));
@@ -536,8 +540,11 @@ TEST(Station, LostEnrollmentAcrossHubRestart) {
           }
           if (a.channel == (from_hub ? dl : hl).channel) {
             (from_hub ? dl : hl)
-                .received(t, clock ? 1000000 + t : 0, a.source, a.dest,
-                          a.channel, a.packet);
+                .received(t,
+                          clock ? roo_time::WallTime::SinceEpoch(
+                                      roo_time::Millis(1000000 + t))
+                                : roo_time::WallTime::Unset(),
+                          a.source, a.dest, a.channel, a.packet);
           }
         }
         if (!approved && he.candidates == int(round + 1)) {
@@ -613,10 +620,14 @@ TEST(Station, TerminalResetPreservesItsOnlyRepeater) {
         auto a = bus.front();
         bus.pop_front();
         if (a.source == rl.mac) {
-          hl.received(t, 0, a.source, a.dest, 3, a.packet);
-          if (awake) sl.received(t, 0, a.source, a.dest, 3, a.packet);
+          hl.received(t, roo_time::WallTime::Unset(), a.source, a.dest, 3,
+                      a.packet);
+          if (awake)
+            sl.received(t, roo_time::WallTime::Unset(), a.source, a.dest, 3,
+                        a.packet);
         } else
-          rl.received(t, 0, a.source, a.dest, 3, a.packet);
+          rl.received(t, roo_time::WallTime::Unset(), a.source, a.dest, 3,
+                      a.packet);
       }
     }
   };
@@ -698,8 +709,8 @@ TEST(Station, RemoveOnePeer) {
   Header header{Kind::State, 0, 0, false, entry.credentials.member.id, 1};
   ASSERT_TRUE(Seal(entry.credentials.network, entry.credentials.member, header,
                    body.data(), size, nullptr, packet));
-  link.received(1, 0, entry.device, Address{255, 255, 255, 255, 255, 255}, 3,
-                packet);
+  link.received(1, roo_time::WallTime::Unset(), entry.device,
+                Address{255, 255, 255, 255, 255, 255}, 3, packet);
   EXPECT_EQ(events.done, id);
 }
 
@@ -720,11 +731,13 @@ TEST(Station, UntrustedRestoreSuppressesAbsenceFromAnAlreadyRunningHub) {
       Seal(hr.identity().network, unknown, header, nullptr, 0, nullptr, check));
   Address broadcast;
   broadcast.fill(255);
-  link.received(10, 0, Address{2}, broadcast, 3, check);
+  link.received(10, roo_time::WallTime::Unset(), Address{2}, broadcast, 3,
+                check);
   ASSERT_EQ(bus.size(), 1u);
   bus.clear();
   ASSERT_EQ(hr.load(StorageSource::RestoredOrUnknown), Read::Error);
-  link.received(10000, 0, Address{2}, broadcast, 3, check);
+  link.received(10000, roo_time::WallTime::Unset(), Address{2}, broadcast, 3,
+                check);
   link.advance(10001);
   EXPECT_TRUE(bus.empty());
   link.time = 10002;
