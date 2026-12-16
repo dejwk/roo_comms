@@ -55,6 +55,8 @@ struct Events : HubEvents, TerminalEvents {
   int candidates = 0;
   int samples = 0;
   int pairs = 0;
+  int catalogs = 0;
+  void devicesChanged() override { ++catalogs; }
   Address pending{};
   Selection selection;
   void candidate(const Address& d, const Profile&, const Selection& displayed,
@@ -237,6 +239,7 @@ TEST(Station, CommissionAndRecover) {
   }
   EXPECT_TRUE(dropped);
   EXPECT_EQ(he.pairs, 1);
+  EXPECT_EQ(he.catalogs, 2);
   EXPECT_EQ(de.pairs, 1);
   ASSERT_NE(dev.endpoint(), nullptr);
   State sample;
@@ -455,6 +458,73 @@ TEST(Station, TerminalResetPreservesItsOnlyRepeater) {
   advance(60000);
   EXPECT_EQ(sensor.endpoint()->status(), Status::PairingLost);
 }
+// Verifies removing another device preserves an outstanding relay command,
+// its alarm and the active admission window.
+TEST(Station, RemoveOnePeer) {
+  testing::MemoryBlobs hb;
+  Registry registry(hb);
+  ASSERT_TRUE(registry.createHub(3));
+  std::deque<Air> bus;
+  TestLink link(1, bus);
+  struct Results : Events {
+    uint32_t done = 0;
+    void commandFinished(const Address& mac, uint32_t id, Outcome outcome,
+                         uint32_t, uint32_t) override {
+      EXPECT_EQ(mac, Address{2});
+      EXPECT_EQ(outcome, Outcome::Satisfied);
+      done = id;
+    }
+  } events;
+  Entry entry;
+  entry.hub = link.mac;
+  entry.channel = 3;
+  entry.capabilities = kActuator;
+  entry.credentials.network = registry.identity().network;
+  Descriptor role;
+  role.mutable_relay()->set_port_count(1);
+  size_t size;
+  ASSERT_EQ(roo_pb::Serialize(role, entry.descriptor.data(), 64, size),
+            roo_pb::Status::kOk);
+  entry.descriptor_size = size;
+  for (uint8_t device : {3, 2}) {
+    entry.device = Address{device};
+    entry.credentials.member.id[0] = device;
+    ASSERT_TRUE(registry.install(entry, false));
+  }
+  HubStation hub(registry, link, events);
+  ASSERT_TRUE(hub.begin());
+  ASSERT_TRUE(hub.openPairing());
+  Command command;
+  command.mutable_relay()->set_mask(1);
+  command.mutable_relay()->set_outputs(1);
+  const uint32_t id = hub.command(entry.device, command);
+  ASSERT_NE(id, 0u);
+  const uint64_t due = link.due;
+  ASSERT_FALSE(hub.remove(Address{4}));
+  ASSERT_TRUE(hub.remove(registry.entries().front().device));
+  EXPECT_EQ(events.catalogs, 2);
+  EXPECT_EQ(hub.endpoint(Address{3}), nullptr);
+  EXPECT_TRUE(hub.pairing());
+  EXPECT_EQ(link.due, due);
+
+  Profile profile;
+  ASSERT_TRUE(entry.profile(profile));
+  Snapshot reply;
+  reply.has_ack = true;
+  reply.ack_id = id;
+  reply.state.mutable_relay()->set_outputs(1);
+  Body body;
+  ASSERT_TRUE(EncodeState(profile, reply, body, size));
+  Packet packet;
+  Header header{Kind::State, 0, 0, false, entry.credentials.member.id, 1};
+  ASSERT_TRUE(Seal(entry.credentials.network, entry.credentials.member, header,
+                   body.data(), size, nullptr, packet));
+  link.received(1, 0, entry.device, Address{255, 255, 255, 255, 255, 255}, 3,
+                packet);
+  EXPECT_EQ(events.done, id);
+}
+
+// Verifies a hub stops answering when the registry loses its authority.
 TEST(Station, UntrustedRestoreSuppressesAbsenceFromAnAlreadyRunningHub) {
   testing::MemoryBlobs hb;
   Registry hr(hb);

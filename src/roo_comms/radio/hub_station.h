@@ -44,6 +44,9 @@ class HubEvents {
   virtual void commandFinished(const Address&, uint32_t id, Outcome,
                                uint32_t remaining, uint32_t different) {}
 
+  /// Announces the initial catalog and each committed membership change.
+  virtual void devicesChanged() {}
+
   /// Reports that credentials were installed.
   virtual void enrolled(const Address&) {}
 };
@@ -81,7 +84,7 @@ class HubStation final : public Station {
                    uint16_t budget_ms = 550);
 
   /// Removes an enrollment and any active approval for it.
-  bool remove(const Address& device);
+  bool remove(Address device);
 
   /// Resets terminal memberships while retaining repeaters and recovery
   /// identity.

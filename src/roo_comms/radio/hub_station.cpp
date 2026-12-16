@@ -120,7 +120,9 @@ bool HubStation::begin() {
       return false;
     }
   }
-  return activate(channel());
+  if (!activate(channel())) return false;
+  events_.devicesChanged();
+  return true;
 }
 
 void HubStation::cancel() {
@@ -291,6 +293,7 @@ void HubStation::commission(uint64_t now, uint64_t utc, const Address& from,
   if (a.session.receiveFor<true>(now, from, p, a, out)) link_.send(from, out);
   if (a.installed) {
     lookup(from)->cache_until = window_;
+    events_.devicesChanged();
     events_.enrolled(from);
     cand->attempt.reset();
   } else if (!a.session.active()) {
@@ -361,16 +364,34 @@ uint32_t HubStation::command(const Address& device, const Command& msg,
   return sent ? id : 0;
 }
 
-bool HubStation::remove(const Address& mac) {
-  cancel();
+bool HubStation::remove(Address mac) {
   if (!registry_.remove(mac)) return false;
-  return begin();
+  // Keep other approvals, command deadlines and recovery windows intact.
+  for (auto it = candidates_.begin(); it != candidates_.end(); ++it) {
+    if ((*it)->mac != mac) continue;
+    candidates_.erase(it);
+    events_.selectionCleared(mac);
+    break;
+  }
+  peers_.erase(
+      std::remove_if(peers_.begin(), peers_.end(),
+                     [&](const auto& peer) { return peer->mac == mac; }),
+      peers_.end());
+  update();
+  events_.devicesChanged();
+  return true;
 }
 
 bool HubStation::reset() {
-  cancel();
   if (!registry_.reset()) return false;
-  return begin();
+  peers_.erase(std::remove_if(peers_.begin(), peers_.end(),
+                              [&](const auto& peer) {
+                                return registry_.device(peer->mac) == nullptr;
+                              }),
+               peers_.end());
+  cancel();
+  events_.devicesChanged();
+  return true;
 }
 
 }  // namespace radio
