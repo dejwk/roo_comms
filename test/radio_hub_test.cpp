@@ -6,6 +6,7 @@
 
 #include "radio_test_blobs.h"
 #include "roo_comms/hub/hub.h"
+#include "roo_comms/hub/pairing_input.h"
 #include "roo_transceivers/remote/server.h"
 
 namespace roo_comms {
@@ -534,6 +535,46 @@ TEST_F(HubTest, DirectCommand) {
   EXPECT_TRUE(id.valid());
   EXPECT_EQ(id.pairing, credentials.member.id);
   EXPECT_EQ(link.sent.size(), 1u);
+}
+
+// Verifies unrelated discoveries preserve leading zeros, a new profile
+// cancels the entire stale line, and a malformed PIN cannot be truncated.
+TEST(HubConsole, PerDeviceInput) {
+  std::vector<std::string> lines;
+  PairingInput input([&](char* line) { lines.emplace_back(line); });
+  auto type = [&](const char* text) {
+    while (*text != 0) input.push(*text++);
+  };
+  PairingSelection first;
+  first.device = Address{2};
+  first.pin_profile = 6;
+  PairingSelection other;
+  other.device = Address{3};
+  input.remember(first);
+  type("pair 02-00-00-00-00-00 00");
+  input.remember(other);
+  input.discard(other.device);
+  type("0123\r\n");
+  ASSERT_EQ(lines.size(), 1u);
+  EXPECT_EQ(lines.front(), "pair 02-00-00-00-00-00 000123");
+  EXPECT_NE(input.find(first.device), nullptr);
+  EXPECT_EQ(input.find(other.device), nullptr);
+
+  type("pair 02-00-00-00-00-00 00");
+  input.discard(first.device);
+  first.pin_profile = 8;
+  input.remember(first);
+  type("012345\n");
+  type("pair 02-00-00-00-00-00 00012345");
+  input.push(0);
+  type("9\n");
+  for (int i = 0; i < 100; ++i) input.push('9');
+  type("\n");
+  EXPECT_EQ(lines.size(), 1u);
+  type("pair 02-00-00-00-00-00 01234567\n");
+  EXPECT_EQ(lines.size(), 2u);
+  ASSERT_NE(input.find(first.device), nullptr);
+  EXPECT_EQ(input.find(first.device)->pin_profile, 8);
 }
 
 }  // namespace

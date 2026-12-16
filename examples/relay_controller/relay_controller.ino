@@ -1,46 +1,27 @@
 #include <Arduino.h>
 
 #include <cstring>
-#include <map>
 
 #include "roo_comms/hub/hub.h"
+#include "roo_comms/hub/pairing_input.h"
 #include "roo_io/net/mac_address.h"
 
 using namespace roo_comms;
 namespace {
 roo_scheduler::SchedulingService scheduler;
 
+void CommandLine(char* line);
+PairingInput input(CommandLine);
+
 class Events : public HubEvents {
  public:
-  char line[80]{};
-  size_t used = 0;
-  bool overflow = false;
-  void clearInput() {
-    radio::crypto::Wipe(line, sizeof(line));
-    used = 0;
-    overflow = false;
-  }
-  std::map<Address, PairingSelection> displayed;
-
-  void selectionCleared(const Address& mac) override {
-    displayed.erase(mac);
-    // Drop any partially entered PIN for this device.
-    if (used == 0) return;
-    line[used] = 0;
-    char address[18]{};
-    roo_io::MacAddress typed;
-    if (sscanf(line, "%*s %17s", address) == 1 && typed.parseFrom(address) &&
-        typed == roo_io::MacAddress(mac.data())) {
-      clearInput();
-      overflow = true;
-    }
-  }
+  void selectionCleared(const Address& mac) override { input.discard(mac); }
 
   void candidate(const PairingSelection& selection,
                  const Profile& profile) override {
     const Address& mac = selection.device;
     const bool replacement = selection.replacement;
-    displayed[mac] = selection;
+    input.remember(selection);
     Serial.printf(
         "%s role %lu%s at %s, flags %u. Verify %u digits, then enter %s MAC "
         "PAIRING_KEY.\n",
@@ -126,10 +107,10 @@ void CommandLine(char* line) {
   mac.writeTo(addr.data());
   if (strcmp(verb, "pair") == 0 || strcmp(verb, "replace") == 0) {
     char* digits = strtok_r(nullptr, " ", &state);
-    const auto it = events.displayed.find(addr);
-    const bool approved = it != events.displayed.end() && digits != nullptr &&
+    const PairingSelection* selection = input.find(addr);
+    const bool approved = selection != nullptr && digits != nullptr &&
                           strtok_r(nullptr, " ", &state) == nullptr &&
-                          hub.approve(it->second, digits, strlen(digits),
+                          hub.approve(*selection, digits, strlen(digits),
                                       strcmp(verb, "replace") == 0);
     Serial.println(approved ? "Approved." : "Approval rejected.");
     return;
@@ -154,24 +135,7 @@ void CommandLine(char* line) {
 }
 
 void ReadConsole() {
-  auto& line = events.line;
-  auto& used = events.used;
-  auto& overflow = events.overflow;
-  while (Serial.available() > 0) {
-    char c = Serial.read();
-    if (c == '\r') continue;
-    if (c == '\n') {
-      line[used] = 0;
-      if (!overflow) CommandLine(line);
-      radio::crypto::Wipe(line, sizeof(line));
-      used = 0;
-      overflow = false;
-    } else if (c != 0 && used + 1 < sizeof(line)) {
-      line[used++] = c;
-    } else {
-      overflow = true;
-    }
-  }
+  while (Serial.available() > 0) input.push(Serial.read());
 }
 
 roo_scheduler::RepetitiveTask console(scheduler, roo_time::Millis(20),
