@@ -28,7 +28,7 @@ struct HubStation::Peer : JournalStore, Delivery {
   Address mac;
   Bytes<8> pairing;
   Endpoint endpoint;
-  uint64_t cache_until = 0;
+  roo_time::Uptime cache_until;
 
   Peer(HubStation& station, const Entry& entry, const Profile& role,
        const Journal& j)
@@ -36,8 +36,9 @@ struct HubStation::Peer : JournalStore, Delivery {
         events(station.events_),
         mac(entry.device),
         pairing(entry.credentials.member.id),
-        endpoint(true, entry.credentials, role, j, *this, *this, 0,
-                 station.options_.rotation_days, station.link_.now()) {}
+        endpoint(true, entry.credentials, role, j, *this, *this,
+                 roo_time::Duration(), station.options_.rotation_interval,
+                 station.link_.now()) {}
 
   bool save(const Journal& j) override { return registry.save(pairing, j); }
 
@@ -147,7 +148,9 @@ bool HubStation::begin() {
     peer->endpoint.finishAll(Outcome::Unconfirmed);
   }
   peers_.clear();
-  if (!initialized) return false;
+  if (!initialized || options_.rotation_interval < roo_time::Duration()) {
+    return false;
+  }
   for (const Entry& entry : registry_.entries()) {
     if (entry.hub != own_ || !legal(entry.channel) || !attach(entry)) {
       return false;
@@ -159,26 +162,26 @@ bool HubStation::begin() {
 }
 
 void HubStation::cancel() {
-  window_ = 0;
+  window_ = roo_time::Uptime::Start();
   for (const auto& c : candidates_) events_.selectionCleared(c->mac);
   candidates_.clear();
   update();
 }
 
 bool HubStation::openPairing() {
-  const uint64_t now = link_.now();
+  const roo_time::Uptime now = link_.now();
   if (!active() || options_.minimum_pin < 4 || options_.minimum_pin > 10) {
     return false;
   }
   cancel();
-  window_ = now + 120000;
+  window_ = now + roo_time::Minutes(2);
   update();
   return true;
 }
 
 bool HubStation::approve(const PairingSelection& displayed, const char* digits,
                          size_t length, bool replace) {
-  const uint64_t now = link_.now();
+  const roo_time::Uptime now = link_.now();
   const Address& mac = displayed.device;
   if (now >= window_ || !active() ||
       (registry_.device(mac) != nullptr && !replace)) {
@@ -229,7 +232,7 @@ bool HubStation::approve(const PairingSelection& displayed, const char* digits,
 }
 
 // An exact retransmission can recover a lost final response outside the window.
-bool HubStation::recoverEnrollment(uint64_t now, roo_time::WallTime utc,
+bool HubStation::recoverEnrollment(roo_time::Uptime now, roo_time::WallTime utc,
                                    const Address& from, const Packet& p,
                                    Packet& out) {
   Peer* prior = lookup(from);
@@ -299,7 +302,7 @@ void HubStation::discover(Candidate* cand, const Packet& p,
   events_.candidate(SelectionOf(m, registry_), role);
 }
 
-void HubStation::commission(uint64_t now, roo_time::WallTime utc,
+void HubStation::commission(roo_time::Uptime now, roo_time::WallTime utc,
                             const Address& from, const Address& dest,
                             uint8_t channel, const Packet& p,
                             const Commission& m) {
@@ -343,7 +346,7 @@ void HubStation::commission(uint64_t now, roo_time::WallTime utc,
   if (cand->attempt == nullptr) return;
   auto& a = *cand->attempt;
   a.installed_utc = utc;
-  a.expiry = detail::RecoveryExpiry(utc, roo_time::Millis(window_ - now));
+  a.expiry = detail::RecoveryExpiry(utc, window_ - now);
   if (a.session.receiveFor<true>(now, from, p, a, out)) link_.send(from, out);
   if (a.installed) {
     lookup(from)->cache_until = window_;
@@ -355,7 +358,8 @@ void HubStation::commission(uint64_t now, roo_time::WallTime utc,
   }
 }
 
-void HubStation::data(uint64_t now, roo_time::WallTime utc, const Packet& p) {
+void HubStation::data(roo_time::Uptime now, roo_time::WallTime utc,
+                      const Packet& p) {
   Bytes<8> id;
   std::copy_n(p.bytes.begin() + 4, 8, id.begin());
   const Entry* e = registry_.find(id);
@@ -374,10 +378,10 @@ void HubStation::data(uint64_t now, roo_time::WallTime utc, const Packet& p) {
   }
 }
 
-uint64_t HubStation::deadline() const {
-  if (!active()) return UINT64_MAX;
-  uint64_t due = UINT64_MAX;
-  if (window_ != 0) {
+roo_time::Uptime HubStation::deadline() const {
+  if (!active()) return roo_time::Uptime::Max();
+  roo_time::Uptime due = roo_time::Uptime::Max();
+  if (pairing()) {
     due = window_;
     for (const auto& c : candidates_) {
       if (c->attempt != nullptr) {
@@ -389,11 +393,11 @@ uint64_t HubStation::deadline() const {
   return due;
 }
 
-void HubStation::onTimer(uint64_t now) {
+void HubStation::onTimer(roo_time::Uptime now) {
   if (!active()) return;
   Packet out;
-  if (window_ != 0 && now >= window_) cancel();
-  if (window_ != 0) {
+  if (pairing() && now >= window_) cancel();
+  if (pairing()) {
     for (auto& c : candidates_) {
       if (c->attempt != nullptr) {
         if (c->attempt->session.poll(now, out)) link_.send(c->mac, out);
@@ -407,29 +411,30 @@ void HubStation::onTimer(uint64_t now) {
 }
 
 CommandId HubStation::command(const Address& device, const Command& msg,
-                              uint16_t budget_ms) {
-  return startCommand(device, msg, budget_ms, false);
+                              roo_time::Duration budget) {
+  return startCommand(device, msg, budget, false);
 }
 
 CommandId HubStation::commandAndWait(const Address& device, const Command& msg,
-                                     uint16_t budget_ms) {
-  return startCommand(device, msg, budget_ms, true);
+                                     roo_time::Duration budget) {
+  return startCommand(device, msg, budget, true);
 }
 
 CommandId HubStation::startCommand(const Address& device, const Command& msg,
-                                   uint16_t budget_ms, bool wait) {
+                                   roo_time::Duration budget, bool wait) {
   auto* p = lookup(device);
   if (!active() || p == nullptr) return {};
   Packet out;
-  const uint64_t now = link_.now();
-  uint32_t id = p->endpoint.command(now, msg, out, budget_ms);
+  const roo_time::Uptime now = link_.now();
+  uint32_t id = p->endpoint.command(now, msg, out, budget);
   if (id != 0) {
     if (wait) {
       // Include time spent persisting a fresh counter reservation.
-      const uint64_t elapsed = link_.now() - now;
-      if (elapsed >= budget_ms ||
-          !link_.sendAndWait(kBroadcast, out,
-                             std::min<uint64_t>(100, budget_ms - elapsed))) {
+      const roo_time::Duration elapsed = link_.now() - now;
+      if (elapsed >= budget ||
+          !link_.sendAndWait(
+              kBroadcast, out,
+              std::min(roo_time::Millis(100), budget - elapsed))) {
         p->endpoint.sendFailed(out);
         id = 0;
       }

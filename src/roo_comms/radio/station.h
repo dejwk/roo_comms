@@ -18,8 +18,8 @@ class Link {
   /// Returns the active station MAC.
   virtual Address address() const = 0;
 
-  /// Monotonic milliseconds in the same time base as the alarm.
-  virtual uint64_t now() const = 0;
+  /// Current time on the monotonic clock used by the alarm.
+  virtual roo_time::Uptime now() const = 0;
 
   /// First permitted channel in the current country configuration.
   virtual uint8_t first() const = 0;
@@ -33,30 +33,32 @@ class Link {
   /// Enqueues a direct unicast or broadcast on the currently selected channel.
   virtual bool send(const Address& target, const Packet& packet) = 0;
 
-  /// Waits up to @p timeout_ms for local radio completion. A link without
+  /// Waits up to @p timeout for local radio completion. A link without
   /// completion feedback rejects the request. Never dispatch station events
   /// or run the scheduler while waiting.
-  virtual bool sendAndWait(const Address&, const Packet&, uint16_t timeout_ms) {
+  virtual bool sendAndWait(const Address&, const Packet&,
+                           roo_time::Duration timeout) {
     return false;
   }
 
  protected:
   /// Delivers a received frame with monotonic time and optional trusted UTC.
   /// Supply WallTime::Unset() when no trusted UTC source is available.
-  void received(uint64_t now, roo_time::WallTime utc, const Address& source,
-                const Address& dest, uint8_t channel, const Packet& packet);
+  void received(roo_time::Uptime now, roo_time::WallTime utc,
+                const Address& source, const Address& dest, uint8_t channel,
+                const Packet& packet);
 
   /// Fires the one-shot alarm on the station task.
-  void timerExpired(uint64_t now);
+  void timerExpired(roo_time::Uptime now);
 
   /// Signals completion of the last pending local transmission.
   void transmitDrained();
 
  private:
   friend class Station;
-  // Replace the alarm at an absolute monotonic millisecond, or cancel it
-  // for UINT64_MAX. Never invoke timerExpired inline.
-  virtual void setTimer(uint64_t due) = 0;
+  // Replace the alarm at the given uptime, or cancel it
+  // for roo_time::Uptime::Max(). Never invoke timerExpired inline.
+  virtual void setTimer(roo_time::Uptime due) = 0;
   Station* station_ = nullptr;
 };
 
@@ -74,19 +76,20 @@ class Station {
   virtual void cancel() = 0;
 
   /// Returns whether the local commissioning window is open.
-  bool pairing() const { return window_ != 0; }
+  bool pairing() const { return window_ != roo_time::Uptime::Start(); }
 
  private:
   friend class Link;
-  void receive(uint64_t now, roo_time::WallTime utc, const Address& source,
-               const Address& dest, uint8_t channel, const Packet& packet);
+  void receive(roo_time::Uptime now, roo_time::WallTime utc,
+               const Address& source, const Address& dest, uint8_t channel,
+               const Packet& packet);
   virtual void transmitDrained() {}
   virtual void notifyChanges() {}
 
  protected:
   void update();
-  virtual uint64_t deadline() const = 0;
-  virtual void onTimer(uint64_t now) = 0;
+  virtual roo_time::Uptime deadline() const = 0;
+  virtual void onTimer(roo_time::Uptime now) = 0;
 
   explicit Station(Link& link) : link_(link) {}
 
@@ -106,16 +109,16 @@ class Station {
   bool active() const { return link_.station_ == this && storageReady(); }
   virtual bool storageReady() const = 0;
   virtual uint8_t channel() const = 0;
-  virtual void commission(uint64_t now, roo_time::WallTime utc,
+  virtual void commission(roo_time::Uptime now, roo_time::WallTime utc,
                           const Address& from, const Address& dest,
                           uint8_t channel, const Packet& packet,
                           const Commission& message) = 0;
-  virtual void data(uint64_t now, roo_time::WallTime utc,
+  virtual void data(roo_time::Uptime now, roo_time::WallTime utc,
                     const Packet& packet) = 0;
 
   Link& link_;
   Address own_{};
-  uint64_t window_ = 0;
+  roo_time::Uptime window_;
 };
 
 }  // namespace radio

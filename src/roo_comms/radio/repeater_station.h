@@ -14,13 +14,13 @@ class RepeaterStation final : public TerminalStation {
   using TerminalStation::TerminalStation;
 
  private:
-  void onTimer(uint64_t now) override;
-  uint64_t deadline() const override;
+  void onTimer(roo_time::Uptime now) override;
+  roo_time::Uptime deadline() const override;
 
   void unbind() override;
   bool bind(const Pairing& entry, const Profile& role,
             const Journal& journal) override;
-  void data(uint64_t now, roo_time::WallTime utc,
+  void data(roo_time::Uptime now, roo_time::WallTime utc,
             const Packet& packet) override;
   std::unique_ptr<ForwardingQueue> repeater_;
 };

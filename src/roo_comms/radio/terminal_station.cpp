@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+#include "roo_comms/internal/protocol_time.h"
+
 namespace roo_comms {
 namespace radio {
 
@@ -74,7 +76,7 @@ bool TerminalStation::bind(const Pairing& entry, const Profile& role,
   endpoint_ = std::make_unique<Endpoint>(
       false, entry.credentials, role, journal,
       static_cast<JournalStore&>(*this), static_cast<Delivery&>(*this),
-      options_.check_interval_ms);
+      options_.check_interval);
   if (endpoint_->restoreOutputs()) return true;
   endpoint_.reset();
   return false;
@@ -87,7 +89,9 @@ uint8_t TerminalStation::channel() const {
 
 bool TerminalStation::begin() {
   unbind();
-  if (!initialize()) return false;
+  if (!detail::ValidCheckInterval(options_.check_interval) || !initialize()) {
+    return false;
+  }
   if (store_.current() == nullptr) return activate(link_.first());
   return attach() && activate(channel());
 }
@@ -96,7 +100,8 @@ bool TerminalStation::begin(const Descriptor& hardware, uint8_t flags) {
   const Pairing* stored = store_.current();
   if (stored == nullptr || stored->matches(hardware, flags)) return begin();
   unbind();
-  return initialize() && activate(link_.first());
+  return detail::ValidCheckInterval(options_.check_interval) && initialize() &&
+         activate(link_.first());
 }
 
 bool TerminalStation::forget() {
@@ -110,7 +115,7 @@ bool TerminalStation::forget() {
 }
 
 void TerminalStation::cancel() {
-  window_ = 0;
+  window_ = roo_time::Uptime::Start();
   local_.reset();
   pin_ = {};
   if (active() && channel() != 0) link_.tune(channel());
@@ -119,7 +124,7 @@ void TerminalStation::cancel() {
 
 bool TerminalStation::openPairing(const Descriptor& role, const char* digits,
                                   size_t length, uint8_t capabilities) {
-  const uint64_t now = link_.now();
+  const roo_time::Uptime now = link_.now();
   if (!active()) return false;
   cancel();
   Commission d{Step::Discover, own_, {}};
@@ -138,15 +143,15 @@ bool TerminalStation::openPairing(const Descriptor& role, const char* digits,
     return false;
   }
   discovery_ = {};
-  window_ = now + 120000;
+  window_ = now + roo_time::Minutes(2);
   scanned_ = 0;
   scan_due_ = now;
   scan(now);
   update();
-  return window_ != 0;
+  return pairing();
 }
 
-void TerminalStation::scan(uint64_t now) {
+void TerminalStation::scan(roo_time::Uptime now) {
   if (scanned_ == link_.count()) {
     Address hub;
     Bytes<8> network;
@@ -174,10 +179,10 @@ void TerminalStation::scan(uint64_t now) {
     return;
   }
   link_.send(kBroadcast, discover_);
-  scan_due_ = now + 100;
+  scan_due_ = now + roo_time::Millis(100);
 }
 
-void TerminalStation::commission(uint64_t now, roo_time::WallTime,
+void TerminalStation::commission(roo_time::Uptime now, roo_time::WallTime,
                                  const Address& from, const Address& dest,
                                  uint8_t channel, const Packet& p,
                                  const Commission& m) {
@@ -203,7 +208,7 @@ void TerminalStation::commission(uint64_t now, roo_time::WallTime,
   }
 }
 
-void TerminalStation::data(uint64_t now, roo_time::WallTime utc,
+void TerminalStation::data(roo_time::Uptime now, roo_time::WallTime utc,
                            const Packet& packet) {
   Packet reply;
   if (endpoint_ != nullptr &&
@@ -212,9 +217,10 @@ void TerminalStation::data(uint64_t now, roo_time::WallTime utc,
   }
 }
 
-uint64_t TerminalStation::deadline() const {
-  if (!active()) return UINT64_MAX;
-  uint64_t due = endpoint_ == nullptr ? UINT64_MAX : endpoint_->nextPoll();
+roo_time::Uptime TerminalStation::deadline() const {
+  if (!active()) return roo_time::Uptime::Max();
+  roo_time::Uptime due =
+      endpoint_ == nullptr ? roo_time::Uptime::Max() : endpoint_->nextPoll();
   if (!pairing()) {
     if (options_.periodic_probes && endpoint_ != nullptr) {
       due = std::min(due, endpoint_->scheduledCheck());
@@ -225,11 +231,11 @@ uint64_t TerminalStation::deadline() const {
                    local_ == nullptr ? scan_due_ : local_->session.nextPoll()});
 }
 
-void TerminalStation::onTimer(uint64_t now) {
+void TerminalStation::onTimer(roo_time::Uptime now) {
   if (!active()) return;
   Packet out;
-  if (window_ != 0 && now >= window_) cancel();
-  if (window_ != 0) {
+  if (pairing() && now >= window_) cancel();
+  if (pairing()) {
     if (local_ == nullptr && now >= scan_due_) scan(now);
     if (local_ != nullptr && local_->session.poll(now, out)) {
       link_.send(local_->entry.hub, out);
@@ -246,18 +252,18 @@ void TerminalStation::onTimer(uint64_t now) {
 }
 
 bool TerminalStation::publishState(const State& msg, Check check,
-                                   uint16_t budget_ms) {
-  const uint64_t now = link_.now();
+                                   roo_time::Duration budget) {
+  const roo_time::Uptime now = link_.now();
   Packet out;
   const bool sent = active() && endpoint_ != nullptr &&
-                    endpoint_->publishState(now, msg, check, out, budget_ms) &&
+                    endpoint_->publishState(now, msg, check, out, budget) &&
                     sendEndpoint(*endpoint_, out);
   update();
   return sent;
 }
 
 bool TerminalStation::setLocalOutputs(uint32_t outputs, Check mode) {
-  const uint64_t now = link_.now();
+  const roo_time::Uptime now = link_.now();
   Packet out;
   const bool sent = active() && endpoint_ != nullptr &&
                     endpoint_->setLocalOutputs(now, outputs, mode, out) &&
@@ -266,21 +272,21 @@ bool TerminalStation::setLocalOutputs(uint32_t outputs, Check mode) {
   return sent;
 }
 
-bool TerminalStation::probe(uint16_t budget_ms) {
-  const uint64_t now = link_.now();
+bool TerminalStation::probe(roo_time::Duration budget) {
+  const roo_time::Uptime now = link_.now();
   Packet out;
   const bool sent = active() && endpoint_ != nullptr &&
-                    endpoint_->probe(now, out, budget_ms) &&
+                    endpoint_->probe(now, out, budget) &&
                     sendEndpoint(*endpoint_, out);
   update();
   return sent;
 }
 
-void TerminalStation::resumeChecks(uint64_t asleep_ms,
+void TerminalStation::resumeChecks(roo_time::Duration asleep,
                                    SleepSchedule& retained) {
-  const uint64_t now = link_.now();
+  const roo_time::Uptime now = link_.now();
   if (active() && endpoint_ != nullptr) {
-    endpoint_->resumeChecks(now, asleep_ms, retained);
+    endpoint_->resumeChecks(now, asleep, retained);
   }
   update();
 }

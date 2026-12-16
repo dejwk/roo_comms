@@ -35,7 +35,11 @@ cc_library(
 cc_test(
     name = "radio_frame_test",
     size = "small",
-    srcs = glob(["test/radio*_test.cpp", "test/radio_test_blobs.h", "test/radio_test_time.h"]),
+    srcs = glob([
+        "test/radio*_test.cpp",
+        "test/radio_test_blobs.h",
+        "test/radio_test_time.h",
+    ]),
     deps = [
         ":roo_comms",
         "@roo_testing//:arduino_gtest_main",

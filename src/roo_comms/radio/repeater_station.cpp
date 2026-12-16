@@ -20,7 +20,7 @@ bool RepeaterStation::bind(const Pairing& entry, const Profile& role,
   return true;
 }
 
-void RepeaterStation::data(uint64_t now, roo_time::WallTime utc,
+void RepeaterStation::data(roo_time::Uptime now, roo_time::WallTime utc,
                            const Packet& packet) {
   if (repeater_ != nullptr) repeater_->receive(now, packet);
   TerminalStation::data(now, utc, packet);
@@ -30,15 +30,15 @@ void RepeaterStation::data(uint64_t now, roo_time::WallTime utc,
   }
 }
 
-uint64_t RepeaterStation::deadline() const {
-  uint64_t due = TerminalStation::deadline();
+roo_time::Uptime RepeaterStation::deadline() const {
+  roo_time::Uptime due = TerminalStation::deadline();
   if (active() && repeater_ != nullptr) {
     due = std::min(due, repeater_->nextPoll());
   }
   return due;
 }
 
-void RepeaterStation::onTimer(uint64_t now) {
+void RepeaterStation::onTimer(roo_time::Uptime now) {
   TerminalStation::onTimer(now);
   if (!active()) return;
   Packet out;

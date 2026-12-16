@@ -8,7 +8,7 @@
 namespace roo_comms {
 namespace radio {
 
-bool ForwardingQueue::receive(uint64_t now, const Packet& p) {
+bool ForwardingQueue::receive(roo_time::Uptime now, const Packet& p) {
   Header h;
   Bytes<16> digest;
   if (!Inspect(network_, p, h) || h.hop == 3 ||
@@ -41,26 +41,27 @@ bool ForwardingQueue::receive(uint64_t now, const Packet& p) {
     if (!detail::Random(&sample, 1)) return false;
     q.packet = p;
     q.entry = free_entry;
-    q.due = now + 3 + sample % 13;
-    seen_[free_entry] = {digest, now + 2000};
+    q.due = now + roo_time::Millis(3 + sample % 13);
+    seen_[free_entry] = {digest, now + roo_time::Seconds(2)};
     return true;
   }
   return false;
 }
 
-uint64_t ForwardingQueue::nextPoll() const {
-  uint64_t due = UINT64_MAX;
+roo_time::Uptime ForwardingQueue::nextPoll() const {
+  roo_time::Uptime due = roo_time::Uptime::Max();
   for (const auto& q : queued_) {
     if (q.packet.size != 0) due = std::min(due, q.due);
   }
   return due;
 }
 
-bool ForwardingQueue::poll(uint64_t now, Packet& out) {
+bool ForwardingQueue::poll(roo_time::Uptime now, Packet& out) {
   for (auto& q : queued_) {
     if (q.packet.size == 0 || q.due > now) continue;
     if (seen_[q.entry].expires <= now ||
-        (used_ == kForwardsPerSecond && now - forwards_[next_] < 1000)) {
+        (used_ == kForwardsPerSecond &&
+         now - forwards_[next_] < roo_time::Seconds(1))) {
       q.packet.size = 0;
       continue;
     }

@@ -42,14 +42,14 @@ class HubStation final : public Station {
 
   /// Returns an ID for @p device. A local failure returns an invalid ID.
   CommandId command(const Address& device, const Command& message,
-                    uint16_t budget_ms = 550);
+                    roo_time::Duration budget = kDefaultBudget);
 
   /// Waits for the initial local transmission, up to 100 ms within the
   /// command budget. Returns an invalid ID on local failure.
   /// A timeout leaves delivery uncertain. Retries and the actuator's response
   /// are asynchronous. Observe commandFinished() for the remote outcome.
   CommandId commandAndWait(const Address& device, const Command& message,
-                           uint16_t budget_ms = 550);
+                           roo_time::Duration budget = kDefaultBudget);
 
   /// Removes an enrollment and any active approval for it.
   bool remove(Address device);
@@ -59,15 +59,15 @@ class HubStation final : public Station {
   bool reset();
 
  private:
-  void onTimer(uint64_t now) override;
-  uint64_t deadline() const override;
+  void onTimer(roo_time::Uptime now) override;
+  roo_time::Uptime deadline() const override;
 
   struct Peer;
   struct Approval;
   struct Candidate;
 
   CommandId startCommand(const Address& device, const Command& message,
-                         uint16_t budget_ms, bool wait);
+                         roo_time::Duration budget, bool wait);
 
   Peer* lookup(const Address& device) const;
   uint8_t channel() const override { return registry_.identity().channel; }
@@ -75,18 +75,18 @@ class HubStation final : public Station {
   bool attach(const Entry& entry);
   void retire(const Address& device);
 
-  bool recoverEnrollment(uint64_t now, roo_time::WallTime utc,
+  bool recoverEnrollment(roo_time::Uptime now, roo_time::WallTime utc,
                          const Address& from, const Packet& p, Packet& out);
 
   void sendReady(const Commission& m, uint8_t channel);
 
   void discover(Candidate* cand, const Packet& p, const Commission& m);
 
-  void commission(uint64_t now, roo_time::WallTime utc, const Address& from,
-                  const Address& dest, uint8_t channel, const Packet& packet,
-                  const Commission& message) override;
+  void commission(roo_time::Uptime now, roo_time::WallTime utc,
+                  const Address& from, const Address& dest, uint8_t channel,
+                  const Packet& packet, const Commission& message) override;
 
-  void data(uint64_t now, roo_time::WallTime utc,
+  void data(roo_time::Uptime now, roo_time::WallTime utc,
             const Packet& packet) override;
 
   Registry& registry_;

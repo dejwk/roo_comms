@@ -23,7 +23,7 @@ EspNowLink::EspNowLink(roo_scheduler::Scheduler& scheduler)
                  if (idle()) transmitDrained();
                }),
       timer_(scheduler, [this] {
-        due_ = UINT64_MAX;
+        due_ = roo_time::Uptime::Max();
         timerExpired(now());
       }) {}
 
@@ -70,7 +70,7 @@ bool EspNowLink::begin(Mode mode) {
   return true;
 }
 
-uint64_t EspNowLink::now() const { return roo_time::Uptime::Now().inMillis(); }
+roo_time::Uptime EspNowLink::now() const { return roo_time::Uptime::Now(); }
 
 bool EspNowLink::tune(uint8_t ch) {
   if (ch < first_ || ch >= first_ + count_) return false;
@@ -85,10 +85,10 @@ bool EspNowLink::send(const Address& dest, const Packet& p) {
 }
 
 bool EspNowLink::sendAndWait(const Address& dest, const Packet& p,
-                             uint16_t timeout_ms) {
+                             roo_time::Duration timeout) {
   return count_ != 0 && p.size <= 250 && p.size > 0 &&
          Transport().sendOnce(roo_io::MacAddress(dest.data()), p.bytes.data(),
-                              p.size, timeout_ms);
+                              p.size, timeout);
 }
 
 bool EspNowLink::idle() { return Transport().idle(); }
@@ -97,17 +97,17 @@ uint32_t EspNowLink::broadcastFailures() {
   return Transport().broadcastFailures();
 }
 
-void EspNowLink::setTimer(uint64_t due) {
+void EspNowLink::setTimer(roo_time::Uptime due) {
   if (due == due_) return;
   due_ = due;
-  if (due == UINT64_MAX) {
+  if (due == roo_time::Uptime::Max()) {
     timer_.cancel();
   } else {
-    timer_.scheduleOn(roo_time::Uptime::Start() + roo_time::Millis(due));
+    timer_.scheduleOn(due);
   }
 }
 
-void EspNowLink::onFrame(uint64_t now, const Received& frame) {
+void EspNowLink::onFrame(roo_time::Uptime now, const Received& frame) {
   received(now, roo_time::WallTime::Unset(), frame.source, frame.dest,
            frame.channel, frame.packet);
 }

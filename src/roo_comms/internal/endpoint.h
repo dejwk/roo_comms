@@ -108,20 +108,22 @@ class Delivery {
 class Endpoint {
  public:
   /// Restores credentials and durable counters. The supplied store and sink
-  /// must outlive the endpoint. Set @p check_interval_ms to zero to disable
+  /// must outlive the endpoint. Set @p check_interval to zero to disable
   /// scheduled checks while keeping explicit requests available. Supply the
   /// monotonic time of attachment in @p installed_at for clockless rotation.
   Endpoint(bool hub, const Credentials& credentials, const Profile& profile,
            const Journal& restored, JournalStore& store, Delivery& sink,
-           uint32_t check_interval_ms = kDefaultCheckIntervalMs,
-           uint32_t rotation_days = 90, uint64_t installed_at = 0);
+           roo_time::Duration check_interval = kDefaultCheckInterval,
+           roo_time::Duration rotation_interval = kDefaultRotationInterval,
+           roo_time::Uptime installed_at = roo_time::Uptime::Start());
 
   /// Constructs a known role without optional power reporting.
   Endpoint(bool hub, const Credentials& credentials,
            const Descriptor& descriptor, const Journal& restored,
            JournalStore& store, Delivery& sink,
-           uint32_t check_interval_ms = kDefaultCheckIntervalMs,
-           uint32_t rotation_days = 90, uint64_t installed_at = 0);
+           roo_time::Duration check_interval = kDefaultCheckInterval,
+           roo_time::Duration rotation_interval = kDefaultRotationInterval,
+           roo_time::Uptime installed_at = roo_time::Uptime::Start());
   ~Endpoint();
 
   Endpoint(const Endpoint&) = delete;
@@ -131,34 +133,35 @@ class Endpoint {
   bool restoreOutputs();
 
   /// Reports whether a terminal is due for a scheduled report check or probe.
-  bool checkDue(uint64_t now) const;
+  bool checkDue(roo_time::Uptime now) const;
 
   /// Publishes a fresh sample immediately, optionally requesting membership
   /// confirmation.
-  bool publishState(uint64_t now, const State& message, Check check,
-                    Packet& out, uint16_t budget_ms = 550);
+  bool publishState(roo_time::Uptime now, const State& message, Check check,
+                    Packet& out, roo_time::Duration budget = kDefaultBudget);
 
   /// Persists an actuator target and publishes it with the unchanged Command
   /// cursor.
-  bool setLocalOutputs(uint64_t now, uint32_t outputs, Check check,
+  bool setLocalOutputs(roo_time::Uptime now, uint32_t outputs, Check check,
                        Packet& out);
 
   /// Opens a standalone device membership check.
-  bool probe(uint64_t now, Packet& out, uint16_t budget_ms = 550);
+  bool probe(roo_time::Uptime now, Packet& out,
+             roo_time::Duration budget = kDefaultBudget);
 
   /// Starts a hub read or write, returning the assigned ID or zero on failure.
-  uint32_t command(uint64_t now, const Command& request, Packet& out,
-                   uint16_t budget_ms = 550);
+  uint32_t command(roo_time::Uptime now, const Command& request, Packet& out,
+                   roo_time::Duration budget = kDefaultBudget);
 
   /// Services retry times and deadlines. True supplies a packet to broadcast.
-  bool poll(uint64_t now, Packet& out);
+  bool poll(roo_time::Uptime now, Packet& out);
 
-  /// Earliest monotonic millisecond requiring poll(), or UINT64_MAX when idle.
-  uint64_t nextPoll() const;
+  /// Next poll() deadline, or roo_time::Uptime::Max() when idle.
+  roo_time::Uptime nextPoll() const;
 
   /// Authenticates incoming data, commits accepted state, and optionally emits
   /// a reply.
-  bool receive(uint64_t now, const Packet& packet, Packet& reply,
+  bool receive(roo_time::Uptime now, const Packet& packet, Packet& reply,
                roo_time::WallTime utc = roo_time::WallTime::Unset());
 
   /// Returns the last committed output bits, including historical observations
@@ -175,7 +178,7 @@ class Endpoint {
   RadioStatus status() const { return status_; }
 
   /// True while the terminal owes an immediate probe or awaits its receipt.
-  bool probePending(uint64_t now) const {
+  bool probePending(roo_time::Uptime now) const {
     if (status_ == RadioStatus::Pending) {
       return pending_ == Kind::MembershipProbe;
     }
@@ -183,7 +186,7 @@ class Endpoint {
   }
 
   /// Monotonic time of the last positive membership check in this boot.
-  uint64_t recognizedAt() const { return recognized_at_; }
+  roo_time::Uptime recognizedAt() const { return recognized_at_; }
 
   /// Current local key generation, scoped to this pairing ID.
   uint32_t generation() const { return journal_.generation; }
@@ -193,11 +196,12 @@ class Endpoint {
 
   /// Captures the sender cursor and check interval immediately before
   /// sleep.
-  SleepSchedule sleepSchedule(uint64_t now) const;
+  SleepSchedule sleepSchedule(roo_time::Uptime now) const;
 
   /// Consumes the RTC checkpoint exactly once before the first send after a
   /// scheduled timer wake. Cold boots must discard RTC memory.
-  void resumeChecks(uint64_t now, uint64_t asleep_ms, SleepSchedule& retained);
+  void resumeChecks(roo_time::Uptime now, roo_time::Duration asleep,
+                    SleepSchedule& retained);
 
   /// Signals failure to enqueue a freshly produced packet.
   void sendFailed(const Packet& packet);
@@ -208,46 +212,46 @@ class Endpoint {
 
   // Typed stations instantiate only their own side of the protocol.
   template <bool Hub>
-  bool pollFor(uint64_t now, Packet& out);
+  bool pollFor(roo_time::Uptime now, Packet& out);
 
   template <bool Hub>
-  bool receiveFor(uint64_t now, const Packet& packet, Packet& reply,
+  bool receiveFor(roo_time::Uptime now, const Packet& packet, Packet& reply,
                   roo_time::WallTime utc);
 
   bool persist(const Journal& next);
 
   struct Goal {
-    uint64_t start = 0;
+    roo_time::Uptime start;
+    roo_time::Duration budget;
     uint32_t id = 0;
-    uint16_t budget = 0;
-    uint8_t remaining = 0;
     uint32_t desired = 0;
-    uint8_t attempts = 0;
     uint32_t wire = 0;
+    uint8_t remaining = 0;
+    uint8_t attempts = 0;
   };
   bool next(uint32_t& number, bool maintenance = false);
-  uint64_t scheduledCheck() const;
+  roo_time::Uptime scheduledCheck() const;
   bool maintenance() const;
   bool successor(const uint8_t* secret, Journal& state) const;
-  bool recognize(uint64_t now, roo_time::WallTime utc, const Header& h,
+  bool recognize(roo_time::Uptime now, roo_time::WallTime utc, const Header& h,
                  const Packet& p, Packet& reply);
   bool sendCommand(Goal& goal, Packet& out);
   void finish(Goal& goal, Outcome outcome, uint32_t different = 0);
   void finishAll(Outcome outcome);
-  void expire(uint64_t now);
+  void expire(roo_time::Uptime now);
   void resolve(const Snapshot& sample);
-  bool check(uint64_t now, Packet& out);
-  bool remember(uint64_t now, const Packet& out);
-  bool complete(uint64_t now, const Packet& packet, Header h);
-  bool acceptCommand(uint64_t now, const Header& h, const Body& body,
+  bool check(roo_time::Uptime now, Packet& out);
+  bool remember(roo_time::Uptime now, const Packet& out);
+  bool complete(roo_time::Uptime now, const Packet& packet, Header h);
+  bool acceptCommand(roo_time::Uptime now, const Header& h, const Body& body,
                      size_t size, Packet& reply);
   bool acceptSnapshot(const Header& h, const Body& body, size_t size,
                       Journal& state);
 
-  bool acceptReport(uint64_t now, const Header& h, const Body& body,
+  bool acceptReport(roo_time::Uptime now, const Header& h, const Body& body,
                     const Packet& p, Packet& reply, roo_time::WallTime utc,
                     Journal& state);
-  bool duplicate(const Header& h, uint64_t now);
+  bool duplicate(const Header& h, roo_time::Uptime now);
   bool applied_ = false;
   bool hub_;
   Credentials credentials_;
@@ -259,25 +263,25 @@ class Endpoint {
   uint32_t cursor_ = 0;
   bool can_resume_ = true;
   bool failed_ = false;
-  uint64_t installed_at_ = 0;
-  uint64_t rotation_ms_;
-  uint64_t maintenance_at_ = 0;
-  uint64_t publish_outputs_at_ = UINT64_MAX;
-  uint32_t check_interval_ms_;
-  uint64_t next_check_ = 0;
+  roo_time::Uptime installed_at_;
+  roo_time::Duration rotation_interval_;
+  roo_time::Uptime maintenance_at_;
+  roo_time::Uptime publish_outputs_at_ = roo_time::Uptime::Max();
+  roo_time::Duration check_interval_;
+  roo_time::Uptime next_check_;
   uint8_t signature_checks_ = 0;
-  uint64_t recognized_at_ = 0;
+  roo_time::Uptime recognized_at_;
   RadioStatus status_ = RadioStatus::Idle;
   Kind pending_ = Kind::MembershipProbe;
   uint32_t sequence_ = 0;
-  uint64_t start_ = 0;
-  uint16_t budget_ms_ = 550;
+  roo_time::Uptime start_;
+  roo_time::Duration budget_ = kDefaultBudget;
   uint8_t attempts_ = 0;
 
   struct Attempt {
     Bytes<16> digest{};
     uint32_t wire = 0;
-    uint64_t sent = 0;
+    roo_time::Uptime sent;
   };
   Attempt attempts_sent_[3]{};
   std::unique_ptr<Goal[]> goals_;
@@ -285,7 +289,7 @@ class Endpoint {
 
   struct ReplyHistory {
     uint32_t sequence = 0;
-    uint64_t last[3]{};
+    roo_time::Uptime last[3];
     uint8_t sent = 0;
   };
   ReplyHistory history_[3]{};
@@ -297,13 +301,13 @@ class AbsenceResponder {
  public:
   /// Accepts up to four distinct checks per second and suppresses duplicate
   /// attempts for two seconds.
-  bool answer(uint64_t now, const Network& network, const Bytes<32>& seed,
-              const Packet& request, Packet& reply);
+  bool answer(roo_time::Uptime now, const Network& network,
+              const Bytes<32>& seed, const Packet& request, Packet& reply);
 
  private:
   struct Recent {
     Bytes<16> digest{};
-    uint64_t time = 0;
+    roo_time::Uptime time;
     bool used = false;
   };
   Recent recent_[8]{};

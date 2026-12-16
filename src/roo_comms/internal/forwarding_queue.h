@@ -1,6 +1,7 @@
 #pragma once
 
 #include "roo_comms/internal/frame.h"
+#include "roo_time.h"
 
 namespace roo_comms {
 namespace radio {
@@ -14,23 +15,23 @@ class ForwardingQueue {
 
   /// Queues an eligible attempt, or improves the pending copy with a shorter
   /// path.
-  bool receive(uint64_t now, const Packet& packet);
+  bool receive(roo_time::Uptime now, const Packet& packet);
 
   /// Emits one due broadcast. Poll until false to drain ready transmissions.
-  bool poll(uint64_t now, Packet& out);
+  bool poll(roo_time::Uptime now, Packet& out);
 
-  /// Earliest monotonic millisecond requiring poll(), or UINT64_MAX when idle.
-  uint64_t nextPoll() const;
+  /// Next poll() deadline, or roo_time::Uptime::Max() when idle.
+  roo_time::Uptime nextPoll() const;
 
  private:
   struct Seen {
     Bytes<16> digest{};
-    uint64_t expires = 0;
+    roo_time::Uptime expires;
   };
 
   struct Queued {
     Packet packet;
-    uint64_t due = 0;
+    roo_time::Uptime due;
     size_t entry = 0;
   };
 
@@ -41,7 +42,7 @@ class ForwardingQueue {
   Network network_;
   Seen seen_[kSeenCapacity]{};
   Queued queued_[kQueueCapacity]{};
-  uint64_t forwards_[kForwardsPerSecond]{};
+  roo_time::Uptime forwards_[kForwardsPerSecond]{};
   size_t next_ = 0;
   size_t used_ = 0;
 };

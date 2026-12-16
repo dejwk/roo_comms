@@ -116,12 +116,12 @@ TEST(DeviceKey, ButtonWake) {
 TEST(DeviceKey, LocalButtonDispatch) {
   struct Radio : Link {
     Address address() const override { return {2}; }
-    uint64_t now() const override { return roo_time::Uptime::Now().inMillis(); }
+    roo_time::Uptime now() const override { return roo_time::Uptime::Now(); }
     uint8_t first() const override { return 1; }
     uint8_t count() const override { return 3; }
     bool tune(uint8_t) override { return true; }
     bool send(const Address&, const Packet&) override { return true; }
-    void setTimer(uint64_t) override {}
+    void setTimer(roo_time::Uptime) override {}
   } link;
   roo_scheduler::SchedulingService scheduler;
   testing::MemoryBlobs blobs;

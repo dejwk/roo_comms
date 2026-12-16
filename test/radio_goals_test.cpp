@@ -3,6 +3,7 @@
 #include <map>
 
 #include "roo_comms/internal/endpoint.h"
+#include "test/radio_test_time.h"
 
 namespace roo_comms {
 namespace radio {
@@ -108,15 +109,15 @@ TEST(CommandGoals, CustomTelemetryAndOutputs) {
   auto* write = cmd.mutable_custom();
   write->set_mask(4);
   write->set_outputs(2);
-  EXPECT_EQ(hub.command(0, cmd, request), 0u);
+  EXPECT_EQ(hub.command(At(0), cmd, request), 0u);
   write->set_mask(2);
-  ASSERT_EQ(hub.command(0, cmd, request), 1u);
-  ASSERT_TRUE(device.receive(1, request, response));
+  ASSERT_EQ(hub.command(At(0), cmd, request), 1u);
+  ASSERT_TRUE(device.receive(At(1), request, response));
   unsigned count = b.applies;
-  ASSERT_TRUE(hub.poll(160, request));
-  ASSERT_TRUE(device.receive(161, request, response));
+  ASSERT_TRUE(hub.poll(At(160), request));
+  ASSERT_TRUE(device.receive(At(161), request, response));
   EXPECT_EQ(b.applies, count);
-  hub.receive(162, response, unused);
+  hub.receive(At(162), response, unused);
   EXPECT_EQ(a.results.at(1), Outcome::Satisfied);
   EXPECT_EQ(a.snapshot.state.custom().outputs(), 2u);
   ASSERT_EQ(a.snapshot.state.custom().payload().size(), 1u);
@@ -138,22 +139,22 @@ TEST(CommandGoals, ReconcileBeforeFirstCommand) {
   Packet response;
   ASSERT_TRUE(relay.restoreOutputs());
   b.working = false;
-  EXPECT_FALSE(relay.setLocalOutputs(0, 2, Check::None, response));
+  EXPECT_FALSE(relay.setLocalOutputs(At(0), 2, Check::None, response));
   ASSERT_EQ(b.saved.outputs, 2u);
   ASSERT_EQ(b.saved.ack_id, 0u);
-  ASSERT_EQ(hub.command(1, Relay(1, 1), request), 1u);
-  EXPECT_FALSE(relay.receive(2, request, response));
+  ASSERT_EQ(hub.command(At(1), Relay(1, 1), request), 1u);
+  EXPECT_FALSE(relay.receive(At(2), request, response));
   EXPECT_EQ(b.saved.ack_id, 0u);
   EXPECT_EQ(b.saved.outputs, 2u);
   b.working = true;
   Endpoint reboot(false, c, d, b.saved, b, b);
   ASSERT_TRUE(reboot.restoreOutputs());
-  ASSERT_TRUE(reboot.receive(3, request, response));
+  ASSERT_TRUE(reboot.receive(At(3), request, response));
   EXPECT_EQ(b.saved.ack_id, 1u);
   EXPECT_EQ(b.saved.outputs, 3u);
   State wrong;
   wrong.mutable_binary_sensor()->set_active(true);
-  EXPECT_FALSE(reboot.publishState(4, wrong, Check::None, response));
+  EXPECT_FALSE(reboot.publishState(At(4), wrong, Check::None, response));
 }
 
 // Verifies eight disjoint writes and a read against one covering State,
@@ -170,27 +171,27 @@ TEST(CommandGoals, Coverage) {
   Packet response;
   Packet unused;
   for (unsigned i = 0; i < 8; ++i) {
-    EXPECT_EQ(hub.command(0, Relay(1 << i, 1 << i), p), i + 1);
+    EXPECT_EQ(hub.command(At(0), Relay(1 << i, 1 << i), p), i + 1);
   }
-  ASSERT_EQ(hub.command(0, Relay(0, 0), p), 9u);
-  ASSERT_TRUE(relay.receive(1, p, response));
-  hub.receive(2, response, unused);
+  ASSERT_EQ(hub.command(At(0), Relay(0, 0), p), 9u);
+  ASSERT_TRUE(relay.receive(At(1), p, response));
+  hub.receive(At(2), response, unused);
   ASSERT_EQ(a.results.size(), 9u);
   EXPECT_EQ(a.results.at(9), Outcome::Satisfied);
   for (unsigned i = 0; i < 8; ++i) EXPECT_EQ(a.differences.at(i + 1), 1u << i);
-  ASSERT_EQ(hub.command(10, Relay(3, 3), p), 10u);
-  ASSERT_EQ(hub.command(11, Relay(2, 0), p), 11u);
-  ASSERT_EQ(hub.command(12, Relay(2, 2), p), 12u);
+  ASSERT_EQ(hub.command(At(10), Relay(3, 3), p), 10u);
+  ASSERT_EQ(hub.command(At(11), Relay(2, 0), p), 11u);
+  ASSERT_EQ(hub.command(At(12), Relay(2, 2), p), 12u);
   EXPECT_EQ(a.results.at(11), Outcome::Superseded);
-  ASSERT_TRUE(hub.poll(180, p));
-  ASSERT_FALSE(hub.poll(181, unused));
-  ASSERT_TRUE(relay.receive(182, p, response));
-  hub.receive(183, response, unused);
+  ASSERT_TRUE(hub.poll(At(180), p));
+  ASSERT_FALSE(hub.poll(At(181), unused));
+  ASSERT_TRUE(relay.receive(At(182), p, response));
+  hub.receive(At(183), response, unused);
   EXPECT_EQ(a.differences.at(10), 1u);
   EXPECT_EQ(a.results.at(12), Outcome::Satisfied);
-  ASSERT_EQ(hub.command(200, Relay(0, 0), p, 20), 13u);
-  ASSERT_TRUE(relay.receive(201, p, response));
-  hub.receive(220, response, unused);
+  ASSERT_EQ(hub.command(At(200), Relay(0, 0), p, roo_time::Millis(20)), 13u);
+  ASSERT_TRUE(relay.receive(At(201), p, response));
+  hub.receive(At(220), response, unused);
   EXPECT_EQ(a.results.at(13), Outcome::Unconfirmed);
   EXPECT_EQ(a.snapshot.ack_id, 13u);
 }
@@ -211,28 +212,28 @@ TEST(CommandGoals, LocalPlugOverride) {
   Packet request;
   Packet state;
   Packet unused;
-  ASSERT_TRUE(plug.setLocalOutputs(0, 0, Check::Now, checked));
-  ASSERT_TRUE(hub.receive(1, checked, ack));
+  ASSERT_TRUE(plug.setLocalOutputs(At(0), 0, Check::Now, checked));
+  ASSERT_TRUE(hub.receive(At(1), checked, ack));
   EXPECT_EQ(a.snapshot.ack_id, 0u);
   Command cmd;
   cmd.mutable_smart_plug()->set_on(true);
-  ASSERT_EQ(hub.command(2, cmd, request), 2u);
-  ASSERT_TRUE(plug.receive(3, request, state));
+  ASSERT_EQ(hub.command(At(2), cmd, request), 2u);
+  ASSERT_TRUE(plug.receive(At(3), request, state));
   EXPECT_EQ(b.saved.outputs, 1u);
-  ASSERT_TRUE(plug.setLocalOutputs(4, 0, Check::None, state));
-  ASSERT_TRUE(hub.poll(162, request));
-  ASSERT_TRUE(plug.receive(163, request, state));
+  ASSERT_TRUE(plug.setLocalOutputs(At(4), 0, Check::None, state));
+  ASSERT_TRUE(hub.poll(At(162), request));
+  ASSERT_TRUE(plug.receive(At(163), request, state));
   EXPECT_EQ(b.saved.outputs, 0u);
   EXPECT_EQ(plug.status(), RadioStatus::Pending);
-  hub.receive(164, state, unused);
-  hub.receive(165, state, unused);
+  hub.receive(At(164), state, unused);
+  hub.receive(At(165), state, unused);
   EXPECT_EQ(a.results.at(2), Outcome::Mismatch);
   EXPECT_EQ(a.powers, 2u);
   EXPECT_EQ(a.snapshot.power.battery_percent, 0);
   EXPECT_EQ(a.snapshot.state.smart_plug().energy_wh(), UINT64_MAX);
   EXPECT_EQ(a.snapshot.state.smart_plug().power_watts(), 0);
-  plug.receive(166, ack, unused);
-  EXPECT_EQ(plug.recognizedAt(), 166u);
+  plug.receive(At(166), ack, unused);
+  EXPECT_EQ(plug.recognizedAt(), At(166));
 }
 
 // Verifies an unknown role can report power and check membership without
@@ -249,16 +250,16 @@ TEST(CommandGoals, UnknownPower) {
   Packet packet;
   Packet reply;
   ASSERT_TRUE(Seal(c.network, c.member, h, body.data(), 8, nullptr, packet));
-  ASSERT_TRUE(hub.receive(1, packet, reply));
+  ASSERT_TRUE(hub.receive(At(1), packet, reply));
   Endpoint reboot(true, c, p, sink.saved, sink, sink);
-  reboot.receive(2, packet, reply);
+  reboot.receive(At(2), packet, reply);
   body[2] = 101;
   h.sequence = 2;
   ASSERT_TRUE(Seal(c.network, c.member, h, body.data(), 8, nullptr, packet));
-  EXPECT_FALSE(reboot.receive(3, packet, reply));
+  EXPECT_FALSE(reboot.receive(At(3), packet, reply));
   EXPECT_EQ(sink.powers, 1u);
   EXPECT_EQ(sink.deliveries, 0u);
-  EXPECT_EQ(reboot.command(4, Relay(1, 1), packet), 0u);
+  EXPECT_EQ(reboot.command(At(4), Relay(1, 1), packet), 0u);
 }
 
 }  // namespace

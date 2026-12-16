@@ -64,6 +64,13 @@ enum class RadioStatus {
 enum class Check { None, IfDue, Now };
 
 /// Default time between membership checks, measured from the last attempt.
-constexpr uint32_t kDefaultCheckIntervalMs = 5 * 60 * 1000;
+constexpr roo_time::Duration kDefaultCheckInterval = roo_time::Minutes(5);
+
+/// Default time allowed for a report, probe or command to complete.
+constexpr roo_time::Duration kDefaultBudget = roo_time::Millis(550);
+
+/// Default lifetime of a pairing generation before scheduled rotation.
+constexpr roo_time::Duration kDefaultRotationInterval =
+    roo_time::Hours(24 * 90);
 
 }  // namespace roo_comms

@@ -2,6 +2,7 @@
 
 #include "roo_comms/internal/endpoint.h"
 #include "roo_comms/internal/protocol_time.h"
+#include "test/radio_test_time.h"
 
 namespace roo_comms {
 namespace radio {
@@ -43,40 +44,40 @@ TEST(Rotation, LostOfferAndRestart) {
   Packet old;
   for (unsigned gen = 0; gen < 2; ++gen) {
     a.saved.reserved = 0xfffeffff;
-    Endpoint device(false, c, d, a.saved, a, a, 0);
-    Endpoint hub(true, c, d, b.saved, b, b, 0);
+    Endpoint device(false, c, d, a.saved, a, a, roo_time::Duration());
+    Endpoint hub(true, c, d, b.saved, b, b, roo_time::Duration());
     Packet p;
     Packet offer;
     Packet unused;
-    ASSERT_TRUE(device.poll(0, p));
+    ASSERT_TRUE(device.poll(At(0), p));
     if (gen == 0) old = p;
-    ASSERT_TRUE(hub.receive(1, p, offer));
+    ASSERT_TRUE(hub.receive(At(1), p, offer));
     ASSERT_EQ(offer.size, 80u);
     auto secret = b.saved.secret;
-    ASSERT_TRUE(device.poll(160, p));
-    Endpoint restarted(true, c, d, b.saved, b, b, 0);
+    ASSERT_TRUE(device.poll(At(160), p));
+    Endpoint restarted(true, c, d, b.saved, b, b, roo_time::Duration());
     ASSERT_TRUE(restarted.receive(
-        161, p, offer,
+        At(161), p, offer,
         roo_time::WallTime::SinceEpoch(roo_time::Millis(12345))));
     ASSERT_EQ(secret, b.saved.secret);
-    auto stale = device.sleepSchedule(162);
-    device.receive(163, offer, unused);
+    auto stale = device.sleepSchedule(At(162));
+    device.receive(At(163), offer, unused);
     ASSERT_EQ(device.generation(), gen + 1);
     EXPECT_EQ(device.rotationStatus(), RotationStatus::Confirming);
     EXPECT_EQ(a.saved.outputs, 2u);
     EXPECT_EQ(a.time.sinceEpoch().inMillis(), 12345u);
     EXPECT_EQ(a.elapsed, roo_time::Millis(3));
-    Endpoint wake(false, c, d, a.saved, a, a, 0);
-    wake.resumeChecks(0, 5, stale);
-    ASSERT_TRUE(wake.poll(0, p));
-    ASSERT_TRUE(restarted.receive(1, p, offer));
+    Endpoint wake(false, c, d, a.saved, a, a, roo_time::Duration());
+    wake.resumeChecks(At(0), roo_time::Millis(5), stale);
+    ASSERT_TRUE(wake.poll(At(0), p));
+    ASSERT_TRUE(restarted.receive(At(1), p, offer));
     EXPECT_EQ(offer.size, 48u);
     EXPECT_EQ(restarted.generation(), gen + 1);
     EXPECT_EQ(a.saved.root, b.saved.root);
     EXPECT_EQ(b.saved.secret, Bytes<32>{});
-    wake.receive(2, offer, unused);
+    wake.receive(At(2), offer, unused);
     EXPECT_EQ(wake.rotationStatus(), RotationStatus::Idle);
-    EXPECT_FALSE(restarted.receive(3, old, unused));
+    EXPECT_FALSE(restarted.receive(At(3), old, unused));
   }
 }
 
@@ -89,24 +90,24 @@ TEST(Rotation, OutputRetryDeadline) {
   Store a;
   Store b;
   a.saved.reserved = 0xfffeffff;
-  Endpoint device(false, c, d, a.saved, a, a, 0);
-  Endpoint hub(true, c, d, b.saved, b, b, 0);
+  Endpoint device(false, c, d, a.saved, a, a, roo_time::Duration());
+  Endpoint hub(true, c, d, b.saved, b, b, roo_time::Duration());
   Packet packet;
   Packet offer;
-  ASSERT_TRUE(device.poll(0, packet));
-  ASSERT_TRUE(hub.receive(1, packet, offer));
-  device.receive(2, offer, packet);
-  ASSERT_TRUE(device.poll(3, packet));
+  ASSERT_TRUE(device.poll(At(0), packet));
+  ASSERT_TRUE(hub.receive(At(1), packet, offer));
+  device.receive(At(2), offer, packet);
+  ASSERT_TRUE(device.poll(At(3), packet));
   a.can_apply = false;
-  ASSERT_LE(device.nextPoll(), 3u);
-  EXPECT_FALSE(device.poll(3, packet));
-  EXPECT_EQ(device.nextPoll(), 163u);
-  ASSERT_TRUE(hub.receive(4, packet, offer));
-  device.receive(5, offer, packet);
-  EXPECT_EQ(device.nextPoll(), 1003u);
+  ASSERT_LE(device.nextPoll(), At(3));
+  EXPECT_FALSE(device.poll(At(3), packet));
+  EXPECT_EQ(device.nextPoll(), At(163));
+  ASSERT_TRUE(hub.receive(At(4), packet, offer));
+  device.receive(At(5), offer, packet);
+  EXPECT_EQ(device.nextPoll(), At(1003));
   a.can_apply = true;
-  EXPECT_TRUE(device.poll(1003, packet));
-  EXPECT_EQ(device.nextPoll(), UINT64_MAX);
+  EXPECT_TRUE(device.poll(At(1003), packet));
+  EXPECT_EQ(device.nextPoll(), roo_time::Uptime::Max());
 }
 
 // Verifies that a reboot cannot spend a reserve ID on the same check twice.
@@ -117,20 +118,20 @@ TEST(Rotation, EmergencyReplayFloor) {
   Store a;
   Store b;
   b.saved.reserved = 0xfffeffff;
-  Endpoint device(false, c, d, a.saved, a, a, 0);
+  Endpoint device(false, c, d, a.saved, a, a, roo_time::Duration());
   Packet p;
   Packet offer;
-  ASSERT_TRUE(device.probe(0, p));
+  ASSERT_TRUE(device.probe(At(0), p));
   for (unsigned attempt = 0; attempt < 3; ++attempt) {
     if (attempt != 0) {
-      ASSERT_TRUE(device.poll(attempt * 170, p));
+      ASSERT_TRUE(device.poll(At(attempt * 170), p));
     }
     Endpoint hub(true, c, d, b.saved, b, b);
-    ASSERT_TRUE(hub.receive(attempt * 170, p, offer));
+    ASSERT_TRUE(hub.receive(At(attempt * 170), p, offer));
     EXPECT_EQ(offer.size, 80u);
     EXPECT_EQ(b.saved.reserved, 0xfffeffff + 4 * (attempt + 1));
     Endpoint cold(true, c, d, b.saved, b, b);
-    EXPECT_FALSE(cold.receive(5000, p, offer));
+    EXPECT_FALSE(cold.receive(At(5000), p, offer));
   }
 }
 
@@ -143,26 +144,26 @@ TEST(Rotation, LastIdAndFailedCommit) {
   Store b;
   a.saved.reserved = UINT32_MAX - 1;
   b.saved.reserved = UINT32_MAX - 1;
-  Endpoint device(false, c, d, a.saved, a, a, 0);
-  Endpoint hub(true, c, d, b.saved, b, b, 0);
+  Endpoint device(false, c, d, a.saved, a, a, roo_time::Duration());
+  Endpoint hub(true, c, d, b.saved, b, b, roo_time::Duration());
   Packet p;
   Packet answer;
   Packet unused;
-  ASSERT_TRUE(device.probe(0, p));
-  ASSERT_TRUE(hub.receive(1, p, answer));
+  ASSERT_TRUE(device.probe(At(0), p));
+  ASSERT_TRUE(hub.receive(At(1), p, answer));
   EXPECT_EQ(hub.rotationStatus(), RotationStatus::Exhausted);
   EXPECT_EQ(device.rotationStatus(), RotationStatus::Exhausted);
-  device.receive(2, answer, unused);
-  ASSERT_TRUE(device.poll(3, p));
-  EXPECT_EQ(device.nextPoll(), 163u);
-  ASSERT_TRUE(hub.receive(4, p, answer));
+  device.receive(At(2), answer, unused);
+  ASSERT_TRUE(device.poll(At(3), p));
+  EXPECT_EQ(device.nextPoll(), At(163));
+  ASSERT_TRUE(hub.receive(At(4), p, answer));
   EXPECT_EQ(hub.generation(), 1u);
   EXPECT_EQ(b.saved.last_probe, 1u);
   a.writable = false;
-  device.receive(5, answer, unused);
+  device.receive(At(5), answer, unused);
   EXPECT_EQ(device.status(), RadioStatus::LocalError);
   EXPECT_TRUE(a.saved.confirming != 0);
-  EXPECT_FALSE(device.probe(6, p));
+  EXPECT_FALSE(device.probe(At(6), p));
 }
 
 // Verifies the configured interval and a delayed response to attempt zero.
@@ -173,25 +174,26 @@ TEST(Rotation, ClockAndCalendar) {
   Store a;
   Store b;
   Endpoint device(false, c, d, a.saved, a, a);
-  Endpoint hub(true, c, d, b.saved, b, b, 0, 1);
+  Endpoint hub(true, c, d, b.saved, b, b, roo_time::Duration(),
+               roo_time::Hours(24));
   Packet p;
   Packet answer;
   Packet unused;
-  ASSERT_TRUE(device.probe(0, p));
-  ASSERT_TRUE(hub.receive(
-      1, p, answer, roo_time::WallTime::SinceEpoch(roo_time::Millis(1234))));
+  ASSERT_TRUE(device.probe(At(0), p));
+  ASSERT_TRUE(
+      hub.receive(At(1), p, answer,
+                  roo_time::WallTime::SinceEpoch(roo_time::Millis(1234))));
   ASSERT_EQ(answer.size, 48u);
-  ASSERT_TRUE(device.poll(160, p));
-  device.receive(200, answer, unused);
-  device.receive(210, answer, unused);
+  ASSERT_TRUE(device.poll(At(160), p));
+  const auto arrival = At(200) + roo_time::Micros(123);
+  device.receive(arrival, answer, unused);
+  device.receive(At(210), answer, unused);
   EXPECT_EQ(a.samples, 1u);
-  EXPECT_EQ(a.received, roo_time::Uptime::Start() + roo_time::Millis(200));
-  EXPECT_EQ(a.elapsed, roo_time::Millis(200));
+  EXPECT_EQ(a.received, arrival);
+  EXPECT_EQ(a.elapsed, arrival - At(0));
   EXPECT_EQ(a.time.sinceEpoch().inMillis(), 1234u);
-  ASSERT_TRUE(device.probe(220, p));
-  ASSERT_TRUE(hub.receive(
-      221, p, answer,
-      roo_time::WallTime::SinceEpoch(roo_time::Millis(1234 + 86400000))));
+  ASSERT_TRUE(device.probe(At(220), p));
+  ASSERT_TRUE(hub.receive(At(221), p, answer, a.time + roo_time::Hours(24)));
   EXPECT_EQ(answer.size, 80u);
 }
 
@@ -208,19 +210,19 @@ TEST(Rotation, AgeStartsAtAttachment) {
     registry.saved.installed_utc = trusted ? 1000 : 0;
     Endpoint device(false, credentials, role, terminal.saved, terminal,
                     terminal);
-    Endpoint hub(true, credentials, role, registry.saved, registry, registry, 0,
-                 1, day);
+    Endpoint hub(true, credentials, role, registry.saved, registry, registry,
+                 roo_time::Duration(), roo_time::Hours(24), At(day));
     Packet request;
     Packet reply;
-    ASSERT_TRUE(device.probe(day, request));
+    ASSERT_TRUE(device.probe(At(day), request));
     ASSERT_TRUE(hub.receive(
-        day + 1, request, reply,
+        At(day + 1), request, reply,
         trusted ? roo_time::WallTime::SinceEpoch(roo_time::Millis(1001))
                 : roo_time::WallTime::Unset()));
     EXPECT_EQ(reply.size, 48u);
-    ASSERT_TRUE(device.probe(2 * day, request));
+    ASSERT_TRUE(device.probe(At(2 * day), request));
     ASSERT_TRUE(hub.receive(
-        2 * day, request, reply,
+        At(2 * day), request, reply,
         trusted ? roo_time::WallTime::SinceEpoch(roo_time::Millis(1002))
                 : roo_time::WallTime::Unset()));
     EXPECT_EQ(reply.size, trusted ? 48u : 80u);
@@ -236,11 +238,11 @@ TEST(Rotation, ReservationStopsAtRenewal) {
   store.saved.reserved = 0xbfffff00;
   Endpoint device(false, credentials, role, store.saved, store, store);
   Packet packet;
-  ASSERT_TRUE(device.probe(1, packet));
+  ASSERT_TRUE(device.probe(At(1), packet));
   EXPECT_EQ(store.saved.reserved, 0xbfffffffu);
   Endpoint reboot(false, credentials, role, store.saved, store, store);
   EXPECT_EQ(reboot.rotationStatus(), RotationStatus::Due);
-  ASSERT_TRUE(reboot.poll(2, packet));
+  ASSERT_TRUE(reboot.poll(At(2), packet));
   EXPECT_EQ(store.saved.reserved, 0xc00000ffu);
 }
 
@@ -275,7 +277,7 @@ TEST(Rotation, RecognizedWithoutUsableClock) {
   Packet request;
   Packet reply;
   Packet unused;
-  ASSERT_TRUE(device.probe(0, request));
+  ASSERT_TRUE(device.probe(At(0), request));
   Bytes<16> digest;
   ASSERT_TRUE(Fingerprint(c.network, request, digest));
   Bytes<8> utc;
@@ -283,7 +285,7 @@ TEST(Rotation, RecognizedWithoutUsableClock) {
   Header header{Kind::Recognized, 0, 0, false, c.member.id, 1};
   ASSERT_TRUE(Seal(c.network, c.member, header, utc.data(), utc.size(), &digest,
                    reply));
-  device.receive(1, reply, unused);
+  device.receive(At(1), reply, unused);
   EXPECT_EQ(device.status(), RadioStatus::Recognized);
   EXPECT_EQ(a.samples, 0u);
 }

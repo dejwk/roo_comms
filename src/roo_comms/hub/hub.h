@@ -8,6 +8,7 @@
 #include "roo_comms/mode.h"
 #include "roo_comms/radio/hub_station.h"
 #include "roo_scheduler.h"
+#include "roo_time.h"
 #include "roo_transceivers.h"
 
 namespace roo_comms {
@@ -64,8 +65,8 @@ class Hub final : public roo_transceivers::Universe, private HubEvents {
   /// Returns an invalid ID on local failure. Match the ID to commandFinished()
   /// for the outcome of an accepted asynchronous read or write.
   CommandId command(const Address& device, const Command& message,
-                    uint16_t budget_ms = 550) {
-    return station_.command(device, message, budget_ms);
+                    roo_time::Duration budget = kDefaultBudget) {
+    return station_.command(device, message, budget);
   }
 
   /// Returns the last durable output mask, possibly from an earlier boot.

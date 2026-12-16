@@ -2,6 +2,7 @@
 
 #include "roo_comms/config.h"
 #include "roo_comms/messages.h"
+#include "roo_time.h"
 
 namespace roo_comms {
 
@@ -68,7 +69,9 @@ class HubEvents {
 /// Admission and key maintenance settings for a hub.
 struct HubOptions {
   uint8_t minimum_pin = ROO_COMMS_HUB_MIN_PIN_DIGITS;
-  uint32_t rotation_days = 90;
+
+  /// Nonnegative key lifetime. Zero disables calendar rotation only.
+  roo_time::Duration rotation_interval = kDefaultRotationInterval;
 };
 
 }  // namespace roo_comms

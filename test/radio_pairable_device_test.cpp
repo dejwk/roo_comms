@@ -81,7 +81,7 @@ TEST_F(Sensor, PoweredActuator) {
   PairableDevice::Options options;
   options.events = &hardware;
   options.reports_power = true;
-  options.check_interval_ms = 0;
+  options.check_interval = {};
   device.begin(descriptor, {}, options);
   scheduler.executeEligibleTasks();
   ASSERT_EQ(device.state(), DeviceState::Ready);
@@ -172,7 +172,7 @@ TEST_F(Sensor, ReceiptTimeout) {
         ++completions;
         EXPECT_EQ(result, ReportResult::Unconfirmed);
       },
-      Check::Now, 50));
+      Check::Now, roo_time::Millis(50)));
   scheduler.executeEligibleTasks();
   EXPECT_EQ(indicators.reports, 1);
   EXPECT_TRUE(indicators.success);
@@ -257,7 +257,7 @@ TEST_F(Sensor, ConfirmationOnWake) {
         done = true;
         EXPECT_EQ(result, ReportResult::Sent);
       },
-      Check::None, 15));
+      Check::None, roo_time::Millis(15)));
   scheduler.executeEligibleTasks();
   EXPECT_FALSE(done);
   EXPECT_EQ(events.status, RadioStatus::Pending);
@@ -271,7 +271,7 @@ TEST_F(Sensor, AsyncSendFailure) {
   enroll();
   PairableDevice::Options options;
   options.always_on = true;
-  options.check_interval_ms = 0;
+  options.check_interval = {};
   device.begin(descriptor, {}, options);
   scheduler.executeEligibleTasks();
   ASSERT_TRUE(Transport().idle());

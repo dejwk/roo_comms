@@ -8,6 +8,7 @@
 #include "roo_io/net/mac_address.h"
 #include "roo_threads/condition_variable.h"
 #include "roo_threads/mutex.h"
+#include "roo_time.h"
 
 namespace roo_comms {
 namespace radio {
@@ -42,7 +43,7 @@ class EspNowTransport {
   /// Waits for local completion on a temporary peer. The timeout covers
   /// earlier traffic to the same address and this packet's SDK callback.
   bool sendOnce(const roo_io::MacAddress& addr, const void* data, size_t len,
-                uint16_t timeout_ms = 1000);
+                roo_time::Duration timeout = roo_time::Seconds(1));
 
   /// Enqueues a frame and holds the destination until its last completion.
   bool sendOnceAsync(const roo_io::MacAddress& addr, const void* data,

@@ -10,8 +10,8 @@ namespace {
 using namespace roo_comms;
 using namespace roo_comms::radio;
 constexpr int kInput = 5;
-constexpr uint32_t kHoldMs = 3000;
-BinaryReports reports(kHoldMs);
+constexpr roo_time::Duration kHold = roo_time::Seconds(3);
+BinaryReports reports(kHold);
 roo_scheduler::SchedulingService scheduler;
 EspNowLink radio_link(scheduler);
 PreferenceBlobs primary("motion");
@@ -27,7 +27,7 @@ struct Events : DeviceEvents {
     if (!active) refresh.scheduleNow();
   }
 
-  void enrolled(const Address&) override { reports = BinaryReports(kHoldMs); }
+  void enrolled(const Address&) override { reports = BinaryReports(kHold); }
 } events;
 Descriptor role;
 PairingMemory memory;
@@ -45,8 +45,7 @@ void Sample(bool edge) {
                      state)) {
     device.publishState(state);
   }
-  refresh.scheduleOn(roo_time::Uptime::Start() +
-                     roo_time::Millis(reports.deadline()));
+  refresh.scheduleOn(reports.deadline());
 }
 
 roo_scheduler::Task motion([] { Sample(true); });
@@ -67,7 +66,7 @@ void setup() {
   pinMode(kInput, INPUT_PULLUP);
   role.mutable_binary_sensor()->set_type(
       roo::comms::PairingDescriptor::BinarySensor::Type::kMotion);
-  role.mutable_binary_sensor()->set_hold_ms(kHoldMs);
+  role.mutable_binary_sensor()->set_hold_ms(kHold.inMillis());
   if (!radio_link.begin() ||
       store.load(StorageSource::CurrentInstallation) != Read::Ok) {
     return;

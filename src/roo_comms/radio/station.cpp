@@ -7,15 +7,15 @@
 namespace roo_comms {
 namespace radio {
 
-void Link::received(uint64_t now, roo_time::WallTime utc, const Address& source,
-                    const Address& dest, uint8_t channel,
+void Link::received(roo_time::Uptime now, roo_time::WallTime utc,
+                    const Address& source, const Address& dest, uint8_t channel,
                     const Packet& packet) {
   if (station_ == nullptr) return;
   station_->receive(now, utc, source, dest, channel, packet);
   station_->update();
 }
 
-void Link::timerExpired(uint64_t now) {
+void Link::timerExpired(roo_time::Uptime now) {
   if (station_ == nullptr) return;
   station_->onTimer(now);
   station_->update();
@@ -28,7 +28,7 @@ void Link::transmitDrained() {
 Station::~Station() {
   if (link_.station_ == this) {
     link_.station_ = nullptr;
-    link_.setTimer(UINT64_MAX);
+    link_.setTimer(roo_time::Uptime::Max());
   }
 }
 
@@ -63,7 +63,7 @@ bool Station::initialize() {
   if (link_.station_ != nullptr) {
     if (link_.station_ != this) return false;
     link_.station_ = nullptr;
-    link_.setTimer(UINT64_MAX);
+    link_.setTimer(roo_time::Uptime::Max());
     cancel();
   }
   if (!storageReady() || link_.first() < 1 || link_.count() == 0 ||
@@ -88,8 +88,9 @@ bool Station::sendEndpoint(Endpoint& endpoint, const Packet& packet) {
   return false;
 }
 
-void Station::receive(uint64_t now, roo_time::WallTime utc, const Address& from,
-                      const Address& dest, uint8_t channel, const Packet& p) {
+void Station::receive(roo_time::Uptime now, roo_time::WallTime utc,
+                      const Address& from, const Address& dest, uint8_t channel,
+                      const Packet& p) {
   if (!storageReady() || !legal(channel)) return;
   Commission m;
   if (Decode(p, m)) {

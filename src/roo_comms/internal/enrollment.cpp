@@ -40,13 +40,13 @@ void Enrollment::cancel() {
   previous_.size = 0;
 }
 
-bool Enrollment::start(bool hub, uint64_t now, uint64_t end,
+bool Enrollment::start(bool hub, roo_time::Uptime now, roo_time::Uptime end,
                        const Address& addr, uint8_t channel, const Packet& wire,
                        const Pin& pin) {
   cancel();
   Commission d;
-  if (now >= end || end - now > 120000 || channel < 1 || channel > 14 ||
-      !Decode(wire, d) || d.step != Step::Discover ||
+  if (now >= end || end - now > roo_time::Minutes(2) || channel < 1 ||
+      channel > 14 || !Decode(wire, d) || d.step != Step::Discover ||
       d.fields[0] != pin.length) {
     return false;
   }
@@ -68,9 +68,10 @@ bool Enrollment::start(bool hub, uint64_t now, uint64_t end,
   return true;
 }
 
-bool Enrollment::select(uint64_t now, uint64_t end, const Address& device,
-                        const Address& hub, const Bytes<8>& network,
-                        uint8_t channel, const Packet& d, const Pin& pin) {
+bool Enrollment::select(roo_time::Uptime now, roo_time::Uptime end,
+                        const Address& device, const Address& hub,
+                        const Bytes<8>& network, uint8_t channel,
+                        const Packet& d, const Pin& pin) {
   if (!start(false, now, end, hub, channel, d, pin)) return false;
   if (device != device_) {
     cancel();
@@ -82,9 +83,9 @@ bool Enrollment::select(uint64_t now, uint64_t end, const Address& device,
   return true;
 }
 
-bool Enrollment::approve(uint64_t now, uint64_t end, const Address& hub,
-                         uint8_t channel, const Packet& d, const Pin& pin,
-                         const Credentials& proposed) {
+bool Enrollment::approve(roo_time::Uptime now, roo_time::Uptime end,
+                         const Address& hub, uint8_t channel, const Packet& d,
+                         const Pin& pin, const Credentials& proposed) {
   if (!start(true, now, end, hub, channel, d, pin)) return false;
   if (!detail::Random(hub_nonce_.data(), 16)) {
     cancel();
@@ -109,24 +110,24 @@ bool Enrollment::approve(uint64_t now, uint64_t end, const Address& hub,
   return true;
 }
 
-uint64_t Enrollment::nextPoll() const {
-  return active_ ? std::min(deadline_, next_send_) : UINT64_MAX;
+roo_time::Uptime Enrollment::nextPoll() const {
+  return active_ ? std::min(deadline_, next_send_) : roo_time::Uptime::Max();
 }
 
-bool Enrollment::poll(uint64_t now, Packet& wire) {
+bool Enrollment::poll(roo_time::Uptime now, Packet& wire) {
   if (!active_) return false;
   if (now >= deadline_) {
     cancel();
     return false;
   }
   if (now < next_send_) return false;
-  next_send_ = now + 1000;
+  next_send_ = now + roo_time::Seconds(1);
   wire = outgoing_;
   return true;
 }
 
-bool Enrollment::advance(uint64_t now, const Commission& m) {
-  deadline_ = std::min(window_end_, now + 10000);
+bool Enrollment::advance(roo_time::Uptime now, const Commission& m) {
+  deadline_ = std::min(window_end_, now + roo_time::Seconds(10));
   next_send_ = now;
   return Encode(m, outgoing_);
 }
@@ -172,7 +173,7 @@ bool Enrollment::makeEnrollment(Packet& wire) {
 }
 
 // Only answer invitations that match the selected hub and channel.
-bool Enrollment::acceptInvite(uint64_t now, const Commission& m,
+bool Enrollment::acceptInvite(roo_time::Uptime now, const Commission& m,
                               const Packet& wire, Commission& next) {
   if (!std::equal(hub_.begin(), hub_.end(), m.fields.begin() + 16) ||
       !std::equal(credentials_.network.id.begin(),
@@ -225,14 +226,15 @@ bool Enrollment::finishApproval(const Commission& m, const Packet& wire,
   return ok;
 }
 
-bool Enrollment::receive(uint64_t now, const Address& from, const Packet& wire,
-                         EnrollmentStore& store, Packet& reply) {
+bool Enrollment::receive(roo_time::Uptime now, const Address& from,
+                         const Packet& wire, EnrollmentStore& store,
+                         Packet& reply) {
   return hub_role_ ? receiveFor<true>(now, from, wire, store, reply)
                    : receiveFor<false>(now, from, wire, store, reply);
 }
 
 template <bool Hub>
-bool Enrollment::receiveFor(uint64_t now, const Address& from,
+bool Enrollment::receiveFor(roo_time::Uptime now, const Address& from,
                             const Packet& wire, EnrollmentStore& store,
                             Packet& reply) {
   reply.size = 0;
@@ -293,11 +295,13 @@ bool Enrollment::receiveFor(uint64_t now, const Address& from,
   return poll(now, reply);
 }
 
-template bool Enrollment::receiveFor<false>(uint64_t now, const Address& from,
+template bool Enrollment::receiveFor<false>(roo_time::Uptime now,
+                                            const Address& from,
                                             const Packet& wire,
                                             EnrollmentStore& store,
                                             Packet& reply);
-template bool Enrollment::receiveFor<true>(uint64_t now, const Address& from,
+template bool Enrollment::receiveFor<true>(roo_time::Uptime now,
+                                           const Address& from,
                                            const Packet& wire,
                                            EnrollmentStore& store,
                                            Packet& reply);

@@ -32,7 +32,7 @@ WitnessedBlobs blobs(primary, alternate, heads);
 PairingStore store(blobs);
 unsigned sent = 0;
 bool waiting = false;
-uint64_t started = 0;
+roo_time::Uptime started;
 void Measure();
 roo_scheduler::RepetitiveTask measurements(scheduler, roo_time::Seconds(1),
                                            Measure);
@@ -48,8 +48,9 @@ class Events : public DeviceEvents {
     } else if (status == RadioStatus::PairingLost) {
       outcome = "pairing_lost";
     }
-    Serial.printf("%u,%s,%lu\n", sent, outcome,
-                  static_cast<unsigned long>(radio_link.now() - started));
+    Serial.printf(
+        "%u,%s,%lu\n", sent, outcome,
+        static_cast<unsigned long>((radio_link.now() - started).inMillis()));
     waiting = false;
     if (sent == 1000 || status == RadioStatus::PairingLost) measurements.stop();
   }
@@ -74,7 +75,8 @@ void Measure() {
   sample->set_bmp280_pressure_pa(100000);
   ++sent;
   started = radio_link.now();
-  const bool queued = device.publishState(msg, Check::Now, ROO_CHECK_BUDGET_MS);
+  const bool queued = device.publishState(
+      msg, Check::Now, roo_time::Millis(ROO_CHECK_BUDGET_MS));
   waiting = queued && device.endpoint()->status() == RadioStatus::Pending;
   if (!waiting) {
     Serial.printf("%u,local_error,0\n", sent);

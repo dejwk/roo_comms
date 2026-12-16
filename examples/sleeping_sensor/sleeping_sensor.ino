@@ -34,7 +34,7 @@ SleepState sleep_state{};
 roo_prefs::Collection settings("radio-settings");
 roo_prefs::RetainedPref<uint32_t> checks(settings, "check_ms",
                                          sleep_state.check,
-                                         kDefaultCheckIntervalMs);
+                                         kDefaultCheckInterval.inMillis());
 roo_prefs::RetainedPref<uint32_t> period(settings, "sample_ms",
                                          sleep_state.period, 5000);
 
@@ -78,7 +78,7 @@ void OnState(DeviceState state) {
       [](ReportResult result) {
         if (result != ReportResult::Interrupted) Sleep();
       },
-      Check::IfDue, ROO_CHECK_BUDGET_MS);
+      Check::IfDue, roo_time::Millis(ROO_CHECK_BUDGET_MS));
 }
 
 }  // namespace
@@ -92,7 +92,7 @@ void setup() {
   if (esp_reset_reason() != ESP_RST_DEEPSLEEP) sleep_state.due_us = WallUs();
   descriptor.mutable_sensor()->set_temperature_probe_count(1);
   DeviceOptions options;
-  options.check_interval_ms = checks.get();
+  options.check_interval = roo_time::Millis(checks.get());
   device.begin(descriptor, OnState, options);
 }
 

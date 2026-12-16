@@ -1,6 +1,7 @@
 #pragma once
 
 #include "roo_comms/internal/spake.h"
+#include "roo_time.h"
 
 namespace roo_comms {
 namespace radio {
@@ -25,7 +26,7 @@ class EnrollmentStore {
 };
 
 /// One direct, explicitly selected enrollment. Drive from one scheduler task
-/// using monotonic milliseconds.
+/// using the same monotonic clock.
 class Enrollment {
  public:
   ~Enrollment() { cancel(); }
@@ -41,26 +42,27 @@ class Enrollment {
   void cancel();
 
   /// Starts the selected device's unicast discovery and human approval wait.
-  bool select(uint64_t now, uint64_t window_end, const Address& device,
-              const Address& hub, const Bytes<8>& network, uint8_t channel,
-              const Packet& discovery, const Pin& pin);
+  bool select(roo_time::Uptime now, roo_time::Uptime window_end,
+              const Address& device, const Address& hub,
+              const Bytes<8>& network, uint8_t channel, const Packet& discovery,
+              const Pin& pin);
 
   /// Starts an explicitly approved hub exchange. The caller has checked source
   /// MAC, descriptor, role and replacement consent.
-  bool approve(uint64_t now, uint64_t window_end, const Address& hub,
-               uint8_t channel, const Packet& discovery, const Pin& pin,
-               const Credentials& proposed);
+  bool approve(roo_time::Uptime now, roo_time::Uptime window_end,
+               const Address& hub, uint8_t channel, const Packet& discovery,
+               const Pin& pin, const Credentials& proposed);
 
   /// Emits the current outbound packet immediately and at one-second intervals
   /// while waiting.
-  bool poll(uint64_t now, Packet& wire);
+  bool poll(roo_time::Uptime now, Packet& wire);
 
-  /// Earliest monotonic millisecond requiring poll(), or UINT64_MAX when idle.
-  uint64_t nextPoll() const;
+  /// Next poll() deadline, or roo_time::Uptime::Max() when idle.
+  roo_time::Uptime nextPoll() const;
 
   /// Processes unicast from the selected peer, returning a reply if ready.
   /// Commit must outlive the call.
-  bool receive(uint64_t now, const Address& from, const Packet& wire,
+  bool receive(roo_time::Uptime now, const Address& from, const Packet& wire,
                EnrollmentStore& store, Packet& reply);
 
  private:
@@ -69,15 +71,16 @@ class Enrollment {
 
   // Typed stations instantiate only their own side of the protocol.
   template <bool Hub>
-  bool receiveFor(uint64_t now, const Address& from, const Packet& wire,
+  bool receiveFor(roo_time::Uptime now, const Address& from, const Packet& wire,
                   EnrollmentStore& store, Packet& reply);
 
-  bool start(bool hub, uint64_t now, uint64_t end, const Address& addr,
-             uint8_t channel, const Packet& discover, const Pin& pin);
-  bool advance(uint64_t now, const Commission& message);
+  bool start(bool hub, roo_time::Uptime now, roo_time::Uptime end,
+             const Address& addr, uint8_t channel, const Packet& discover,
+             const Pin& pin);
+  bool advance(roo_time::Uptime now, const Commission& message);
   bool exchangeKeys(const Packet& request);
-  bool acceptInvite(uint64_t now, const Commission& m, const Packet& wire,
-                    Commission& next);
+  bool acceptInvite(roo_time::Uptime now, const Commission& m,
+                    const Packet& wire, Commission& next);
 
   void acceptEnrollment(const Commission& m, const Packet& wire,
                         EnrollmentStore& store);
@@ -91,9 +94,9 @@ class Enrollment {
   uint8_t channel_ = 0;
   bool hub_role_ = false;
   bool active_ = false;
-  uint64_t window_end_ = 0;
-  uint64_t deadline_ = 0;
-  uint64_t next_send_ = 0;
+  roo_time::Uptime window_end_;
+  roo_time::Uptime deadline_;
+  roo_time::Uptime next_send_;
   Step expected_ = Step::Ready;
   Bytes<16> nonce_{};
   Bytes<16> hub_nonce_{};

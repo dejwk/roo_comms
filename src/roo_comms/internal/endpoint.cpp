@@ -12,7 +12,6 @@ namespace {
 
 constexpr uint32_t kRenew = 0xc0000000;
 constexpr uint32_t kReserve = 0xffff0000;
-constexpr uint64_t kDay = 86400000;
 
 uint32_t WireId(const Packet& p) {
   uint32_t id = 0;
@@ -41,26 +40,30 @@ uint32_t OutputBits(const State& state) {
   return state.smart_plug().on() ? 1u : 0u;
 }
 
-uint64_t RetryAt(uint64_t start, uint8_t attempts) {
-  if (attempts == 1) return start + 160;
-  if (attempts == 2) return start + 340;
-  return UINT64_MAX;
+roo_time::Uptime RetryAt(roo_time::Uptime start, uint8_t attempts) {
+  if (attempts == 1) return detail::Deadline(start, roo_time::Millis(160));
+  if (attempts == 2) return detail::Deadline(start, roo_time::Millis(340));
+  return roo_time::Uptime::Max();
 }
 
 }  // namespace
 
 Endpoint::Endpoint(bool hub, const Credentials& c, const Descriptor& d,
                    const Journal& j, JournalStore& store, Delivery& sink,
-                   uint32_t interval, uint32_t days, uint64_t installed_at)
+                   roo_time::Duration check_interval,
+                   roo_time::Duration rotation_interval,
+                   roo_time::Uptime installed_at)
     : Endpoint(
           hub, c,
           Profile{d, static_cast<uint32_t>(d.role_case()),
                   static_cast<uint8_t>(OutputCount(d) != 0 ? kActuator : 0)},
-          j, store, sink, interval, days, installed_at) {}
+          j, store, sink, check_interval, rotation_interval, installed_at) {}
 
 Endpoint::Endpoint(bool hub, const Credentials& c, const Profile& p,
                    const Journal& j, JournalStore& store, Delivery& sink,
-                   uint32_t interval, uint32_t days, uint64_t installed_at)
+                   roo_time::Duration check_interval,
+                   roo_time::Duration rotation_interval,
+                   roo_time::Uptime installed_at)
     : hub_(hub),
       credentials_(c),
       cipher_(credentials_.network, credentials_.member),
@@ -70,8 +73,8 @@ Endpoint::Endpoint(bool hub, const Credentials& c, const Profile& p,
       sink_(sink),
       cursor_(j.reserved),
       installed_at_(installed_at),
-      rotation_ms_(days * kDay),
-      check_interval_ms_(interval) {
+      rotation_interval_(rotation_interval),
+      check_interval_(check_interval) {
   if (j.initialized != 0) {
     credentials_.member.root = j.root;
   } else {
@@ -116,10 +119,11 @@ bool Endpoint::persist(const Journal& state) {
     for (auto& h : history_) h = {};
     attempts_ = 0;
     can_resume_ = false;
-    maintenance_at_ = 0;
+    maintenance_at_ = roo_time::Uptime::Start();
     status_ = RadioStatus::Idle;
-    publish_outputs_at_ =
-        !hub_ && (profile_.flags & kActuator) != 0 ? 0 : UINT64_MAX;
+    publish_outputs_at_ = !hub_ && (profile_.flags & kActuator) != 0
+                              ? roo_time::Uptime::Start()
+                              : roo_time::Uptime::Max();
   }
   journal_ = state;
   return true;
@@ -175,23 +179,29 @@ bool Endpoint::next(uint32_t& number, bool maintenance) {
   return true;
 }
 
-uint64_t Endpoint::scheduledCheck() const {
+roo_time::Uptime Endpoint::scheduledCheck() const {
   if (hub_ || failed_ || journal_.lost != 0 || cursor_ == UINT32_MAX ||
       status_ == RadioStatus::Pending) {
-    return UINT64_MAX;
+    return roo_time::Uptime::Max();
   }
-  const uint64_t due = check_interval_ms_ == 0 ? UINT64_MAX : next_check_;
+  const roo_time::Uptime due = check_interval_ == roo_time::Duration()
+                                   ? roo_time::Uptime::Max()
+                                   : next_check_;
   return maintenance() ? std::min(due, maintenance_at_) : due;
 }
 
-bool Endpoint::checkDue(uint64_t now) const {
-  const uint64_t due = scheduledCheck();
-  return due != UINT64_MAX && now >= due;
+bool Endpoint::checkDue(roo_time::Uptime now) const {
+  const roo_time::Uptime due = scheduledCheck();
+  return due != roo_time::Uptime::Max() && now >= due;
 }
 
-bool Endpoint::publishState(uint64_t now, const State& message, Check mode,
-                            Packet& out, uint16_t budget) {
-  if (hub_ || failed_ || journal_.lost != 0) return false;
+bool Endpoint::publishState(roo_time::Uptime now, const State& message,
+                            Check mode, Packet& out,
+                            roo_time::Duration budget) {
+  if (!detail::ValidBudget(now, budget) || hub_ || failed_ ||
+      journal_.lost != 0) {
+    return false;
+  }
   expire(now);
   uint32_t selected = static_cast<uint32_t>(message.contents_case());
   if (selected != 0 && selected != profile_.role) return false;
@@ -234,12 +244,12 @@ bool Endpoint::publishState(uint64_t now, const State& message, Check mode,
   sequence_ = id;
   pending_ = Kind::State;
   attempts_ = 0;
-  budget_ms_ = budget;
+  budget_ = budget;
   return remember(now, out);
 }
 
-bool Endpoint::setLocalOutputs(uint64_t now, uint32_t outputs, Check mode,
-                               Packet& out) {
+bool Endpoint::setLocalOutputs(roo_time::Uptime now, uint32_t outputs,
+                               Check mode, Packet& out) {
   if (hub_ || failed_ || journal_.lost != 0 || !profile_.supported() ||
       (profile_.flags & kActuator) == 0 ||
       OutputCount(profile_.descriptor) == 0 ||
@@ -257,7 +267,7 @@ bool Endpoint::setLocalOutputs(uint64_t now, uint32_t outputs, Check mode,
   return publishState(now, {}, mode, out);
 }
 
-bool Endpoint::remember(uint64_t now, const Packet& p) {
+bool Endpoint::remember(roo_time::Uptime now, const Packet& p) {
   Attempt& a = attempts_sent_[attempts_];
   if (!Fingerprint(credentials_.network, p, a.digest)) {
     status_ = RadioStatus::LocalError;
@@ -267,12 +277,12 @@ bool Endpoint::remember(uint64_t now, const Packet& p) {
   a.sent = now;
   if (attempts_ == 0) {
     start_ = now;
-    next_check_ = now + check_interval_ms_;
+    next_check_ = detail::Deadline(now, check_interval_);
     if (maintenance()) {
       maintenance_at_ =
-          now + (check_interval_ms_ == 0
-                     ? kDefaultCheckIntervalMs
-                     : std::min(check_interval_ms_, kDefaultCheckIntervalMs));
+          now + (check_interval_ == roo_time::Duration()
+                     ? kDefaultCheckInterval
+                     : std::min(check_interval_, kDefaultCheckInterval));
     }
     status_ = RadioStatus::Pending;
     signature_checks_ = 0;
@@ -281,7 +291,7 @@ bool Endpoint::remember(uint64_t now, const Packet& p) {
   return true;
 }
 
-bool Endpoint::check(uint64_t now, Packet& out) {
+bool Endpoint::check(roo_time::Uptime now, Packet& out) {
   Header h{Kind::MembershipProbe,
            0,
            attempts_,
@@ -296,16 +306,18 @@ bool Endpoint::check(uint64_t now, Packet& out) {
   return remember(now, out);
 }
 
-bool Endpoint::probe(uint64_t now, Packet& out, uint16_t budget) {
+bool Endpoint::probe(roo_time::Uptime now, Packet& out,
+                     roo_time::Duration budget) {
+  if (!detail::ValidBudget(now, budget)) return false;
   expire(now);
   if (hub_ || status_ == RadioStatus::Pending || !next(sequence_, true)) {
     return false;
   }
   pending_ = Kind::MembershipProbe;
   attempts_ = 0;
-  budget_ms_ = budget;
+  budget_ = budget;
   // A local encoding failure must not immediately rearm a periodic probe.
-  next_check_ = now + check_interval_ms_;
+  next_check_ = detail::Deadline(now, check_interval_);
   return check(now, out);
 }
 
@@ -328,9 +340,9 @@ void Endpoint::finishAll(Outcome outcome) {
   }
 }
 
-void Endpoint::expire(uint64_t now) {
+void Endpoint::expire(roo_time::Uptime now) {
   if (!hub_) {
-    if (status_ == RadioStatus::Pending && now - start_ >= budget_ms_) {
+    if (status_ == RadioStatus::Pending && now - start_ >= budget_) {
       status_ = RadioStatus::Unconfirmed;
     }
     return;
@@ -344,9 +356,9 @@ void Endpoint::expire(uint64_t now) {
   }
 }
 
-uint32_t Endpoint::command(uint64_t now, const Command& cmd, Packet& out,
-                           uint16_t budget) {
-  if (capacity_ == 0 || budget == 0) return 0;
+uint32_t Endpoint::command(roo_time::Uptime now, const Command& cmd,
+                           Packet& out, roo_time::Duration budget) {
+  if (capacity_ == 0 || !detail::ValidBudget(now, budget)) return 0;
   expire(now);
   Body body;
   size_t size;
@@ -369,7 +381,7 @@ uint32_t Endpoint::command(uint64_t now, const Command& cmd, Packet& out,
     if (g.id == 0) slot = &g;
   }
   if (slot == nullptr) return 0;
-  *slot = {now, id, budget, mask, desired, 1, WireId(out)};
+  *slot = {now, budget, id, desired, WireId(out), mask, 1};
   status_ = RadioStatus::Pending;
   return id;
 }
@@ -409,9 +421,9 @@ void Endpoint::resolve(const Snapshot& sample) {
   }
 }
 
-uint64_t Endpoint::nextPoll() const {
-  if (failed_ || journal_.lost != 0) return UINT64_MAX;
-  uint64_t due = UINT64_MAX;
+roo_time::Uptime Endpoint::nextPoll() const {
+  if (failed_ || journal_.lost != 0) return roo_time::Uptime::Max();
+  roo_time::Uptime due = roo_time::Uptime::Max();
   for (size_t i = 0; i < capacity_; ++i) {
     const auto& g = goals_[i];
     if (g.id == 0) continue;
@@ -422,7 +434,7 @@ uint64_t Endpoint::nextPoll() const {
 
   // Scheduled report checks are driven by publishState(), not poll().
   if (status_ == RadioStatus::Pending) {
-    due = start_ + budget_ms_;
+    due = start_ + budget_;
     if (pending_ == Kind::MembershipProbe) {
       due = std::min(due, RetryAt(start_, attempts_));
     }
@@ -433,12 +445,12 @@ uint64_t Endpoint::nextPoll() const {
   return due;
 }
 
-bool Endpoint::poll(uint64_t now, Packet& out) {
+bool Endpoint::poll(roo_time::Uptime now, Packet& out) {
   return hub_ ? pollFor<true>(now, out) : pollFor<false>(now, out);
 }
 
 template <bool Hub>
-bool Endpoint::pollFor(uint64_t now, Packet& out) {
+bool Endpoint::pollFor(roo_time::Uptime now, Packet& out) {
   expire(now);
   if (failed_ || journal_.lost != 0) return false;
   if (Hub) {
@@ -454,33 +466,37 @@ bool Endpoint::pollFor(uint64_t now, Packet& out) {
   if (maintenance() && status_ != RadioStatus::Pending &&
       now >= maintenance_at_) {
     if (probe(now, out)) return true;
-    maintenance_at_ = now + 1000;
+    maintenance_at_ = now + roo_time::Seconds(1);
     return false;
   }
   if (now >= publish_outputs_at_) {
     if (publishState(now, {}, Check::None, out)) {
-      publish_outputs_at_ = UINT64_MAX;
+      publish_outputs_at_ = roo_time::Uptime::Max();
       return true;
     }
-    publish_outputs_at_ = now + 1000;
+    publish_outputs_at_ = now + roo_time::Seconds(1);
   }
   return !Hub && status_ == RadioStatus::Pending &&
          pending_ == Kind::MembershipProbe &&
          now >= RetryAt(start_, attempts_) && check(now, out);
 }
 
-template bool Endpoint::pollFor<false>(uint64_t now, Packet& out);
-template bool Endpoint::pollFor<true>(uint64_t now, Packet& out);
+template bool Endpoint::pollFor<false>(roo_time::Uptime now, Packet& out);
+template bool Endpoint::pollFor<true>(roo_time::Uptime now, Packet& out);
 
-SleepSchedule Endpoint::sleepSchedule(uint64_t now) const {
-  uint64_t left = now >= next_check_ ? 0 : next_check_ - now;
-
+SleepSchedule Endpoint::sleepSchedule(roo_time::Uptime now) const {
+  if (!detail::ValidCheckInterval(check_interval_)) return {};
+  // Round up at the RTC boundary so a check never fires early.
+  const auto remaining = [now](roo_time::Uptime due) {
+    return due > now ? due - now : roo_time::Duration();
+  };
   SleepSchedule state{
       credentials_.member.id,
       generation(),
-      static_cast<uint32_t>(maintenance_at_ > now ? maintenance_at_ - now : 0),
-      static_cast<uint32_t>(std::min<uint64_t>(left, check_interval_ms_)),
-      check_interval_ms_,
+      static_cast<uint32_t>(remaining(maintenance_at_).inMillisRoundedUp()),
+      static_cast<uint32_t>(std::min(remaining(next_check_), check_interval_)
+                                .inMillisRoundedUp()),
+      static_cast<uint32_t>(check_interval_.inMillisRoundedUp()),
       cursor_,
       journal_.reserved};
   if (hub_ || failed_ || journal_.lost != 0 ||
@@ -491,7 +507,7 @@ SleepSchedule Endpoint::sleepSchedule(uint64_t now) const {
   return state;
 }
 
-void Endpoint::resumeChecks(uint64_t now, uint64_t asleep_ms,
+void Endpoint::resumeChecks(roo_time::Uptime now, roo_time::Duration asleep,
                             SleepSchedule& retained) {
   SleepSchedule kept = retained;
   retained = {};
@@ -499,10 +515,10 @@ void Endpoint::resumeChecks(uint64_t now, uint64_t asleep_ms,
   Bytes<32> checksum;
   if (!can_resume_) return;
   can_resume_ = false;
-  if (hub_ || status_ != RadioStatus::Idle ||
+  if (asleep < roo_time::Duration() || hub_ || status_ != RadioStatus::Idle ||
       kept.pairing != credentials_.member.id ||
       kept.generation != generation() ||
-      kept.maintenance_ms > kDefaultCheckIntervalMs ||
+      roo_time::Millis(kept.maintenance_ms) > kDefaultCheckInterval ||
       kept.remaining_ms > kept.interval_ms ||
       kept.reserved != journal_.reserved || kept.cursor > kept.reserved ||
       kept.reserved - kept.cursor >= (kept.reserved >= kReserve ? 4u : 256u) ||
@@ -513,13 +529,11 @@ void Endpoint::resumeChecks(uint64_t now, uint64_t asleep_ms,
   }
   cursor_ = kept.cursor;
   maintenance_at_ =
-      now +
-      (kept.maintenance_ms > asleep_ms ? kept.maintenance_ms - asleep_ms : 0);
+      detail::Deadline(now, roo_time::Millis(kept.maintenance_ms) - asleep);
   // A new cadence starts on the next report without wasting the reservation.
-  if (kept.interval_ms != check_interval_ms_) return;
+  if (kept.interval_ms != check_interval_.inMillisRoundedUp()) return;
   next_check_ =
-      now +
-      (asleep_ms >= kept.remaining_ms ? 0 : kept.remaining_ms - asleep_ms);
+      detail::Deadline(now, roo_time::Millis(kept.remaining_ms) - asleep);
 }
 
 void Endpoint::sendFailed(const Packet& p) {
@@ -545,8 +559,8 @@ void Endpoint::sendFailed(const Packet& p) {
   }
 }
 
-bool Endpoint::complete(uint64_t now, const Packet& p, Header h) {
-  if (hub_ || status_ != RadioStatus::Pending || now - start_ >= budget_ms_ ||
+bool Endpoint::complete(roo_time::Uptime now, const Packet& p, Header h) {
+  if (hub_ || status_ != RadioStatus::Pending || now - start_ >= budget_ ||
       h.attempt >= attempts_) {
     return false;
   }
@@ -585,20 +599,20 @@ bool Endpoint::complete(uint64_t now, const Packet& p, Header h) {
   recognized_at_ = now;
   status_ = RadioStatus::Recognized;
   if (utc.isSet()) {
-    sink_.hubTime(utc, roo_time::Uptime::Start() + roo_time::Millis(now),
-                  roo_time::Millis(now - a.sent));
+    sink_.hubTime(utc, now, now - a.sent);
   }
   return false;
 }
 
-bool Endpoint::duplicate(const Header& h, uint64_t now) {
+bool Endpoint::duplicate(const Header& h, roo_time::Uptime now) {
   ReplyHistory& history = history_[static_cast<unsigned>(h.kind) - 1];
   if (history.sequence != h.sequence) {
     history = {};
     history.sequence = h.sequence;
   }
   uint8_t bit = 1 << h.attempt;
-  if ((history.sent & bit) != 0 && now - history.last[h.attempt] < 2000) {
+  if ((history.sent & bit) != 0 &&
+      now - history.last[h.attempt] < roo_time::Seconds(2)) {
     return true;
   }
   history.sent |= bit;
@@ -606,8 +620,8 @@ bool Endpoint::duplicate(const Header& h, uint64_t now) {
   return false;
 }
 
-bool Endpoint::acceptCommand(uint64_t now, const Header& h, const Body& body,
-                             size_t size, Packet& reply) {
+bool Endpoint::acceptCommand(roo_time::Uptime now, const Header& h,
+                             const Body& body, size_t size, Packet& reply) {
   Command cmd;
   if (h.sequence >= kReserve || cursor_ >= kReserve - 1) return false;
   if (h.sequence < journal_.ack_id ||
@@ -673,8 +687,8 @@ bool Endpoint::acceptSnapshot(const Header& h, const Body& body, size_t size,
   return true;
 }
 
-bool Endpoint::acceptReport(uint64_t now, const Header& h, const Body& body,
-                            const Packet& p, Packet& reply,
+bool Endpoint::acceptReport(roo_time::Uptime now, const Header& h,
+                            const Body& body, const Packet& p, Packet& reply,
                             roo_time::WallTime utc, Journal& state) {
   bool promoting = state.generation != generation();
   if (promoting) state.installed_utc = detail::EncodeUtc(utc);
@@ -702,14 +716,15 @@ bool Endpoint::acceptReport(uint64_t now, const Header& h, const Body& body,
   return recognize(now, utc, h, p, reply);
 }
 
-bool Endpoint::recognize(uint64_t now, roo_time::WallTime utc, const Header& h,
-                         const Packet& p, Packet& reply) {
+bool Endpoint::recognize(roo_time::Uptime now, roo_time::WallTime utc,
+                         const Header& h, const Packet& p, Packet& reply) {
   if (duplicate(h, now) || cursor_ == UINT32_MAX) return false;
   Journal state = journal_;
   bool save = false;
   const uint64_t utc_ms = detail::EncodeUtc(utc);
   roo_time::WallTime installed = detail::DecodeUtc(state.installed_utc);
-  if (!installed.isSet() && utc_ms != 0 && rotation_ms_ != 0) {
+  if (!installed.isSet() && utc_ms != 0 &&
+      rotation_interval_ > roo_time::Duration()) {
     state.installed_utc = utc_ms;
     installed = utc;
     save = true;
@@ -717,8 +732,9 @@ bool Endpoint::recognize(uint64_t now, roo_time::WallTime utc, const Header& h,
   const roo_time::Duration age =
       installed.isSet() && utc.isSet() && utc >= installed
           ? utc - installed
-          : roo_time::Millis(now - installed_at_);
-  const bool due = rotation_ms_ != 0 && age >= roo_time::Millis(rotation_ms_);
+          : now - installed_at_;
+  const bool due =
+      rotation_interval_ > roo_time::Duration() && age >= rotation_interval_;
   if (state.staged == 0 &&
       (due || h.sequence >= kRenew || cursor_ >= kRenew - 1)) {
     if (!detail::Random(state.secret.data(), 32)) return false;
@@ -754,14 +770,14 @@ bool Endpoint::recognize(uint64_t now, roo_time::WallTime utc, const Header& h,
   return sealed;
 }
 
-bool Endpoint::receive(uint64_t now, const Packet& p, Packet& reply,
+bool Endpoint::receive(roo_time::Uptime now, const Packet& p, Packet& reply,
                        roo_time::WallTime utc) {
   return hub_ ? receiveFor<true>(now, p, reply, utc)
               : receiveFor<false>(now, p, reply, utc);
 }
 
 template <bool Hub>
-bool Endpoint::receiveFor(uint64_t now, const Packet& p, Packet& reply,
+bool Endpoint::receiveFor(roo_time::Uptime now, const Packet& p, Packet& reply,
                           roo_time::WallTime utc) {
   reply.size = 0;
   expire(now);
@@ -792,13 +808,13 @@ bool Endpoint::receiveFor(uint64_t now, const Packet& p, Packet& reply,
              : acceptCommand(now, h, body, p.size - 40, reply);
 }
 
-template bool Endpoint::receiveFor<false>(uint64_t now, const Packet& p,
+template bool Endpoint::receiveFor<false>(roo_time::Uptime now, const Packet& p,
                                           Packet& reply,
                                           roo_time::WallTime utc);
-template bool Endpoint::receiveFor<true>(uint64_t now, const Packet& p,
+template bool Endpoint::receiveFor<true>(roo_time::Uptime now, const Packet& p,
                                          Packet& reply, roo_time::WallTime utc);
 
-bool AbsenceResponder::answer(uint64_t now, const Network& n,
+bool AbsenceResponder::answer(roo_time::Uptime now, const Network& n,
                               const Bytes<32>& seed, const Packet& req,
                               Packet& reply) {
   Header h;
@@ -810,12 +826,12 @@ bool AbsenceResponder::answer(uint64_t now, const Network& n,
   Recent* slot = nullptr;
   unsigned count = 0;
   for (auto& r : recent_) {
-    if (!r.used || now - r.time >= 2000) {
+    if (!r.used || now - r.time >= roo_time::Seconds(2)) {
       slot = &r;
       continue;
     }
     if (r.digest == d) return false;
-    if (now - r.time < 1000) ++count;
+    if (now - r.time < roo_time::Seconds(1)) ++count;
   }
   if (slot == nullptr || count >= 4 || !SignAbsence(n, seed, req, reply)) {
     return false;

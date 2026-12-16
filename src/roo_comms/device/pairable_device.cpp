@@ -1,26 +1,14 @@
 #include "roo_comms/device/pairable_device.h"
 
 #include <Arduino.h>
-#include <sys/time.h>
 
 #include <algorithm>
 #include <utility>
 
+#include "roo_comms/internal/protocol_time.h"
 #include "roo_comms/radio/sleep.h"
 
 namespace roo_comms {
-namespace {
-
-uint64_t NowMs() { return roo_time::Uptime::Now().inMillis(); }
-
-// This clock continues across deep sleep.
-int64_t WallUs() {
-  timeval t{};
-  gettimeofday(&t, nullptr);
-  return int64_t(t.tv_sec) * 1000000 + t.tv_usec;
-}
-
-}  // namespace
 
 PairableDevice::PairableDevice(roo_scheduler::SchedulingService& scheduler,
                                int button_gpio, Memory& memory,
@@ -150,7 +138,7 @@ void PairableDevice::transmitDrained() {
 
 void PairableDevice::unpaired() {
   memory_.schedule = {};
-  paired_until_ = 0;
+  paired_until_ = roo_time::Uptime::Max();
   if (options_.events != nullptr) options_.events->unpaired();
   wake();
 }
@@ -159,7 +147,8 @@ void PairableDevice::enrolled(const Address& device) {
   if (options_.events != nullptr) options_.events->enrolled(device);
   if (signaler_ == nullptr) return;
   signaler_->signalPaired();
-  paired_until_ = NowMs() + signaler_->pairedDuration().inMillis();
+  paired_until_ = radio::detail::Deadline(roo_time::Uptime::Now(),
+                                          signaler_->pairedDuration());
 }
 
 bool PairableDevice::startRadio() {
@@ -167,12 +156,15 @@ bool PairableDevice::startRadio() {
   if (!link_.begin(options_.mode)) return false;
   auto station = std::make_unique<radio::TerminalStation>(
       store_, link_, static_cast<DeviceEvents&>(*this),
-      radio::TerminalOptions{options_.check_interval_ms, options_.always_on});
+      radio::TerminalOptions{options_.check_interval, options_.always_on});
   if (!station->begin(*descriptor_, flags_)) return false;
-  if (radio::IsTimerWake()) {
-    const int64_t elapsed = WallUs() - memory_.sleep_start_us;
-    if (elapsed >= 0) {
-      station->resumeChecks(elapsed / 1000, memory_.schedule);
+  if (radio::IsTimerWake() && memory_.sleep_start_us >= 0) {
+    // Only the system clock spans deep sleep. It need not be synchronized.
+    const auto now = roo_time::SystemClock().now();
+    const auto start = roo_time::WallTime::SinceEpoch(
+        roo_time::Micros(memory_.sleep_start_us));
+    if (now.isSet() && now >= start) {
+      station->resumeChecks(now - start, memory_.schedule);
     }
   }
   memory_.schedule = {};
@@ -182,7 +174,8 @@ bool PairableDevice::startRadio() {
 
 // Keep Wi-Fi off while waiting for a hold, initial pairing or a fresh sample.
 void PairableDevice::serviceBeforeRadio() {
-  if ((flags_ & kActuator) != 0 && options_.events == nullptr) {
+  if (!radio::detail::ValidCheckInterval(options_.check_interval) ||
+      ((flags_ & kActuator) != 0 && options_.events == nullptr)) {
     transition(DeviceState::Error);
     return;
   }
@@ -190,10 +183,13 @@ void PairableDevice::serviceBeforeRadio() {
   const bool request = pairing_.requested_;
   if (button_wake_) {
     button_wake_ = false;
-    const int64_t remaining = memory_.due_us - WallUs();
-    if (!request && remaining > 0 &&
-        remaining <= memory_.due_us - memory_.sleep_start_us) {
-      if (!sleepFor(roo_time::Micros(remaining))) {
+    const auto now = roo_time::SystemClock().now();
+    const auto due =
+        roo_time::WallTime::SinceEpoch(roo_time::Micros(memory_.due_us));
+    if (!request && memory_.sleep_start_us >= 0 && now.isSet() && due.isSet() &&
+        now.sinceEpoch() >= roo_time::Micros(memory_.sleep_start_us) &&
+        now < due) {
+      if (!sleepFor(due - now)) {
         transition(DeviceState::Error);
       }
       return;
@@ -228,66 +224,71 @@ void PairableDevice::service() {
     if (pairing_.requested_) pairing_.open(*station_, *descriptor_, flags_);
     const bool holding = pairing_.holding();
     const radio::Endpoint* endpoint = station_->endpoint();
-    const uint64_t now = NowMs();
+    const roo_time::Uptime now = roo_time::Uptime::Now();
     if (!store_.ready()) {
       transition(DeviceState::Error);
     } else if (station_->pairing()) {
-      paired_until_ = 0;
+      paired_until_ = roo_time::Uptime::Max();
       transition(DeviceState::Pairing);
     } else if (endpoint == nullptr && station_->hasPairing() &&
                store_.journal().lost == 0) {
       transition(DeviceState::Incompatible);
     } else if (endpoint == nullptr ||
                endpoint->status() == RadioStatus::PairingLost) {
-      paired_until_ = 0;
+      paired_until_ = roo_time::Uptime::Max();
       transition(DeviceState::Unpaired);
-    } else if (now >= paired_until_) {
-      paired_until_ = 0;
+    } else if (paired_until_ == roo_time::Uptime::Max() ||
+               now >= paired_until_) {
+      paired_until_ = roo_time::Uptime::Max();
       if (!holding) transition(DeviceState::Ready);
-      if (done_ != nullptr) serviceReport(NowMs(), holding);
+      if (done_ != nullptr) serviceReport(roo_time::Uptime::Now(), holding);
     }
   }
   armTimer();
 }
 
 void PairableDevice::armTimer() {
-  uint64_t due = paired_until_ != 0 ? paired_until_ : UINT64_MAX;
+  roo_time::Uptime due = paired_until_;
   if (!pairing_.holding()) {
     due = std::min({due, report_deadline_, feedback_until_});
   }
-  if (due == UINT64_MAX || state_ == DeviceState::Error) {
+  if (due == roo_time::Uptime::Max() || state_ == DeviceState::Error) {
     timer_.cancel();
   } else {
-    timer_.scheduleOn(roo_time::Uptime::Start() + roo_time::Millis(due));
+    timer_.scheduleOn(due);
   }
 }
 
 bool PairableDevice::publishState(const State& reading,
                                   std::function<void(ReportResult)> done,
-                                  Check check, uint16_t budget_ms) {
-  if (state_ != DeviceState::Ready || done_ != nullptr || done == nullptr) {
+                                  Check check, roo_time::Duration budget) {
+  constexpr auto kDrainTime = roo_time::Millis(100);
+  if (state_ != DeviceState::Ready || done_ != nullptr || done == nullptr ||
+      budget <= roo_time::Duration()) {
     return false;
   }
   if (!startRadio()) {
     transition(DeviceState::Error);
     return false;
   }
+  const auto now = roo_time::Uptime::Now();
+  const auto deadline = radio::detail::Deadline(now + kDrainTime, budget);
+  if (deadline == roo_time::Uptime::Max()) return false;
   drained_ = false;
   flashed_ = false;
   done_ = std::move(done);
-  const uint64_t now = NowMs();
   const bool pending = station_->endpoint()->status() == RadioStatus::Pending;
   failures_before_ = link_.broadcastFailures();
-  const bool queued = station_->publishState(reading, check, budget_ms);
+  const bool queued = station_->publishState(reading, check, budget);
   result_ = queued ? ReportResult::Sent : ReportResult::Failed;
   awaiting_receipt_ = queued && !pending &&
                       station_->endpoint()->status() == RadioStatus::Pending;
-  report_deadline_ = now + budget_ms + 100;
+  report_deadline_ = deadline;
   wake();
   return true;
 }
 
-bool PairableDevice::reportReady(uint64_t now) {
+bool PairableDevice::reportReady(roo_time::Uptime now) {
   const bool idle = link_.idle();
   const bool failed = link_.broadcastFailures() != failures_before_;
   const bool probing =
@@ -296,7 +297,8 @@ bool PairableDevice::reportReady(uint64_t now) {
     if (drained_ && idle && !failed && signaler_ != nullptr) {
       drained_ = false;
       flashed_ = true;
-      feedback_until_ = now + signaler_->signalReport(true).inMillis();
+      feedback_until_ =
+          radio::detail::Deadline(now, signaler_->signalReport(true));
     }
     return false;
   }
@@ -307,27 +309,28 @@ bool PairableDevice::reportReady(uint64_t now) {
   return true;
 }
 
-void PairableDevice::serviceReport(uint64_t now, bool holding) {
+void PairableDevice::serviceReport(roo_time::Uptime now, bool holding) {
   if (holding) {
-    if (feedback_until_ != UINT64_MAX && signaler_ != nullptr) {
+    if (feedback_until_ != roo_time::Uptime::Max() && signaler_ != nullptr) {
       signaler_->signalReady();
     }
     return;
   }
   if (feedback_until_ <= now) {
     if (signaler_ != nullptr) signaler_->signalReady();
-    feedback_until_ = UINT64_MAX;
+    feedback_until_ = roo_time::Uptime::Max();
   }
-  if (report_deadline_ != UINT64_MAX) {
+  if (report_deadline_ != roo_time::Uptime::Max()) {
     if (!reportReady(now)) return;
-    report_deadline_ = UINT64_MAX;
+    report_deadline_ = roo_time::Uptime::Max();
     const bool ok =
         result_ == ReportResult::Sent || result_ == ReportResult::Confirmed;
     if (signaler_ != nullptr && (!ok || !flashed_)) {
-      feedback_until_ = now + signaler_->signalReport(ok).inMillis();
+      feedback_until_ =
+          radio::detail::Deadline(now, signaler_->signalReport(ok));
     }
   }
-  if (feedback_until_ != UINT64_MAX) {
+  if (feedback_until_ != roo_time::Uptime::Max()) {
     if (now < feedback_until_) return;
     if (signaler_ != nullptr) signaler_->signalReady();
   }
@@ -335,8 +338,8 @@ void PairableDevice::serviceReport(uint64_t now, bool holding) {
 }
 
 void PairableDevice::finish(ReportResult result) {
-  report_deadline_ = UINT64_MAX;
-  feedback_until_ = UINT64_MAX;
+  report_deadline_ = roo_time::Uptime::Max();
+  feedback_until_ = roo_time::Uptime::Max();
   awaiting_receipt_ = false;
   auto done = std::move(done_);
   done_ = {};
@@ -344,8 +347,8 @@ void PairableDevice::finish(ReportResult result) {
 }
 
 bool PairableDevice::sleepFor(roo_time::Duration duration) {
-  if (options_.always_on || duration.inMicros() <= 0 || done_ != nullptr ||
-      state_ == DeviceState::Pairing ||
+  if (options_.always_on || duration <= roo_time::Duration() ||
+      done_ != nullptr || state_ == DeviceState::Pairing ||
       (state_ != DeviceState::Error && pairing_.holding()) ||
       !pairing_.armWake() ||
       esp_sleep_enable_timer_wakeup(duration.inMicros()) != ESP_OK) {
@@ -355,10 +358,21 @@ bool PairableDevice::sleepFor(roo_time::Duration duration) {
   memory_.schedule = {};
   if (state_ == DeviceState::Ready && station_ != nullptr &&
       station_->endpoint() != nullptr) {
-    memory_.schedule = station_->endpoint()->sleepSchedule(NowMs());
+    memory_.schedule =
+        station_->endpoint()->sleepSchedule(roo_time::Uptime::Now());
   }
-  memory_.sleep_start_us = WallUs();
-  memory_.due_us = memory_.sleep_start_us + duration.inMicros();
+  // If the sleep clock is unavailable, the hardware timer still works.
+  // Discard the checkpoint and start a fresh check on wake.
+  const auto start = roo_time::SystemClock().now();
+  if (start.isSet() && start >= roo_time::WallTime::Epoch() &&
+      duration <= roo_time::Duration::Max() - start.sinceEpoch()) {
+    memory_.sleep_start_us = start.sinceEpoch().inMicros();
+    memory_.due_us = (start + duration).sinceEpoch().inMicros();
+  } else {
+    memory_.schedule = {};
+    memory_.sleep_start_us = -1;
+    memory_.due_us = 0;
+  }
   esp_deep_sleep_start();
   return true;
 }

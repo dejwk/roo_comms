@@ -6,6 +6,7 @@
 #include "radio_test_blobs.h"
 #include "roo_comms/radio/hub_station.h"
 #include "roo_comms/radio/repeater_station.h"
+#include "test/radio_test_time.h"
 
 namespace roo_comms {
 namespace radio {
@@ -21,17 +22,17 @@ struct Air {
 
 struct TestLink : Link {
   using Link::received;
-  uint64_t time = 0;
-  uint64_t now() const override { return time; }
+  roo_time::Uptime time;
+  roo_time::Uptime now() const override { return time; }
   uint8_t first() const override { return 1; }
   uint8_t count() const override { return 3; }
-  uint64_t due = UINT64_MAX;
-  void setTimer(uint64_t deadline) override { due = deadline; }
+  roo_time::Uptime due = roo_time::Uptime::Max();
+  void setTimer(roo_time::Uptime deadline) override { due = deadline; }
 
-  void advance(uint64_t now) {
+  void advance(roo_time::Uptime now) {
     time = now;
     if (due > now) return;
-    due = UINT64_MAX;
+    due = roo_time::Uptime::Max();
     timerExpired(now);
   }
 
@@ -100,10 +101,10 @@ TEST(Station, ForwardingRequiresRepeaterStation) {
   Header header{Kind::MembershipProbe, 0, 0, false, other.id, 7};
   ASSERT_TRUE(Seal(entry.credentials.network, other, header, nullptr, 0,
                    nullptr, packet));
-  link.received(0, roo_time::WallTime::Unset(), Address{4},
+  link.received(At(0), roo_time::WallTime::Unset(), Address{4},
                 Address{255, 255, 255, 255, 255, 255}, 1, packet);
-  EXPECT_EQ(link.due, UINT64_MAX);
-  link.advance(20);
+  EXPECT_EQ(link.due, roo_time::Uptime::Max());
+  link.advance(At(20));
   EXPECT_TRUE(bus.empty());
 }
 
@@ -126,24 +127,25 @@ TEST(Station, PeriodicProbes) {
             roo_pb::Status::kOk);
   entry.descriptor_size = size;
   ASSERT_TRUE(store.install(entry));
-  RepeaterStation device(store, link, events, TerminalOptions{5000, true});
+  RepeaterStation device(store, link, events,
+                         TerminalOptions{roo_time::Millis(5000), true});
   ASSERT_TRUE(device.begin());
-  EXPECT_EQ(link.due, 0u);
-  link.advance(1);
+  EXPECT_EQ(link.due, At(0));
+  link.advance(At(1));
   EXPECT_EQ(events.status, RadioStatus::Pending);
   ASSERT_EQ(bus.size(), 1u);
-  link.advance(551);
+  link.advance(At(551));
   EXPECT_EQ(events.status, RadioStatus::Unconfirmed);
-  EXPECT_EQ(link.due, 5001u);
-  link.time = 5000;
+  EXPECT_EQ(link.due, At(5001));
+  link.time = At(5000);
   ASSERT_TRUE(device.openPairing(role, "123456", 6));
-  EXPECT_EQ(link.due, 5100u);
-  link.advance(5001);
+  EXPECT_EQ(link.due, At(5100));
+  link.advance(At(5001));
   device.cancel();
-  EXPECT_EQ(link.due, 5001u);
-  link.advance(5001);
+  EXPECT_EQ(link.due, At(5001));
+  link.advance(At(5001));
   EXPECT_EQ(events.status, RadioStatus::Pending);
-  EXPECT_GT(link.due, 5001u);
+  EXPECT_GT(link.due, At(5001));
 }
 
 // Verifies local removal stops discovery, probes and forwarding. Only a
@@ -170,10 +172,11 @@ TEST(Station, ForgetCancelsAllLocalWork) {
               roo_pb::Status::kOk);
     entry.descriptor_size = size;
     ASSERT_TRUE(store.install(entry));
-    RepeaterStation device(store, link, events, TerminalOptions{5000, true});
+    RepeaterStation device(store, link, events,
+                           TerminalOptions{roo_time::Millis(5000), true});
     EXPECT_FALSE(device.forget());
     ASSERT_TRUE(device.begin());
-    link.advance(1);
+    link.advance(At(1));
     ASSERT_EQ(events.status, RadioStatus::Pending);
     ASSERT_TRUE(device.openPairing(role, "123456", 6));
     ASSERT_TRUE(events.pairing);
@@ -184,9 +187,9 @@ TEST(Station, ForgetCancelsAllLocalWork) {
     ASSERT_TRUE(Seal(entry.credentials.network, other, header, nullptr, 0,
                      nullptr, packet));
     const Address broadcast{255, 255, 255, 255, 255, 255};
-    link.received(1, roo_time::WallTime::Unset(), Address{4}, broadcast, 1,
+    link.received(At(1), roo_time::WallTime::Unset(), Address{4}, broadcast, 1,
                   packet);
-    ASSERT_LT(link.due, 20u);
+    ASSERT_LT(link.due, At(20));
     bus.clear();
 
     if (fail) db.fail = "members1";
@@ -197,12 +200,12 @@ TEST(Station, ForgetCancelsAllLocalWork) {
     EXPECT_EQ(events.status,
               fail ? RadioStatus::LocalError : RadioStatus::Idle);
     EXPECT_EQ(device.endpoint(), nullptr);
-    EXPECT_EQ(link.due, UINT64_MAX);
+    EXPECT_EQ(link.due, roo_time::Uptime::Max());
     EXPECT_FALSE(device.probe());
-    link.received(2, roo_time::WallTime::Unset(), Address{4}, broadcast, 1,
+    link.received(At(2), roo_time::WallTime::Unset(), Address{4}, broadcast, 1,
                   packet);
-    link.advance(20);
-    link.advance(10000);
+    link.advance(At(20));
+    link.advance(At(10000));
     EXPECT_TRUE(bus.empty());
 
     db.fail.clear();
@@ -226,22 +229,22 @@ TEST(Station, DiscoveryDeadlines) {
   Events events;
   TerminalStation device(store, link, events);
   ASSERT_TRUE(device.begin());
-  EXPECT_EQ(link.due, UINT64_MAX);
+  EXPECT_EQ(link.due, roo_time::Uptime::Max());
   Descriptor role;
   role.mutable_sensor()->set_temperature_probe_count(1);
-  link.time = 1;
+  link.time = At(1);
   ASSERT_TRUE(device.openPairing(role, "0000000042", 10));
   EXPECT_TRUE(events.pairing);
-  EXPECT_EQ(link.due, 101u);
+  EXPECT_EQ(link.due, At(101));
   link.advance(link.due);
   EXPECT_EQ(link.channel, 2);
-  EXPECT_EQ(link.due, 201u);
-  link.advance(120000);
-  EXPECT_EQ(link.due, 120001u);
+  EXPECT_EQ(link.due, At(201));
+  link.advance(At(120000));
+  EXPECT_EQ(link.due, At(120001));
   link.advance(link.due);
   EXPECT_FALSE(device.pairing());
   EXPECT_FALSE(events.pairing);
-  EXPECT_EQ(link.due, UINT64_MAX);
+  EXPECT_EQ(link.due, roo_time::Uptime::Max());
 }
 
 // Verifies a failed second owner cannot transmit or retune an active link,
@@ -260,7 +263,7 @@ TEST(Station, ExclusiveLink) {
   ASSERT_TRUE(first.openPairing(role, "123456", 6));
   link.advance(link.due);
   ASSERT_EQ(link.channel, 2);
-  const uint64_t due = link.due;
+  const roo_time::Uptime due = link.due;
   bus.clear();
   {
     TerminalStation other(store, link, events);
@@ -274,7 +277,7 @@ TEST(Station, ExclusiveLink) {
   ASSERT_TRUE(first.begin());
   EXPECT_FALSE(first.pairing());
   EXPECT_FALSE(events.pairing);
-  EXPECT_EQ(link.due, UINT64_MAX);
+  EXPECT_EQ(link.due, roo_time::Uptime::Max());
 }
 
 // Verifies nonce-only restarts preserve input, changes invalidate stale
@@ -298,7 +301,7 @@ TEST(Station, ExactApproval) {
     Packet p;
     ++d.transaction[0];
     ASSERT_TRUE(Encode(d, p));
-    link.received(10, roo_time::WallTime::Unset(), sender, link.mac, 3, p);
+    link.received(At(10), roo_time::WallTime::Unset(), sender, link.mac, 3, p);
   };
   offer();
   PairingSelection old = events.selection;
@@ -313,29 +316,30 @@ TEST(Station, ExactApproval) {
   d.fields[1] = kPower;
   offer();
   EXPECT_EQ(events.candidates, 2);
-  link.time = 12;
+  link.time = At(12);
   EXPECT_FALSE(hub.approve(old, "000001", 6));
   d.fields[0] = 4;
   offer();
-  link.time = 12;
+  link.time = At(12);
   EXPECT_FALSE(hub.approve(events.selection, "000001", 6));
   d.fields[0] = 6;
   offer();
-  link.time = 12;
+  link.time = At(12);
   ASSERT_TRUE(hub.approve(events.selection, "000001", 6));
-  link.advance(12);
+  link.advance(At(12));
   ASSERT_FALSE(bus.empty());
   Packet invite = bus.back().packet;
   Packet repeat;
   ASSERT_TRUE(Encode(d, repeat));
   bus.clear();
-  link.received(13, roo_time::WallTime::Unset(), sender, link.mac, 3, repeat);
+  link.received(At(13), roo_time::WallTime::Unset(), sender, link.mac, 3,
+                repeat);
   ASSERT_EQ(bus.size(), 1u);
   EXPECT_EQ(invite.bytes, bus.back().packet.bytes);
   d.fields[1] = 0;
   offer();
   EXPECT_EQ(events.candidates, 3);
-  link.time = 13;
+  link.time = At(13);
   EXPECT_FALSE(hub.approve(events.selection, "000001", 6));
   ASSERT_TRUE(hub.begin());
   EXPECT_FALSE(hub.pairing());
@@ -359,16 +363,16 @@ TEST(Station, CommissionAndRecover) {
   Events he;
   Events de;
   HubStation hub(hr, hl, he);
-  TerminalStation dev(dr, dl, de, TerminalOptions{12500});
+  TerminalStation dev(dr, dl, de, TerminalOptions{roo_time::Millis(12500)});
   ASSERT_TRUE(hub.begin());
   ASSERT_TRUE(dev.begin());
   Descriptor role;
   role.mutable_sensor()->set_temperature_probe_count(1);
   ASSERT_TRUE(hub.openPairing());
-  dl.time = 1;
+  dl.time = At(1);
   ASSERT_TRUE(dev.openPairing(role, "0000000042", 10));
   bool dropped = false;
-  auto drain = [&](uint64_t t) {
+  auto drain = [&](int64_t t) {
     while (!bus.empty()) {
       Air a = bus.front();
       bus.pop_front();
@@ -380,14 +384,14 @@ TEST(Station, CommissionAndRecover) {
       }
       if (a.channel == (from_hub ? dl : hl).channel) {
         (from_hub ? dl : hl)
-            .received(t, roo_time::WallTime::Unset(), a.source, a.dest,
+            .received(At(t), roo_time::WallTime::Unset(), a.source, a.dest,
                       a.channel, a.packet);
       }
     }
   };
   for (unsigned t = 1; t <= 37000; t += 100) {
-    dl.advance(t);
-    hl.advance(t);
+    dl.advance(At(t));
+    hl.advance(At(t));
     drain(t);
     if (t == 31001) {
       ASSERT_EQ(he.candidates, 1);
@@ -401,19 +405,19 @@ TEST(Station, CommissionAndRecover) {
   ASSERT_NE(dev.endpoint(), nullptr);
   State sample;
   sample.mutable_sensor()->add_probe_temperatures_celsius(20);
-  dl.time = 40000;
+  dl.time = At(40000);
   ASSERT_TRUE(dev.publishState(sample));
-  dl.time = 40001;
+  dl.time = At(40001);
   ASSERT_TRUE(dev.publishState(sample));
   drain(40002);
   EXPECT_EQ(he.samples, 2);
   EXPECT_EQ(dev.endpoint()->status(), RadioStatus::Recognized);
   EXPECT_EQ(de.status, RadioStatus::Recognized);
-  EXPECT_EQ(dl.due, UINT64_MAX);
-  EXPECT_FALSE(dev.endpoint()->checkDue(52499));
-  EXPECT_TRUE(dev.endpoint()->checkDue(52500));
+  EXPECT_EQ(dl.due, roo_time::Uptime::Max());
+  EXPECT_FALSE(dev.endpoint()->checkDue(At(52499)));
+  EXPECT_TRUE(dev.endpoint()->checkDue(At(52500)));
   ASSERT_TRUE(hub.reset());
-  dl.time = 52500;
+  dl.time = At(52500);
   ASSERT_TRUE(dev.probe());
   drain(52501);
   EXPECT_EQ(dev.endpoint()->status(), RadioStatus::PairingLost);
@@ -446,14 +450,14 @@ TEST(Station, PacketLossAtEachCommissioningFlight) {
     Descriptor role;
     role.mutable_sensor()->set_temperature_probe_count(1);
     ASSERT_TRUE(hub.openPairing());
-    dl.time = 1;
+    dl.time = At(1);
     ASSERT_TRUE(dev.openPairing(role, "0000000042", 10));
     bool lost = false;
     bool approved = false;
     // Advance only to requested deadlines, including immediate work after
     // approval. Bound the number of wakes to catch an overdue timer spinning.
-    uint64_t time = 1;
-    for (int wakes = 0; time < 25001 && de.pairs == 0; ++wakes) {
+    roo_time::Uptime time = At(1);
+    for (int wakes = 0; time < At(25001) && de.pairs == 0; ++wakes) {
       ASSERT_LT(wakes, 100);
       hl.advance(time);
       dl.advance(time);
@@ -520,14 +524,14 @@ TEST(Station, LostEnrollmentAcrossHubRestart) {
     bool dropped = false;
     for (unsigned round = 0; round < (clock ? 2u : 3u); ++round) {
       unsigned start = round * 40000 + 1;
-      hl.time = start;
+      hl.time = At(start);
       ASSERT_TRUE(hub->openPairing());
-      dl.time = start;
+      dl.time = At(start);
       ASSERT_TRUE(device.openPairing(role, "0000000042", 10));
       bool approved = false;
       for (unsigned t = start; t < start + 22000; t += 100) {
-        dl.advance(t);
-        hl.advance(t);
+        dl.advance(At(t));
+        hl.advance(At(t));
         while (!bus.empty()) {
           Air a = bus.front();
           bus.pop_front();
@@ -540,7 +544,7 @@ TEST(Station, LostEnrollmentAcrossHubRestart) {
           }
           if (a.channel == (from_hub ? dl : hl).channel) {
             (from_hub ? dl : hl)
-                .received(t,
+                .received(At(t),
                           clock ? roo_time::WallTime::SinceEpoch(
                                       roo_time::Millis(1000000 + t))
                                 : roo_time::WallTime::Unset(),
@@ -613,30 +617,30 @@ TEST(Station, TerminalResetPreservesItsOnlyRepeater) {
   bool awake = false;
   auto advance = [&](unsigned start) {
     for (unsigned t = start; t < start + 150; ++t) {
-      rl.advance(t);
-      hl.advance(t);
-      if (awake) sl.advance(t);
+      rl.advance(At(t));
+      hl.advance(At(t));
+      if (awake) sl.advance(At(t));
       while (!bus.empty()) {
         auto a = bus.front();
         bus.pop_front();
         if (a.source == rl.mac) {
-          hl.received(t, roo_time::WallTime::Unset(), a.source, a.dest, 3,
+          hl.received(At(t), roo_time::WallTime::Unset(), a.source, a.dest, 3,
                       a.packet);
           if (awake)
-            sl.received(t, roo_time::WallTime::Unset(), a.source, a.dest, 3,
+            sl.received(At(t), roo_time::WallTime::Unset(), a.source, a.dest, 3,
                         a.packet);
         } else
-          rl.received(t, roo_time::WallTime::Unset(), a.source, a.dest, 3,
+          rl.received(At(t), roo_time::WallTime::Unset(), a.source, a.dest, 3,
                       a.packet);
       }
     }
   };
-  rl.time = 1;
+  rl.time = At(1);
   ASSERT_TRUE(relay.probe());
   advance(1);
   ASSERT_EQ(relay.endpoint()->status(), RadioStatus::Recognized);
   awake = true;
-  sl.time = 60000;
+  sl.time = At(60000);
   ASSERT_TRUE(sensor.probe());
   advance(60000);
   EXPECT_EQ(sensor.endpoint()->status(), RadioStatus::PairingLost);
@@ -689,7 +693,7 @@ TEST(Station, RemoveOnePeer) {
   ++next.generation;
   EXPECT_FALSE(id == next);
   EXPECT_FALSE(hub.command(Address{7}, command).valid());
-  const uint64_t due = link.due;
+  const roo_time::Uptime due = link.due;
   ASSERT_FALSE(hub.remove(Address{4}));
   ASSERT_TRUE(hub.remove(registry.entries().front().device));
   EXPECT_EQ(events.catalogs, 2);
@@ -709,7 +713,7 @@ TEST(Station, RemoveOnePeer) {
   Header header{Kind::State, 0, 0, false, entry.credentials.member.id, 1};
   ASSERT_TRUE(Seal(entry.credentials.network, entry.credentials.member, header,
                    body.data(), size, nullptr, packet));
-  link.received(1, roo_time::WallTime::Unset(), entry.device,
+  link.received(At(1), roo_time::WallTime::Unset(), entry.device,
                 Address{255, 255, 255, 255, 255, 255}, 3, packet);
   EXPECT_EQ(events.done, id);
 }
@@ -731,17 +735,53 @@ TEST(Station, UntrustedRestoreSuppressesAbsenceFromAnAlreadyRunningHub) {
       Seal(hr.identity().network, unknown, header, nullptr, 0, nullptr, check));
   Address broadcast;
   broadcast.fill(255);
-  link.received(10, roo_time::WallTime::Unset(), Address{2}, broadcast, 3,
+  link.received(At(10), roo_time::WallTime::Unset(), Address{2}, broadcast, 3,
                 check);
   ASSERT_EQ(bus.size(), 1u);
   bus.clear();
   ASSERT_EQ(hr.load(StorageSource::RestoredOrUnknown), Read::Error);
-  link.received(10000, roo_time::WallTime::Unset(), Address{2}, broadcast, 3,
-                check);
-  link.advance(10001);
+  link.received(At(10000), roo_time::WallTime::Unset(), Address{2}, broadcast,
+                3, check);
+  link.advance(At(10001));
   EXPECT_TRUE(bus.empty());
-  link.time = 10002;
+  link.time = At(10002);
   EXPECT_FALSE(hub.openPairing());
+}
+
+// Verifies invalid check intervals fail before arming a station alarm.
+TEST(Station, CheckIntervalBounds) {
+  testing::MemoryBlobs db;
+  PairingStore store(db);
+  ASSERT_EQ(store.load(StorageSource::CurrentInstallation), Read::Ok);
+  std::deque<Air> bus;
+  TestLink link(2, bus);
+  Events events;
+  const auto limit = roo_time::Millis(UINT32_MAX);
+  for (auto interval : {roo_time::Micros(-1), limit + roo_time::Micros(1)}) {
+    TerminalStation device(store, link, events, TerminalOptions{interval});
+    EXPECT_FALSE(device.begin());
+    EXPECT_EQ(link.due, roo_time::Uptime::Max());
+  }
+  TerminalStation device(store, link, events, TerminalOptions{limit});
+  EXPECT_TRUE(device.begin());
+}
+
+// Verifies zero disables calendar rotation while a negative lifetime is
+// invalid.
+TEST(Station, RotationIntervalBounds) {
+  testing::MemoryBlobs db;
+  Registry registry(db);
+  ASSERT_TRUE(registry.createHub(3));
+  std::deque<Air> bus;
+  TestLink link(1, bus);
+  Events events;
+  HubOptions options;
+  options.rotation_interval = roo_time::Micros(-1);
+  HubStation invalid(registry, link, events, options);
+  EXPECT_FALSE(invalid.begin());
+  options.rotation_interval = {};
+  HubStation manual(registry, link, events, options);
+  EXPECT_TRUE(manual.begin());
 }
 
 }  // namespace

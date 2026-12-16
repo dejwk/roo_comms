@@ -12,8 +12,8 @@ namespace radio {
 
 /// Membership check policy for a terminal or repeater.
 struct TerminalOptions {
-  /// Zero disables routine checks. Explicit checks and key maintenance remain.
-  uint32_t check_interval_ms = kDefaultCheckIntervalMs;
+  /// Time between checks, up to UINT32_MAX ms. Zero disables routine checks.
+  roo_time::Duration check_interval = kDefaultCheckInterval;
 
   /// Powered devices can probe even when they have no readings to publish.
   bool periodic_probes = false;
@@ -56,32 +56,32 @@ class TerminalStation : public Station, private JournalStore, private Delivery {
 
   /// Publishes an enrolled device's fresh reading immediately.
   bool publishState(const State& data, Check check = Check::IfDue,
-                    uint16_t budget_ms = 550);
+                    roo_time::Duration budget = kDefaultBudget);
 
   /// Persists an actuator target and sends fresh State.
   bool setLocalOutputs(uint32_t outputs, Check mode = Check::IfDue);
 
   /// Initiates a standalone membership check.
-  bool probe(uint16_t budget_ms = 550);
+  bool probe(roo_time::Duration budget = kDefaultBudget);
 
   /// Consumes the retained checkpoint after a scheduled deep-sleep timer wake.
   /// Call once after begin(), before any radio traffic from this terminal.
-  void resumeChecks(uint64_t asleep_ms, SleepSchedule& retained);
+  void resumeChecks(roo_time::Duration asleep, SleepSchedule& retained);
 
  protected:
-  void onTimer(uint64_t now) override;
-  uint64_t deadline() const override;
+  void onTimer(roo_time::Uptime now) override;
+  roo_time::Uptime deadline() const override;
 
   bool storageReady() const override;
   virtual void unbind();
   virtual bool bind(const Pairing& entry, const Profile& role,
                     const Journal& journal);
 
-  void commission(uint64_t now, roo_time::WallTime utc, const Address& from,
-                  const Address& dest, uint8_t channel, const Packet& packet,
-                  const Commission& message) override;
+  void commission(roo_time::Uptime now, roo_time::WallTime utc,
+                  const Address& from, const Address& dest, uint8_t channel,
+                  const Packet& packet, const Commission& message) override;
 
-  void data(uint64_t now, roo_time::WallTime utc,
+  void data(roo_time::Uptime now, roo_time::WallTime utc,
             const Packet& packet) override;
 
  private:
@@ -92,7 +92,7 @@ class TerminalStation : public Station, private JournalStore, private Delivery {
 
   struct Join;
   bool attach();
-  void scan(uint64_t now);
+  void scan(roo_time::Uptime now);
   uint8_t channel() const override;
   bool save(const Journal& journal) override;
   PowerState powerState() override { return events_.powerState(); }
@@ -115,7 +115,7 @@ class TerminalStation : public Station, private JournalStore, private Delivery {
   Bytes<8> pairing_id_{};
   DeviceEvents& events_;
   TerminalOptions options_;
-  uint64_t scan_due_ = 0;
+  roo_time::Uptime scan_due_;
   uint8_t scanned_ = 0;
   uint8_t tuned_ = 0;
   Pin pin_{};

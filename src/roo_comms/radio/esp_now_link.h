@@ -5,6 +5,7 @@
 #include "roo_comms/mode.h"
 #include "roo_scheduler.h"
 #include "roo_threads/mutex.h"
+#include "roo_time.h"
 #include "station.h"
 
 namespace roo_comms {
@@ -27,8 +28,8 @@ class EspNowLink : public Link {
   /// Returns the local station MAC after startup.
   Address address() const override { return own_; }
 
-  /// Returns milliseconds since boot.
-  uint64_t now() const override;
+  /// Returns the current uptime.
+  roo_time::Uptime now() const override;
 
   /// Returns the lowest permitted channel.
   uint8_t first() const override { return first_; }
@@ -42,9 +43,9 @@ class EspNowLink : public Link {
   /// Enqueues a packet for @p target and returns immediately.
   bool send(const Address& target, const Packet& packet) override;
 
-  /// Waits for local completion for at most @p timeout_ms milliseconds.
+  /// Waits for local completion for at most @p timeout.
   bool sendAndWait(const Address& target, const Packet& packet,
-                   uint16_t timeout_ms) override;
+                   roo_time::Duration timeout) override;
 
   /// True after all queued ESP-NOW transmissions have completed locally.
   bool idle();
@@ -62,17 +63,17 @@ class EspNowLink : public Link {
 
   /// Delivers a frame on the scheduler task. Override for a trusted UTC
   /// source or a bench filter.
-  virtual void onFrame(uint64_t now, const Received& frame);
+  virtual void onFrame(roo_time::Uptime now, const Received& frame);
 
  private:
-  void setTimer(uint64_t due) override;
+  void setTimer(roo_time::Uptime due) override;
   void dispatch();
 
   Mode mode_ = kLongRangeMode;
   Address own_{};
   uint8_t first_ = 0;
   uint8_t count_ = 0;
-  uint64_t due_ = UINT64_MAX;
+  roo_time::Uptime due_ = roo_time::Uptime::Max();
   roo::mutex mutex_;
   std::array<Received, 8> queue_;
   size_t head_ = 0;

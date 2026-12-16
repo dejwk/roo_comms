@@ -7,7 +7,7 @@ Repeater::Repeater(roo_scheduler::SchedulingService& scheduler, int button_gpio,
     : storage_(storage == nullptr ? radio::DefaultDeviceStorage() : *storage),
       store_(storage_),
       link_(scheduler),
-      station_(store_, link_, events, {kDefaultCheckIntervalMs, true}),
+      station_(store_, link_, events, {kDefaultCheckInterval, true}),
       pairing_(scheduler, button_gpio, memory_) {
   descriptor_.mutable_repeater();
 }

@@ -2,7 +2,6 @@
 #include <esp_sleep.h>
 #include <esp_system.h>
 #include <esp_timer.h>
-#include <sys/time.h>
 
 #include "roo_comms/internal/spake.h"
 #include "roo_comms/radio/esp_now_link.h"
@@ -19,7 +18,7 @@ bool via = false;
 roo_time::WallTime utc = roo_time::WallTime::SinceEpoch(roo_time::Millis(1));
 struct BenchLink : EspNowLink {
   using EspNowLink::EspNowLink;
-  void onFrame(uint64_t now, const Received& r) override {
+  void onFrame(roo_time::Uptime now, const Received& r) override {
     // Ignore the direct copy at the two endpoints on a forced relay path.
     if (via && r.packet.bytes[1] == 0xc1 && (r.packet.bytes[2] & 15) == 0) {
       return;
@@ -87,12 +86,7 @@ Retained memory{};
 
 bool sleep_run = false;
 bool sleep_sent = false;
-uint64_t sent_at = 0;
-int64_t WallUs() {
-  timeval t{};
-  gettimeofday(&t, nullptr);
-  return int64_t(t.tv_sec) * 1000000 + t.tv_usec;
-}
+roo_time::Uptime sent_at;
 
 std::unique_ptr<HubStation> controller;
 std::unique_ptr<TerminalStation> terminal;
@@ -101,8 +95,8 @@ Descriptor role;
 
 bool measuring = false;
 unsigned remaining = 0;
-uint64_t start_ms = 0;
-uint64_t next_ms = 0;
+roo_time::Uptime started_at;
+roo_time::Uptime next_at;
 char line[64];
 unsigned pos = 0;
 
@@ -143,7 +137,7 @@ bool Derivations() {
   return true;
 }
 
-bool RunCommand(char* cmd, uint64_t now) {
+bool RunCommand(char* cmd, roo_time::Uptime now) {
   if (strcmp(cmd, "derive") == 0) return Derivations();
   if (strcmp(cmd, "hub") == 0 || strcmp(cmd, "sensor") == 0 ||
       strcmp(cmd, "repeater") == 0) {
@@ -162,7 +156,7 @@ bool RunCommand(char* cmd, uint64_t now) {
       role.mutable_sensor()->set_has_bmp280(true);
     }
     // Fit two checks into the 14-wake bench run.
-    constexpr TerminalOptions kBenchOptions{60000};
+    constexpr TerminalOptions kBenchOptions{roo_time::Minutes(1)};
     controller.reset();
     terminal.reset();
     if (hub) {
@@ -232,7 +226,7 @@ bool RunCommand(char* cmd, uint64_t now) {
   }
   if (strncmp(cmd, "run ", 4) == 0 && remaining == 0 && !measuring) {
     remaining = strtoul(cmd + 4, nullptr, 10);
-    next_ms = now;
+    next_at = now;
     return remaining > 0;
   }
   return false;
@@ -247,10 +241,14 @@ void setup() {
   }
   if (IsTimerWake() && memory.wakes_left > 0) {
     char name[] = "sensor";
-    uint64_t now = esp_timer_get_time() / 1000;
+    const auto now = bench_link.now();
     if (RunCommand(name, now)) {
-      auto elapsed = WallUs() - memory.sleep_start_us;
-      if (elapsed >= 0) terminal->resumeChecks(elapsed / 1000, memory.schedule);
+      const auto wall = roo_time::SystemClock().now();
+      const auto start = roo_time::WallTime::SinceEpoch(
+          roo_time::Micros(memory.sleep_start_us));
+      if (wall.isSet() && wall >= start) {
+        terminal->resumeChecks(wall - start, memory.schedule);
+      }
       sleep_run = true;
     }
   } else {
@@ -261,7 +259,7 @@ void setup() {
 }
 
 void loop() {
-  uint64_t now = esp_timer_get_time() / 1000;
+  const auto now = bench_link.now();
   while (Serial.available() > 0) {
     char c = Serial.read();
     if (c == '\n') {
@@ -287,7 +285,8 @@ void loop() {
           Serial.println("SLEEP_ERROR");
           sleep_run = false;
         }
-      } else if (now - sent_at >= 50 && ep->status() != RadioStatus::Pending) {
+      } else if (now - sent_at >= roo_time::Millis(50) &&
+                 ep->status() != RadioStatus::Pending) {
         Serial.printf("WAKE,%u,%lu,%u,%u,%u\n", memory.wakes_left,
                       (unsigned long)ep->sleepSchedule(now).cursor,
                       bench_link.last_checked, counters.saves,
@@ -298,7 +297,13 @@ void loop() {
         } else {
           memory.schedule = ep->sleepSchedule(now);
           Serial.flush();
-          memory.sleep_start_us = WallUs();
+          const auto wall = roo_time::SystemClock().now();
+          if (!wall.isSet()) {
+            Serial.println("SLEEP_ERROR");
+            sleep_run = false;
+            return;
+          }
+          memory.sleep_start_us = wall.sinceEpoch().inMicros();
           esp_sleep_enable_timer_wakeup(5000000);
           esp_deep_sleep_start();
         }
@@ -306,14 +311,14 @@ void loop() {
     }
     if (measuring && ep != nullptr && ep->status() != RadioStatus::Pending) {
       Serial.printf("ROW,%u,%lu\n", unsigned(ep->status()),
-                    (unsigned long)(now - start_ms));
+                    static_cast<unsigned long>((now - started_at).inMillis()));
       measuring = false;
       if (remaining == 0) Serial.println("DONE");
     }
-    if (remaining != 0 && !measuring && now >= next_ms) {
+    if (remaining != 0 && !measuring && now >= next_at) {
       --remaining;
-      start_ms = now;
-      next_ms = now + 120;
+      started_at = now;
+      next_at = now + roo_time::Millis(120);
       measuring =
           terminal != nullptr && terminal->publishState(Sample(), Check::Now);
       if (!measuring) {

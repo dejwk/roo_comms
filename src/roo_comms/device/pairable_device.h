@@ -40,8 +40,8 @@ struct DeviceOptions {
   /// Keep a sensor listening and check membership between reports.
   bool always_on = false;
 
-  /// Zero disables periodic membership checks.
-  uint32_t check_interval_ms = kDefaultCheckIntervalMs;
+  /// Time between checks, up to UINT32_MAX ms. Zero disables routine checks.
+  roo_time::Duration check_interval = kDefaultCheckInterval;
 
   /// ESP-NOW mode shared with the hub and any repeaters.
   Mode mode = kLongRangeMode;
@@ -89,13 +89,14 @@ class PairableDevice final : private DeviceEvents {
   DeviceState state() const { return state_; }
 
   /// Takes one sample for transmission, consuming @p reading during the call.
-  /// Requires Ready, no outstanding report and a nonempty @p done. Returns
-  /// false without accepting a report if those conditions fail or radio startup
-  /// fails. Otherwise invokes @p done once on the scheduler after processing,
-  /// local transmit drain and LED feedback, or on timeout or interruption.
+  /// Requires Ready, no outstanding report, a positive @p budget and a
+  /// nonempty @p done. Returns false if any condition or radio startup fails.
+  /// Otherwise invokes @p done once on the scheduler after processing, local
+  /// transmit drain and LED feedback, or on timeout or interruption.
   bool publishState(const State& reading,
                     std::function<void(ReportResult)> done,
-                    Check check = Check::IfDue, uint16_t budget_ms = 550);
+                    Check check = Check::IfDue,
+                    roo_time::Duration budget = kDefaultBudget);
 
   /// For sleeping sensors only. Sleeps until @p duration elapses or the pairing
   /// button changes. Call after completion or startup failure. A short tap
@@ -107,8 +108,8 @@ class PairableDevice final : private DeviceEvents {
   void wake();
   void service();
   void serviceBeforeRadio();
-  void serviceReport(uint64_t now, bool holding);
-  bool reportReady(uint64_t now);
+  void serviceReport(roo_time::Uptime now, bool holding);
+  bool reportReady(roo_time::Uptime now);
   bool startRadio();
   PowerState powerState() override;
   void plugMeasurements(roo::comms::SmartPlugState& sample) override;
@@ -143,9 +144,9 @@ class PairableDevice final : private DeviceEvents {
   bool drained_ = false;
   bool flashed_ = false;
   bool button_wake_ = false;
-  uint64_t paired_until_ = 0;
-  uint64_t report_deadline_ = UINT64_MAX;
-  uint64_t feedback_until_ = UINT64_MAX;
+  roo_time::Uptime paired_until_ = roo_time::Uptime::Max();
+  roo_time::Uptime report_deadline_ = roo_time::Uptime::Max();
+  roo_time::Uptime feedback_until_ = roo_time::Uptime::Max();
   roo_scheduler::SingletonTask work_;
   roo_scheduler::SingletonTask timer_;
   radio::LocalPairing pairing_;

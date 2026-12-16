@@ -8,6 +8,7 @@
 #include "roo_comms/hub/hub.h"
 #include "roo_comms/hub/pairing_input.h"
 #include "roo_transceivers/remote/server.h"
+#include "test/radio_test_time.h"
 
 namespace roo_comms {
 namespace radio {
@@ -17,12 +18,12 @@ namespace {
 namespace tx = roo_transceivers;
 
 struct Radio : Link {
-  uint64_t now() const override { return 100; }
+  roo_time::Uptime now() const override { return At(100); }
   uint8_t first() const override { return 1; }
   uint8_t count() const override { return 3; }
   Address address() const override { return {1}; }
   bool tune(uint8_t channel) override { return channel == 3; }
-  void setTimer(uint64_t) override {}
+  void setTimer(roo_time::Uptime) override {}
 
   bool send(const Address&, const Packet& packet) override {
     sent.push_back(packet);
@@ -30,10 +31,10 @@ struct Radio : Link {
   }
 
   bool sendAndWait(const Address& target, const Packet& packet,
-                   uint16_t timeout_ms) override {
+                   roo_time::Duration timeout) override {
     ++waits;
-    EXPECT_GT(timeout_ms, 0u);
-    EXPECT_LE(timeout_ms, 100u);
+    EXPECT_GT(timeout, roo_time::Duration());
+    EXPECT_LE(timeout, roo_time::Millis(100));
     return send(target, packet) && transmit_ok;
   }
 

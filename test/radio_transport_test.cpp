@@ -38,7 +38,7 @@ TEST(SecureTransport, RepeaterStartup) {
 struct RecordingLink : radio::EspNowLink {
   using EspNowLink::EspNowLink;
   std::vector<Received> frames;
-  void onFrame(uint64_t, const Received& frame) override {
+  void onFrame(roo_time::Uptime, const Received& frame) override {
     frames.push_back(frame);
   }
 };
@@ -104,7 +104,7 @@ TEST(SecureTransport, LocalCompletionWithoutSchedulerDispatch) {
   packet.size = 44;
   radio::Transport().onDataRecv(addr, packet.bytes.data(), packet.size, addr,
                                 link.first());
-  EXPECT_TRUE(link.sendAndWait(dest, packet, 100));
+  EXPECT_TRUE(link.sendAndWait(dest, packet, roo_time::Millis(100)));
   EXPECT_TRUE(link.idle());
   EXPECT_TRUE(link.frames.empty());
   scheduler.executeEligibleTasks();
@@ -123,13 +123,13 @@ TEST(SecureTransport, TimeoutAndLateCompletion) {
   addr.writeTo(dest.data());
   radio::Packet packet;
   packet.size = 44;
-  EXPECT_FALSE(link.sendAndWait(dest, packet, 0));
+  EXPECT_FALSE(link.sendAndWait(dest, packet, roo_time::Millis(0)));
   EXPECT_TRUE(link.idle());
-  EXPECT_FALSE(link.sendAndWait(dest, packet, 10));
+  EXPECT_FALSE(link.sendAndWait(dest, packet, roo_time::Millis(10)));
   EXPECT_FALSE(link.idle());
   EXPECT_TRUE(esp_now_is_peer_exist(dest.data()));
   ASSERT_TRUE(link.send(dest, packet));
-  EXPECT_FALSE(link.sendAndWait(dest, packet, 10));
+  EXPECT_FALSE(link.sendAndWait(dest, packet, roo_time::Millis(10)));
   radio::Transport().ackSent(addr, true);
   EXPECT_FALSE(link.idle());
   radio::Transport().ackSent(addr, false);
@@ -150,7 +150,8 @@ TEST(SecureTransport, DelayedSendStatus) {
       }
       transport.ackSent(addr, success);
     });
-    const bool sent = transport.sendOnce(addr, bytes, sizeof(bytes), 500);
+    const bool sent =
+        transport.sendOnce(addr, bytes, sizeof(bytes), roo_time::Millis(500));
     driver.join();
     EXPECT_EQ(sent, success);
     EXPECT_TRUE(transport.idle());
@@ -163,8 +164,10 @@ TEST(SecureTransport, ShutdownWakesWriter) {
   const auto addr = roo_io::MacAddress::Broadcast();
   uint8_t bytes[44] = {};
   bool success = true;
-  roo::thread writer(
-      [&] { success = transport.sendOnce(addr, bytes, sizeof(bytes), 2000); });
+  roo::thread writer([&] {
+    success =
+        transport.sendOnce(addr, bytes, sizeof(bytes), roo_time::Millis(2000));
+  });
   const auto deadline = roo_time::Uptime::Now() + roo_time::Millis(500);
   while (transport.idle() && roo_time::Uptime::Now() < deadline) {
     roo::this_thread::sleep_for(roo_time::Millis(1));

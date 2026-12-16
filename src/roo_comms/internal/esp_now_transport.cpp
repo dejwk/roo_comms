@@ -3,6 +3,7 @@
 #include "WiFi.h"
 #include "esp_err.h"
 #include "esp_wifi.h"
+#include "roo_comms/internal/protocol_time.h"
 #include "roo_logging.h"
 
 #if !defined(MLOG_roo_esp_now_transport)
@@ -81,8 +82,10 @@ void ReleasePeer(const roo_io::MacAddress& addr) {
 }  // namespace
 
 bool EspNowTransport::sendOnce(const roo_io::MacAddress& addr, const void* data,
-                               size_t len, uint16_t timeout_ms) {
-  const auto deadline = roo_time::Uptime::Now() + roo_time::Millis(timeout_ms);
+                               size_t len, roo_time::Duration timeout) {
+  const auto now = roo_time::Uptime::Now();
+  if (!detail::ValidBudget(now, timeout)) return false;
+  const auto deadline = now + timeout;
   roo::unique_lock<roo::mutex> lock(pending_send_mutex_);
   const auto session = session_;
   // The SDK identifies completions only by destination. Drain older requests
