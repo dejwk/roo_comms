@@ -166,6 +166,60 @@ bool Enrollment::makeEnrollment(Packet& wire) {
   return ok;
 }
 
+// Only answer invitations that match the selected hub and channel.
+bool Enrollment::acceptInvite(uint64_t now, const Commission& m,
+                              const Packet& wire, Commission& next) {
+  if (!std::equal(hub_.begin(), hub_.end(), m.fields.begin() + 16) ||
+      !std::equal(credentials_.network.id.begin(),
+                  credentials_.network.id.end(), m.fields.begin() + 22) ||
+      channel_ != m.fields[30]) {
+    return false;
+  }
+  invite_ = wire;
+  std::copy_n(m.fields.begin(), 16, hub_nonce_.begin());
+  next.step = Step::Request;
+  next.size = 81;
+  std::copy(share_.begin(), share_.end(), next.fields.begin() + 16);
+  std::copy(hub_nonce_.begin(), hub_nonce_.end(), next.fields.begin());
+  if (!advance(now, next) || !exchangeKeys(outgoing_)) {
+    cancel();
+    return false;
+  }
+  expected_ = Step::HubProof;
+  return true;
+}
+
+// The final enrollment ends the exchange without a reply, including on failure.
+void Enrollment::acceptEnrollment(const Commission& m, const Packet& wire,
+                                  EnrollmentStore& store) {
+  Bytes<16> tag;
+  std::copy_n(m.fields.begin() + 120, 16, tag.begin());
+  Bytes<104> plain;
+  Bytes<12> iv{};
+  bool ok = crypto::Gcm(false, enroll_key_, iv, wire.bytes.data(), 44,
+                        m.fields.data() + 16, 104, plain.data(), tag);
+  if (ok) {
+    TransferCredentials(false, credentials_, plain);
+    ok = store.commit(credentials_, outgoing_, wire);
+  }
+  crypto::Wipe(plain.data(), 104);
+  cancel();
+}
+
+// Save the response before sending it so the hub can recover a lost reply.
+bool Enrollment::finishApproval(const Commission& m, const Packet& wire,
+                                EnrollmentStore& store, Packet& reply) {
+  if (!crypto::Equal(proofs_.device.data(), m.fields.data() + 16, 32)) {
+    cancel();
+    return false;
+  }
+  Packet final;
+  bool ok = makeEnrollment(final) && store.commit(credentials_, wire, final);
+  cancel();
+  if (ok) reply = final;
+  return ok;
+}
+
 bool Enrollment::receive(uint64_t now, const Address& from, const Packet& wire,
                          EnrollmentStore& store, Packet& reply) {
   return hub_role_ ? receiveFor<true>(now, from, wire, store, reply)
@@ -198,47 +252,12 @@ bool Enrollment::receiveFor(uint64_t now, const Address& from,
   Commission next{Step::Ready, device_, nonce_};
   next.size = 48;
   if (!Hub && m.step == Step::Invite) {
-    if (!std::equal(hub_.begin(), hub_.end(), m.fields.begin() + 16) ||
-        !std::equal(credentials_.network.id.begin(),
-                    credentials_.network.id.end(), m.fields.begin() + 22) ||
-        channel_ != m.fields[30]) {
-      return false;
-    }
-    invite_ = wire;
-    std::copy_n(m.fields.begin(), 16, hub_nonce_.begin());
-    next.step = Step::Request;
-    next.size = 81;
-    std::copy(share_.begin(), share_.end(), next.fields.begin() + 16);
-    std::copy(hub_nonce_.begin(), hub_nonce_.end(), next.fields.begin());
-    if (!advance(now, next) || !exchangeKeys(outgoing_)) {
-      cancel();
-      return false;
-    }
-    expected_ = Step::HubProof;
+    if (!acceptInvite(now, m, wire, next)) return false;
   } else if (!Hub && m.step == Step::Enroll) {
-    Bytes<16> tag;
-    std::copy_n(m.fields.begin() + 120, 16, tag.begin());
-    Bytes<104> plain;
-    Bytes<12> iv{};
-    bool ok = crypto::Gcm(false, enroll_key_, iv, wire.bytes.data(), 44,
-                          m.fields.data() + 16, 104, plain.data(), tag);
-    if (ok) {
-      TransferCredentials(false, credentials_, plain);
-      ok = store.commit(credentials_, outgoing_, wire);
-    }
-    crypto::Wipe(plain.data(), 104);
-    cancel();
+    acceptEnrollment(m, wire, store);
     return false;
   } else if (Hub && m.step == Step::DeviceProof) {
-    if (!crypto::Equal(proofs_.device.data(), m.fields.data() + 16, 32)) {
-      cancel();
-      return false;
-    }
-    Packet final;
-    bool ok = makeEnrollment(final) && store.commit(credentials_, wire, final);
-    cancel();
-    if (ok) reply = final;
-    return ok;
+    return finishApproval(m, wire, store, reply);
   } else {
     if (Hub) {
       if (!exchangeKeys(wire)) {

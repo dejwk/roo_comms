@@ -72,6 +72,15 @@ class Enrollment {
              uint8_t channel, const Packet& discover, const Pin& pin);
   bool advance(uint64_t now, const Commission& message);
   bool exchangeKeys(const Packet& request);
+  bool acceptInvite(uint64_t now, const Commission& m, const Packet& wire,
+                    Commission& next);
+
+  void acceptEnrollment(const Commission& m, const Packet& wire,
+                        EnrollmentStore& store);
+
+  bool finishApproval(const Commission& m, const Packet& wire,
+                      EnrollmentStore& store, Packet& reply);
+
   bool makeEnrollment(Packet& packet);
   Address hub_{};
   Address device_{};
