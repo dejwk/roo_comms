@@ -1,5 +1,4 @@
 #include <Arduino.h>
-#include <esp_timer.h>
 
 #include "roo_comms/radio/esp_now_link.h"
 #include "roo_comms/radio/local_pairing.h"
@@ -20,7 +19,14 @@ roo_prefs::Collection meter("plug-meter");
 roo_prefs::RetainedPref<uint64_t>::Cache total_cache{};
 roo_prefs::RetainedPref<uint64_t> total(meter, "wh", total_cache);
 
+void Report();
+roo_scheduler::SingletonTask report(scheduler, Report);
+
 struct Events : TerminalEvents {
+  void pairingChanged(bool active) override {
+    if (!active) report.scheduleNow();
+  }
+
   bool on = false;
   bool apply(uint32_t value) override {
     on = value != 0;
@@ -35,8 +41,33 @@ struct Events : TerminalEvents {
 } events;
 Descriptor role;
 PairingMemory memory;
-std::unique_ptr<TerminalStation> device;
+TerminalStation device(store, radio_link, events);
 LocalPairing pairing(scheduler, 4, memory);
+
+void Report() {
+  if (device.pairing() || device.endpoint() == nullptr ||
+      device.endpoint()->status() == Status::PairingLost) {
+    return;
+  }
+  device.publishState({});
+  report.scheduleAfter(roo_time::Seconds(60));
+}
+
+void ReadConsole() {
+  if (device.pairing() || device.endpoint() == nullptr) return;
+  int key = Serial.read();
+  // 'w' simulates one additional Wh from a persistent meter.
+  if (key == 'w' && total.get() != UINT64_MAX &&
+      total_cache.state != roo_prefs::RetainedPref<uint64_t>::State::kUnknown &&
+      total.set(total.get() + 1)) {
+    report.scheduleNow();
+  } else if (key == 't') {
+    device.setLocalOutputs(events.on ? 0 : 1);
+  }
+}
+
+roo_scheduler::RepetitiveTask console(scheduler, roo_time::Millis(20),
+                                      ReadConsole);
 }  // namespace
 
 void setup() {
@@ -49,37 +80,10 @@ void setup() {
       store.load(StorageSource::CurrentInstallation) != Read::Ok) {
     return;
   }
-  device = std::make_unique<TerminalStation>(store, radio_link, events);
-  if (!device->begin()) {
-    device.reset();
-    return;
-  }
-  pairing.listen(*device, role, kActuator);
+  if (!device.begin()) return;
+  pairing.listen(device, role, kActuator);
+  report.scheduleNow();
+  console.start();
 }
 
-void loop() {
-  if (device == nullptr) {
-    delay(10);
-    return;
-  }
-  uint64_t now = esp_timer_get_time() / 1000;
-  scheduler.executeEligibleTasks();
-  static uint64_t next = 0;
-  if (!device->pairing() && device->endpoint() != nullptr) {
-    int key = Serial.read();
-    // 'w' simulates one additional Wh from a persistent meter.
-    if (key == 'w' && total.get() != UINT64_MAX &&
-        total_cache.state !=
-            roo_prefs::RetainedPref<uint64_t>::State::kUnknown &&
-        total.set(total.get() + 1)) {
-      next = now;
-    }
-    if (key == 't') {
-      device->setLocalOutputs(events.on ? 0 : 1);
-    } else if (now >= next) {
-      device->publishState({});
-      next = now + 60000;
-    }
-  }
-  delay(5);
-}
+void loop() { scheduler.run(); }

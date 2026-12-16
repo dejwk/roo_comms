@@ -1,7 +1,6 @@
 #include <Arduino.h>
 
 #include <cstring>
-#include <memory>
 
 #include "roo_comms/radio/esp_now_link.h"
 #include "roo_comms/radio/hub_station.h"
@@ -95,22 +94,25 @@ class Events : public HubEvents {
     }
   }
 } events;
-std::unique_ptr<HubStation> hub;
-void command(char* line) {
+// This standalone hub has no trusted UTC source. A restart during final
+// enrollment delivery requires opening a new replacement pairing.
+HubStation hub(registry, radio_link, events);
+
+void CommandLine(char* line) {
   char* state = nullptr;
   char* verb = strtok_r(line, " ", &state);
   if (verb == nullptr) return;
   if (strcmp(verb, "open") == 0) {
-    hub->openPairing();
+    hub.openPairing();
     Serial.println("Pairing open for two minutes.");
     return;
   }
   if (strcmp(verb, "cancel") == 0) {
-    hub->cancel();
+    hub.cancel();
     return;
   }
   if (strcmp(verb, "reset-members") == 0) {
-    Serial.println(hub->reset() ? "Registry reset." : "Storage error.");
+    Serial.println(hub.reset() ? "Registry reset." : "Storage error.");
     return;
   }
   char* arg = strtok_r(nullptr, " ", &state);
@@ -122,9 +124,9 @@ void command(char* line) {
     char* digits = strtok_r(nullptr, " ", &state);
     if (digits != nullptr) {
       Serial.println(events.shown == addr &&
-                             hub->approve(addr, events.displayed, digits,
-                                          strlen(digits),
-                                          strcmp(verb, "replace") == 0)
+                             hub.approve(addr, events.displayed, digits,
+                                         strlen(digits),
+                                         strcmp(verb, "replace") == 0)
                          ? "Approved."
                          : "Approval rejected.");
     }
@@ -132,11 +134,7 @@ void command(char* line) {
   }
   const Entry* entry = registry.device(addr);
   Profile profile;
-  if (entry == nullptr ||
-      !DecodeProfile(entry->descriptor.data(), entry->descriptor_size,
-                     entry->capabilities, profile)) {
-    return;
-  }
+  if (entry == nullptr || !entry->profile(profile)) return;
   bool on = strcmp(verb, "on") == 0;
   bool read = strcmp(verb, "read") == 0;
   if (!read && !on && strcmp(verb, "off") != 0) return;
@@ -150,9 +148,33 @@ void command(char* line) {
   } else {
     return;
   }
-  Serial.println(hub->command(addr, msg) != 0 ? "Request sent."
-                                              : "Cannot send request.");
+  Serial.println(hub.command(addr, msg) != 0 ? "Request sent."
+                                             : "Cannot send request.");
 }
+
+void ReadConsole() {
+  auto& line = events.line;
+  auto& used = events.used;
+  auto& overflow = events.overflow;
+  while (Serial.available() > 0) {
+    char c = Serial.read();
+    if (c == '\r') continue;
+    if (c == '\n') {
+      line[used] = 0;
+      if (!overflow) CommandLine(line);
+      crypto::Wipe(line, sizeof(line));
+      used = 0;
+      overflow = false;
+    } else if (used + 1 < sizeof(line)) {
+      line[used++] = c;
+    } else {
+      overflow = true;
+    }
+  }
+}
+
+roo_scheduler::RepetitiveTask console(scheduler, roo_time::Millis(20),
+                                      ReadConsole);
 }  // namespace
 void setup() {
   Serial.begin(115200);
@@ -165,41 +187,11 @@ void setup() {
     Serial.println("Cannot load hub registry.");
     return;
   }
-  hub = std::make_unique<HubStation>(registry, radio_link, events);
-  if (!hub->begin()) {
-    hub.reset();
-    return;
-  }
+  if (!hub.begin()) return;
+  console.start();
   Serial.println(
       "Commands: open, cancel, pair MAC PAIRING_KEY, replace MAC PAIRING_KEY, "
       "read MAC, on MAC, off MAC, reset-members");
 }
 
-void loop() {
-  if (hub == nullptr) {
-    delay(10);
-    return;
-  }
-  // This standalone hub has no trusted UTC source. A restart during final
-  // enrollment delivery requires opening a new replacement pairing.
-  scheduler.executeEligibleTasks();
-  auto& line = events.line;
-  auto& used = events.used;
-  auto& overflow = events.overflow;
-  while (Serial.available() > 0) {
-    char c = Serial.read();
-    if (c == '\r') continue;
-    if (c == '\n') {
-      line[used] = 0;
-      if (!overflow) command(line);
-      crypto::Wipe(line, sizeof(line));
-      used = 0;
-      overflow = false;
-    } else if (used + 1 < sizeof(line)) {
-      line[used++] = c;
-    } else {
-      overflow = true;
-    }
-  }
-  scheduler.delay(roo_time::Millis(1));
-}
+void loop() { scheduler.run(); }

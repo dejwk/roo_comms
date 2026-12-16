@@ -1,8 +1,4 @@
 #include <Arduino.h>
-#include <esp_timer.h>
-
-#include <cstring>
-#include <memory>
 
 #include "roo_comms/radio/esp_now_link.h"
 #include "roo_comms/radio/local_pairing.h"
@@ -32,14 +28,70 @@ PreferenceBlobs alternate("roo-v1-device-b");
 PreferenceBlobs heads("roo-v1-device-h");
 WitnessedBlobs blobs(primary, alternate, heads);
 PairingStore store(blobs);
+unsigned sent = 0;
+bool waiting = false;
+uint64_t started = 0;
+void Measure();
+roo_scheduler::RepetitiveTask measurements(scheduler, roo_time::Seconds(1),
+                                           Measure);
+
 class Events : public TerminalEvents {
+  void statusChanged(Status status) override {
+    if (!waiting || status == Status::Pending) return;
+    const char* outcome = "local_error";
+    if (status == Status::Recognized) {
+      outcome = "recognized";
+    } else if (status == Status::Unconfirmed) {
+      outcome = "timeout";
+    } else if (status == Status::PairingLost) {
+      outcome = "pairing_lost";
+    }
+    Serial.printf("%u,%s,%lu\n", sent, outcome,
+                  static_cast<unsigned long>(radio_link.now() - started));
+    waiting = false;
+    if (sent == 1000 || status == Status::PairingLost) measurements.stop();
+  }
+
   void enrolled(const Address&) override {
     Serial.println("Enrolled with hub.");
   }
 } events;
-std::unique_ptr<TerminalStation> device;
+TerminalStation device(store, radio_link, events);
 Descriptor descriptor;
 LocalPairing pairing(scheduler, ROO_PAIRING_BUTTON, pairing_memory);
+
+// Each row measures a real radio exchange with five fixed bench inputs.
+void Measure() {
+  if (waiting || device.pairing()) return;
+  State msg;
+  auto* sample = msg.mutable_sensor();
+  sample->add_probe_temperatures_celsius(20);
+  sample->set_aht20_temperature_celsius(20);
+  sample->set_aht20_humidity_percent(50);
+  sample->set_bmp280_temperature_celsius(20);
+  sample->set_bmp280_pressure_pa(100000);
+  ++sent;
+  started = radio_link.now();
+  const bool queued = device.publishState(msg, Check::Now, ROO_CHECK_BUDGET_MS);
+  waiting = queued && device.endpoint()->status() == Status::Pending;
+  if (!waiting) {
+    Serial.printf("%u,local_error,0\n", sent);
+    if (sent == 1000) measurements.stop();
+  }
+}
+
+void ReadConsole() {
+  if (measurements.is_active() || device.endpoint() == nullptr ||
+      Serial.read() != 'b') {
+    return;
+  }
+  sent = 0;
+  Serial.println("sample,outcome,elapsed_ms");
+  measurements.startInstantly();
+}
+
+roo_scheduler::RepetitiveTask console(scheduler, roo_time::Millis(20),
+                                      ReadConsole);
 }  // namespace
 void setup() {
   Serial.begin(115200);
@@ -51,12 +103,9 @@ void setup() {
   descriptor.mutable_sensor()->set_temperature_probe_count(1);
   descriptor.mutable_sensor()->set_has_aht20(true);
   descriptor.mutable_sensor()->set_has_bmp280(true);
-  device = std::make_unique<TerminalStation>(store, radio_link, events);
-  if (!device->begin()) {
-    device.reset();
-    return;
-  }
-  pairing.listen(*device, descriptor);
+  if (!device.begin()) return;
+  pairing.listen(device, descriptor);
+  console.start();
   Serial.printf("Station MAC: %02X:%02X:%02X:%02X:%02X:%02X\n",
                 radio_link.address()[0], radio_link.address()[1],
                 radio_link.address()[2], radio_link.address()[3],
@@ -68,66 +117,4 @@ void setup() {
       "cancel.");
 }
 
-void loop() {
-  if (device == nullptr) {
-    delay(10);
-    return;
-  }
-  uint64_t now = esp_timer_get_time() / 1000;
-  scheduler.executeEligibleTasks();
-  // Send 1,000 checked, environmental samples at one-second intervals. Each
-  // row measures a real radio exchange. The five values are bench inputs.
-  static unsigned sent = 0;
-  static bool running = false;
-  static bool waiting = false;
-  static uint64_t started = 0;
-  static uint64_t next_send = 0;
-  const auto* endpoint = device->endpoint();
-  if (!running && endpoint != nullptr && Serial.available() > 0 &&
-      Serial.read() == 'b') {
-    running = true;
-    sent = 0;
-    next_send = now;
-    Serial.println("sample,outcome,elapsed_ms");
-  }
-  if (waiting && endpoint != nullptr && endpoint->status() != Status::Pending) {
-    const char* outcome = "local_error";
-    switch (endpoint->status()) {
-      case Status::Recognized:
-        outcome = "recognized";
-        break;
-      case Status::Unconfirmed:
-        outcome = "timeout";
-        break;
-      case Status::PairingLost:
-        outcome = "pairing_lost";
-        break;
-      default:
-        break;
-    }
-    Serial.printf("%u,%s,%lu\n", sent, outcome,
-                  static_cast<unsigned long>(now - started));
-    waiting = false;
-    if (sent == 1000 || endpoint->status() == Status::PairingLost) {
-      running = false;
-    }
-  }
-  if (running && !waiting && now >= next_send && !device->pairing()) {
-    State msg;
-    auto* sample = msg.mutable_sensor();
-    sample->add_probe_temperatures_celsius(20);
-    sample->set_aht20_temperature_celsius(20);
-    sample->set_aht20_humidity_percent(50);
-    sample->set_bmp280_temperature_celsius(20);
-    sample->set_bmp280_pressure_pa(100000);
-    ++sent;
-    started = now;
-    next_send = now + 1000;
-    waiting = device->publishState(msg, Check::Now, ROO_CHECK_BUDGET_MS);
-    if (!waiting) {
-      Serial.printf("%u,local_error,0\n", sent);
-      if (sent == 1000) running = false;
-    }
-  }
-  scheduler.delay(roo_time::Millis(1));
-}
+void loop() { scheduler.run(); }

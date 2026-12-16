@@ -1,5 +1,4 @@
 #include <Arduino.h>
-#include <esp_timer.h>
 
 #include "roo_comms/radio/binary_reports.h"
 #include "roo_comms/radio/esp_now_link.h"
@@ -18,11 +17,45 @@ PreferenceBlobs backup("motion-b");
 PreferenceBlobs heads("motion-h");
 WitnessedBlobs records(primary, backup, heads);
 PairingStore store(records);
-TerminalEvents events;
+void Sample(bool edge);
+roo_scheduler::SingletonTask refresh(scheduler, [] { Sample(false); });
+
+struct Events : TerminalEvents {
+  void pairingChanged(bool active) override {
+    if (!active) refresh.scheduleNow();
+  }
+
+  void enrolled(const Address&) override { reports = BinaryReports(kHoldMs); }
+} events;
 Descriptor role;
 PairingMemory memory;
-std::unique_ptr<TerminalStation> device;
+TerminalStation device(store, radio_link, events);
 LocalPairing pairing(scheduler, 4, memory);
+
+// Each edge extends the hold, even if a short pulse has already ended.
+void Sample(bool edge) {
+  if (device.pairing() || device.endpoint() == nullptr ||
+      device.endpoint()->status() == Status::PairingLost) {
+    return;
+  }
+  State state;
+  if (reports.sample(radio_link.now(), edge || digitalRead(kInput) == LOW,
+                     state)) {
+    device.publishState(state);
+  }
+  refresh.scheduleOn(roo_time::Uptime::Start() +
+                     roo_time::Millis(reports.deadline()));
+}
+
+roo_scheduler::Task motion([] { Sample(true); });
+
+void ARDUINO_ISR_ATTR InputChanged() {
+#if ROO_THREADS_HAS_ISR_SUPPORT
+  scheduler.tryScheduleNowFromIsr(motion);
+#elif defined(ROO_TESTING)
+  scheduler.scheduleNow(motion);
+#endif
+}
 }  // namespace
 
 void setup() {
@@ -36,25 +69,10 @@ void setup() {
       store.load(StorageSource::CurrentInstallation) != Read::Ok) {
     return;
   }
-  device = std::make_unique<TerminalStation>(store, radio_link, events);
-  if (!device->begin()) {
-    device.reset();
-    return;
-  }
-  pairing.listen(*device, role);
+  if (!device.begin()) return;
+  pairing.listen(device, role);
+  attachInterrupt(digitalPinToInterrupt(kInput), InputChanged, CHANGE);
+  refresh.scheduleNow();
 }
 
-void loop() {
-  if (device == nullptr) {
-    delay(10);
-    return;
-  }
-  uint64_t now = esp_timer_get_time() / 1000;
-  scheduler.executeEligibleTasks();
-  State state;
-  if (!device->pairing() && device->endpoint() != nullptr &&
-      reports.sample(now, digitalRead(kInput) == LOW, state)) {
-    device->publishState(state);
-  }
-  delay(5);
-}
+void loop() { scheduler.run(); }
