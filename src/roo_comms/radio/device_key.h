@@ -27,9 +27,9 @@ bool ReplacePin(Blobs& storage, const Address& device, PinCache& cache,
                 Pin& pin, uint8_t width = ROO_COMMS_PIN_DIGITS,
                 Entropy random = detail::Random);
 
-/// Button actions emitted once per press. Only a deliberate short press
+/// Button actions after debouncing. Only a deliberate short press
 /// during the classic ESP32 BOOT prompt uses Tap.
-enum class Press { None, Tap, Pair, Cancel };
+enum class Press { None, Tap, Pair, Cancel, Forget };
 
 /// Application-level hold timer. Sample on the station task.
 class PairingButton {
@@ -38,7 +38,9 @@ class PairingButton {
   void consume();
 
   /// Returns the next action. Releasing a handled press rearms the button.
-  Press update(uint64_t now, bool down, bool pairing);
+  /// A new press while pairing cancels immediately. If @p paired, continuing
+  /// that second press for five seconds requests local removal once.
+  Press update(uint64_t now, bool down, bool pairing, bool paired = false);
 
   /// Inhibit sleep until the input settles or a hold completes.
   bool holding() const { return deadline() != UINT64_MAX; }

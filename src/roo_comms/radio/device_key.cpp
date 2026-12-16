@@ -100,7 +100,8 @@ uint64_t PairingButton::deadline() const {
   return raw_ != pressed_ ? changed_at_ + kDebounceMs : hold_at_;
 }
 
-Press PairingButton::update(uint64_t now, bool down, bool pairing) {
+Press PairingButton::update(uint64_t now, bool down, bool pairing,
+                            bool paired) {
   if (down != raw_) {
     raw_ = down;
     changed_at_ = now;
@@ -117,14 +118,16 @@ Press PairingButton::update(uint64_t now, bool down, bool pairing) {
     }
     if (pairing) {
       consume();
+      if (paired) hold_at_ = changed_at_ + 5000;
       return Press::Cancel;
     }
     // Count the debounce interval toward the two-second hold.
     hold_at_ = changed_at_ + 2000;
   }
-  if (!pressed_ || consumed_ || now < hold_at_) return Press::None;
+  if (!pressed_ || hold_at_ == UINT64_MAX || now < hold_at_) return Press::None;
+  const Press action = consumed_ ? Press::Forget : Press::Pair;
   consume();
-  return Press::Pair;
+  return action;
 }
 }  // namespace radio
 }  // namespace roo_comms

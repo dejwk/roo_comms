@@ -169,7 +169,8 @@ The operator opens a two-minute pairing window on the intended hub. The device h
 | Fresh press during normal operation, including a button wake | Start the hold timer and inhibit deep sleep, even if a report finishes. On a button wake, keep the radio off until the press is resolved. |
 | Release before two seconds | Resume the existing reporting schedule. If nothing is due or pending, go back to sleep for the remaining interval. |
 | Held for two seconds | Open the device's two-minute pairing window once. Release leaves pairing active. |
-| New press while pairing | Cancel locally and consume this press until release. If the device has sent step 5, the hub can already commit. Follow [lost-confirmation recovery](#failures-retries-and-replacement) in that case. |
+| New press while pairing | Cancel locally after 20 ms of debounce. Release before five seconds to retain the previous enrollment. If the device has sent step 5, the hub can already commit. Follow [lost-confirmation recovery](#failures-retries-and-replacement) in that case. |
+| Continue holding that second press for five seconds on an enrolled device | Forget the local enrollment and retain the PIN. This does not revoke the hub entry. Remove it at the hub or explicitly approve a replacement. |
 
 **Button wake rules.** Normally arm wakeup on the pressed level. A stuck button can drain the battery by keeping the sensor awake or waking it repeatedly. If a consumed press is still down after recovery, cancellation, completion or timeout, arm wakeup on the released level and allow sleep. Preserve that choice across timer wakes while held. On release, rearm wakeup on press and resume the schedule. Keep the next reporting deadline across button wakes and skip missed sampling periods. Apply the [checkpoint rules](#persistent-state-and-deep-sleep) independently of the button state.
 

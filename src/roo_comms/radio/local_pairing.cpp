@@ -138,9 +138,12 @@ void LocalPairing::begin(Blobs& storage) {
 
 void LocalPairing::sample(TerminalStation* station) {
   const Press action =
-      button_.update(Now(), down(), station != nullptr && station->pairing());
+      button_.update(Now(), down(), station != nullptr && station->pairing(),
+                     station != nullptr && station->endpoint() != nullptr);
   if (action == Press::Cancel) {
     station->cancel();
+  } else if (action == Press::Forget) {
+    station->forget();
   } else if (action == Press::Pair) {
     requested_ = true;
   }

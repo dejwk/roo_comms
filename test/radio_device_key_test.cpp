@@ -16,6 +16,30 @@ struct CountingBlobs : testing::MemoryBlobs {
   }
 };
 
+// Verifies a first hold cannot forget, a short second press cancels, and
+// only a continued second hold after cancellation forgets the pairing.
+TEST(DeviceKey, ForgetGesture) {
+  PairingButton button;
+  button.update(0, true, false, true);
+  button.update(20, true, false, true);
+  EXPECT_EQ(button.update(2000, true, false, true), Press::Pair);
+  EXPECT_EQ(button.update(8000, true, true, true), Press::None);
+  button.update(8100, false, true, true);
+  button.update(8120, false, true, true);
+  button.update(8200, true, true, true);
+  EXPECT_EQ(button.update(8220, true, true, true), Press::Cancel);
+  EXPECT_EQ(button.deadline(), 13200u);
+  button.update(13199, false, false, true);
+  EXPECT_EQ(button.update(13219, false, false, true), Press::None);
+  EXPECT_FALSE(button.holding());
+  button.update(14000, true, true, true);
+  EXPECT_EQ(button.update(14020, true, true, true), Press::Cancel);
+  EXPECT_EQ(button.update(18999, true, false, true), Press::None);
+  EXPECT_EQ(button.update(19000, true, false, true), Press::Forget);
+  EXPECT_FALSE(button.holding());
+  EXPECT_EQ(button.update(25000, true, false, false), Press::None);
+}
+
 // Verifies rejection sampling, leading zeros, trusted wakes, cache damage,
 // label persistence and explicit replacement under a new default.
 TEST(DeviceKey, RetainedProfile) {
