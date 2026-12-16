@@ -62,7 +62,17 @@ class TerminalStation : public Station, private JournalStore, private Delivery {
                   TerminalOptions options = {});
   ~TerminalStation() override;
 
+  /// Restores the stored role for applications that already checked it.
   bool begin() override;
+
+  /// Restores only enrollments matching @p hardware and @p flags. A mismatch
+  /// keeps local pairing and forget available with no active endpoint.
+  bool begin(const Descriptor& hardware, uint8_t flags = 0);
+
+  /// Returns true for any stored enrollment, including a disabled one.
+  bool hasPairing() const { return store_.current() != nullptr; }
+
+  /// Closes discovery and returns to the enrolled channel.
   void cancel() override;
 
   /// Cancels discovery and retires the local pairing, preserving the PIN.

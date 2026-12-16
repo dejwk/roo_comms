@@ -12,34 +12,44 @@ namespace roo_comms {
 namespace radio {
 
 /// Ready invites the application to take a fresh sample. Error indicates a
-/// storage or radio startup failure.
-enum class DeviceState { Startup, Unpaired, Pairing, Ready, Error };
+/// storage or radio startup failure. Incompatible keeps the old credentials
+/// disabled until the owner pairs again or explicitly calls forget().
+enum class DeviceState {
+  Startup,
+  Unpaired,
+  Pairing,
+  Ready,
+  Incompatible,
+  Error
+};
 
 /// Sent means local completion without a requested receipt. Only Confirmed
 /// proves hub reception. Interrupted means pairing changed during a report.
 enum class ReportResult { Sent, Confirmed, Unconfirmed, Failed, Interrupted };
 
+/// Optional device behavior. Actuators always keep the radio on.
+struct DeviceOptions {
+  /// Supplies output control and measurements. Must outlive this device.
+  TerminalEvents* events = nullptr;
+
+  /// Include the common power sample in each report.
+  bool reports_power = false;
+
+  /// Keep a sensor listening and check membership between reports.
+  bool always_on = false;
+
+  /// Zero disables periodic membership checks.
+  uint32_t check_interval_ms = kDefaultCheckIntervalMs;
+
+  /// ESP-NOW mode shared with the hub and any repeaters.
+  Mode mode = kLongRangeMode;
+};
+
 /// Scheduler-driven secure ESP-NOW terminal. Keep one instance alive for the
 /// lifetime of the radio. Call application methods on the scheduler task.
 class PairableDevice final : private TerminalEvents {
  public:
-  /// Optional device behavior. Actuators always keep the radio on.
-  struct Options {
-    /// Supplies output control and measurements. Must outlive this device.
-    TerminalEvents* events = nullptr;
-
-    /// Include the common power sample in each report.
-    bool reports_power = false;
-
-    /// Keep a sensor listening and check membership between reports.
-    bool always_on = false;
-
-    /// Zero disables periodic membership checks.
-    uint32_t check_interval_ms = kDefaultCheckIntervalMs;
-
-    /// ESP-NOW mode shared with the hub and any repeaters.
-    Mode mode = kLongRangeMode;
-  };
+  using Options = DeviceOptions;
 
   /// Place in trusted RTC memory. Never restore this from a backup.
   struct Memory {
@@ -59,21 +69,18 @@ class PairableDevice final : private TerminalEvents {
   /// Starts button handling and enrollment once, before enabling Wi-Fi.
   /// Keep @p descriptor alive and unchanged. @p on_state runs on the scheduler
   /// after transitions, including initial readiness. Routine sampling starts
-  /// with Wi-Fi off. Zero @p check_interval_ms disables routine receipt checks.
+  /// with Wi-Fi off. Use @p options to supply long-lived hardware callbacks
+  /// and configure checks. Actuators require TerminalEvents::apply().
   void begin(const Descriptor& descriptor,
-             std::function<void(DeviceState)> on_state,
-             uint32_t check_interval_ms = kDefaultCheckIntervalMs);
-
-  /// Starts a sensor or powered device with hardware callbacks. For actuators
-  /// provide an events object implementing apply() before starting the radio.
-  void begin(const Descriptor& descriptor,
-             std::function<void(DeviceState)> on_state, Options options);
+             std::function<void(DeviceState)> on_state, Options options = {});
 
   /// Forgets this installation on the scheduler task, preserving the PIN.
   /// Interrupts a pending report. Remove the hub entry separately.
   bool forget();
 
   /// Persists and applies a local actuator change, then publishes its state.
+  /// False can mean publication or application failed after the durable
+  /// target changed. Retry with an absolute target.
   bool setLocalOutputs(uint32_t outputs, Check check = Check::IfDue);
 
   /// Returns the last state delivered to the application.

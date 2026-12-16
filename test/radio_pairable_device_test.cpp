@@ -192,6 +192,42 @@ TEST_F(Sensor, ReceiptTimeout) {
   EXPECT_EQ(completions, 2u);
 }
 
+// Verifies a firmware change cannot apply a saved two-port mask to a
+// single-port relay, and the owner can still remove the disabled pairing.
+TEST_F(Sensor, ChangedActuatorHardware) {
+  descriptor.mutable_relay()->set_port_count(2);
+  enroll(kActuator);
+  PairingStore boot(storage);
+  ASSERT_EQ(boot.load(StorageSource::CurrentInstallation), Read::Ok);
+  Journal journal = boot.journal();
+  journal.outputs = 2;
+  ASSERT_TRUE(boot.save(boot.current()->credentials.member.id, journal));
+  descriptor.mutable_relay()->set_port_count(1);
+  struct Hardware : TerminalEvents {
+    bool apply(uint32_t) override {
+      ADD_FAILURE() << "Incompatible target reached the hardware";
+      return false;
+    }
+  } hardware;
+  DeviceOptions options;
+  options.events = &hardware;
+  device.begin(descriptor, {}, options);
+  scheduler.executeEligibleTasks();
+  EXPECT_EQ(device.state(), DeviceState::Incompatible);
+  EXPECT_FALSE(device.setLocalOutputs(1));
+  ASSERT_TRUE(device.forget());
+  EXPECT_EQ(device.state(), DeviceState::Unpaired);
+}
+
+// Verifies a sleeping sensor checks framing before inviting a sample.
+TEST_F(Sensor, ChangedPowerCapability) {
+  enroll(kPower);
+  device.begin(descriptor, {});
+  scheduler.executeEligibleTasks();
+  EXPECT_EQ(device.state(), DeviceState::Incompatible);
+  EXPECT_FALSE(device.publishState({}, [](ReportResult) { FAIL(); }));
+}
+
 }  // namespace
 }  // namespace radio
 }  // namespace roo_comms

@@ -92,6 +92,13 @@ bool TerminalStation::begin() {
   return attach() && activate(channel());
 }
 
+bool TerminalStation::begin(const Descriptor& hardware, uint8_t flags) {
+  const Pairing* stored = store_.current();
+  if (stored == nullptr || stored->matches(hardware, flags)) return begin();
+  unbind();
+  return initialize() && activate(link_.first());
+}
+
 bool TerminalStation::forget() {
   if (!active()) return false;
   const bool paired = store_.current() != nullptr;

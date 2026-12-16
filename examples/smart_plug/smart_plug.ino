@@ -70,8 +70,10 @@ void setup() {
       role,
       [](DeviceState state) {
         if (state == DeviceState::Ready) report.scheduleNow();
-        if (state == DeviceState::Unpaired || state == DeviceState::Error)
+        if (state == DeviceState::Unpaired ||
+            state == DeviceState::Incompatible || state == DeviceState::Error) {
           events.apply(0);
+        }
       },
       options);
   console.start();

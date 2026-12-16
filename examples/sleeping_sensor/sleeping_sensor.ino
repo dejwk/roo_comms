@@ -63,7 +63,8 @@ void Sleep() {
 }
 
 void OnState(DeviceState state) {
-  if (state == DeviceState::Unpaired || state == DeviceState::Error) {
+  if (state == DeviceState::Unpaired || state == DeviceState::Incompatible ||
+      state == DeviceState::Error) {
     Sleep();
     return;
   }
@@ -88,7 +89,9 @@ void setup() {
   }
   if (esp_reset_reason() != ESP_RST_DEEPSLEEP) sleep_state.due_us = WallUs();
   descriptor.mutable_sensor()->set_temperature_probe_count(1);
-  device.begin(descriptor, OnState, checks.get());
+  DeviceOptions options;
+  options.check_interval_ms = checks.get();
+  device.begin(descriptor, OnState, options);
 }
 
 void loop() { scheduler.run(); }

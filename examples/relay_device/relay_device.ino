@@ -45,7 +45,8 @@ void setup() {
   device.begin(
       descriptor,
       [](DeviceState state) {
-        if (state == DeviceState::Unpaired || state == DeviceState::Error) {
+        if (state == DeviceState::Unpaired ||
+            state == DeviceState::Incompatible || state == DeviceState::Error) {
           digitalWrite(kOutput, LOW);
         }
       },

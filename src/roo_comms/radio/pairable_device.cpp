@@ -45,14 +45,6 @@ PairableDevice::PairableDevice(roo_scheduler::SchedulingService& scheduler,
 
 void PairableDevice::begin(const Descriptor& descriptor,
                            std::function<void(DeviceState)> on_state,
-                           uint32_t check_interval_ms) {
-  Options options;
-  options.check_interval_ms = check_interval_ms;
-  begin(descriptor, std::move(on_state), options);
-}
-
-void PairableDevice::begin(const Descriptor& descriptor,
-                           std::function<void(DeviceState)> on_state,
                            Options options) {
   if (descriptor_ != nullptr) return;
   descriptor_ = &descriptor;
@@ -80,7 +72,8 @@ void PairableDevice::transition(DeviceState state) {
   if (signaler_ != nullptr) {
     if (state == DeviceState::Pairing) {
       signaler_->signalPairing();
-    } else if (state == DeviceState::Unpaired) {
+    } else if (state == DeviceState::Unpaired ||
+               state == DeviceState::Incompatible) {
       signaler_->signalUnpaired();
     } else if (state == DeviceState::Ready) {
       signaler_->signalReady();
@@ -170,7 +163,7 @@ bool PairableDevice::startRadio() {
   auto station = std::make_unique<TerminalStation>(
       store_, link_, static_cast<TerminalEvents&>(*this),
       TerminalOptions{options_.check_interval_ms, options_.always_on});
-  if (!station->begin()) return false;
+  if (!station->begin(*descriptor_, flags_)) return false;
   if (IsTimerWake()) {
     const int64_t elapsed = WallUs() - memory_.sleep_start_us;
     if (elapsed >= 0) {
@@ -211,8 +204,14 @@ void PairableDevice::serviceBeforeRadio() {
     return;
   }
   if (state_ != DeviceState::Startup) return;
-  const bool paired = store_.current() != nullptr && store_.journal().lost == 0;
-  transition(paired ? DeviceState::Ready : DeviceState::Unpaired);
+  const Pairing* stored = store_.current();
+  if (stored == nullptr || store_.journal().lost != 0) {
+    transition(DeviceState::Unpaired);
+  } else {
+    transition(stored->matches(*descriptor_, flags_)
+                   ? DeviceState::Ready
+                   : DeviceState::Incompatible);
+  }
 }
 
 void PairableDevice::service() {
@@ -229,6 +228,9 @@ void PairableDevice::service() {
     } else if (station_->pairing()) {
       paired_until_ = 0;
       transition(DeviceState::Pairing);
+    } else if (endpoint == nullptr && station_->hasPairing() &&
+               store_.journal().lost == 0) {
+      transition(DeviceState::Incompatible);
     } else if (endpoint == nullptr ||
                endpoint->status() == Status::PairingLost) {
       paired_until_ = 0;

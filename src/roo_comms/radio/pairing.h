@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+
 #include "codec.h"
 #include "enrollment.h"
 
@@ -12,6 +14,19 @@ struct Pairing {
     return descriptor_size <= descriptor.size() &&
            DecodeProfile(descriptor.data(), descriptor_size, capabilities,
                          role);
+  }
+
+  /// Checks the firmware's advertised hardware and framing against the
+  /// original Discover before allowing this installation to control outputs.
+  bool matches(const Descriptor& hardware, uint8_t flags) const {
+    Bytes<64> encoded;
+    size_t size;
+    return capabilities == flags &&
+           roo_pb::Serialize(hardware, encoded.data(), encoded.size(), size) ==
+               roo_pb::Status::kOk &&
+           size == descriptor_size &&
+           std::equal(encoded.begin(), encoded.begin() + size,
+                      descriptor.begin());
   }
 
   Address device{};
