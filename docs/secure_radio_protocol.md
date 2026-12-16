@@ -303,6 +303,9 @@ The descriptor identifies the installed hardware. State reports what the termina
 | 4 | `Repeater` | Empty role. No application State, power reporting or Commands. Use standalone membership probes. |
 | 5 | `BinarySensor` | Declare one condition and, for motion or vibration, the [hold time](#environmental-and-binary-sensors). Report changes and refresh periodically. |
 | 6 | `SmartPlug` | One switched outlet. Advertise voltage, current, active power and cumulative energy independently. Support [absolute writes and reads](#smart-plugs). |
+| 1024 | `Custom` | Choose an application type ID of at least 1024 and up to 48 immutable configuration bytes. Declare 0–8 binary outputs. |
+
+For a custom terminal, set `accepts_commands` exactly when the output count is nonzero. Use the same masked operations as Relay under field 1024. The State carries up to 128 application-defined bytes and includes the output bitmap exactly when the terminal accepts commands. Assign a distinct type ID for each incompatible payload format. A hub application can supply a `HubDeviceFactory` to interpret a type it knows. The standard factory omits custom devices from the universe.
 
 Among the defined roles, require `accepts_commands` for Relay and SmartPlug and reject it for EnvironmentalSensor, BinarySensor and Repeater. A repeater must also leave `reports_power_state` false. Set `reports_power_state` on a terminal that can report its active power source, even without a battery gauge. Switching supplies or losing a reading never changes the capability byte. Any change to these framing flags requires a new enrollment.
 

@@ -15,8 +15,18 @@ uint32_t WireId(const Packet& p) {
   return id;
 }
 
-unsigned Ports(const Profile& p) {
-  return p.descriptor.has_smart_plug() ? 1 : p.descriptor.relay().port_count();
+const roo::comms::RelayCommand& MaskedCommand(const Command& cmd) {
+  return cmd.has_custom() ? cmd.custom() : cmd.relay();
+}
+
+uint32_t Mask(const Command& cmd) {
+  return cmd.has_smart_plug() ? cmd.smart_plug().has_on()
+                              : MaskedCommand(cmd).mask();
+}
+
+uint32_t Desired(const Command& cmd) {
+  return cmd.has_smart_plug() ? cmd.smart_plug().on()
+                              : MaskedCommand(cmd).outputs();
 }
 
 uint64_t RetryAt(uint64_t start, uint8_t attempts) {
@@ -32,8 +42,7 @@ Endpoint::Endpoint(bool hub, const Credentials& c, const Descriptor& d,
     : Endpoint(
           hub, c,
           Profile{d, static_cast<uint32_t>(d.role_case()),
-                  static_cast<uint8_t>(
-                      d.has_relay() || d.has_smart_plug() ? kActuator : 0)},
+                  static_cast<uint8_t>(OutputCount(d) != 0 ? kActuator : 0)},
           j, store, sink, interval, days) {}
 
 Endpoint::Endpoint(bool hub, const Credentials& c, const Profile& p,
@@ -56,8 +65,9 @@ Endpoint::Endpoint(bool hub, const Credentials& c, const Profile& p,
     journal_.initialized = 1;
   }
   if (j.lost != 0) status_ = Status::PairingLost;
-  if (hub && p.supported() && (p.flags & kActuator) != 0 && Ports(p) <= 8) {
-    capacity_ = Ports(p) + 1;
+  if (hub && p.supported() && (p.flags & kActuator) != 0 &&
+      OutputCount(p.descriptor) <= 8) {
+    capacity_ = OutputCount(p.descriptor) + 1;
     goals_ = std::make_unique<Goal[]>(capacity_);
   }
 }
@@ -174,12 +184,17 @@ bool Endpoint::publishState(uint64_t now, const State& message, Check mode,
   if (selected != 0 && selected != profile_.role) return false;
   Snapshot sample;
   sample.state = message;
+  if (profile_.descriptor.has_custom()) {
+    sink_.customMeasurements(*sample.state.mutable_custom());
+  }
   if ((profile_.flags & kPower) != 0) sample.power = sink_.powerState();
   if ((profile_.flags & kActuator) != 0) {
     if (!applied_ && !restoreOutputs()) return false;
     sample.has_ack = true;
     sample.ack_id = journal_.ack_id;
-    if (profile_.descriptor.has_relay()) {
+    if (profile_.descriptor.has_custom()) {
+      sample.state.mutable_custom()->set_outputs(journal_.outputs);
+    } else if (profile_.descriptor.has_relay()) {
       sample.state.mutable_relay()->set_outputs(journal_.outputs);
     } else if (profile_.descriptor.has_smart_plug()) {
       auto* plug = sample.state.mutable_smart_plug();
@@ -213,8 +228,10 @@ bool Endpoint::publishState(uint64_t now, const State& message, Check mode,
 bool Endpoint::setLocalOutputs(uint64_t now, uint32_t outputs, Check mode,
                                Packet& out) {
   if (hub_ || failed_ || journal_.lost != 0 || !profile_.supported() ||
-      (profile_.flags & kActuator) == 0 || Ports(profile_) == 0 ||
-      Ports(profile_) > 8 || outputs >= (1u << Ports(profile_))) {
+      (profile_.flags & kActuator) == 0 ||
+      OutputCount(profile_.descriptor) == 0 ||
+      OutputCount(profile_.descriptor) > 8 ||
+      outputs >= (1u << OutputCount(profile_.descriptor))) {
     return false;
   }
   if (!applied_ && !restoreOutputs()) return false;
@@ -311,10 +328,8 @@ uint32_t Endpoint::command(uint64_t now, const Command& cmd, Packet& out,
   if (!EncodeCommand(profile_, cmd, body, size) || !next(id)) return 0;
   Header h{Kind::Command, 0, 0, false, credentials_.member.id, id};
   if (!cipher_.seal(h, body.data(), size, nullptr, out)) return 0;
-  uint8_t mask =
-      cmd.has_relay() ? cmd.relay().mask() : cmd.smart_plug().has_on();
-  uint32_t desired =
-      cmd.has_relay() ? cmd.relay().outputs() : cmd.smart_plug().on();
+  uint8_t mask = Mask(cmd);
+  uint32_t desired = Desired(cmd);
   Goal* slot = nullptr;
   // At most one read and one disjoint goal per output can survive.
   for (size_t i = 0; i < capacity_; ++i) {
@@ -335,9 +350,11 @@ uint32_t Endpoint::command(uint64_t now, const Command& cmd, Packet& out,
 
 bool Endpoint::sendCommand(Goal& g, Packet& out) {
   Command cmd;
-  if (profile_.descriptor.has_relay()) {
-    cmd.mutable_relay()->set_mask(g.remaining);
-    cmd.mutable_relay()->set_outputs(g.desired);
+  if (!profile_.descriptor.has_smart_plug()) {
+    auto* write = profile_.descriptor.has_custom() ? cmd.mutable_custom()
+                                                   : cmd.mutable_relay();
+    write->set_mask(g.remaining);
+    write->set_outputs(g.desired);
   } else {
     auto* plug = cmd.mutable_smart_plug();
     if (g.remaining != 0) plug->set_on(g.desired != 0);
@@ -355,8 +372,10 @@ bool Endpoint::sendCommand(Goal& g, Packet& out) {
 }
 
 void Endpoint::resolve(const Snapshot& sample) {
-  uint32_t outputs = sample.state.has_relay() ? sample.state.relay().outputs()
-                                              : sample.state.smart_plug().on();
+  uint32_t outputs = sample.state.has_custom() ? sample.state.custom().outputs()
+                     : sample.state.has_relay()
+                         ? sample.state.relay().outputs()
+                         : sample.state.smart_plug().on();
   for (size_t i = 0; i < capacity_; ++i) {
     auto& g = goals_[i];
     if (g.id == 0 || g.id > sample.ack_id) continue;
@@ -571,10 +590,8 @@ bool Endpoint::acceptCommand(uint64_t now, const Header& h, const Body& body,
   // Reconcile it before accepting a new operation.
   if (!applied_ && !restoreOutputs()) return false;
   if (h.sequence > journal_.ack_id) {
-    uint32_t mask =
-        cmd.has_relay() ? cmd.relay().mask() : cmd.smart_plug().has_on();
-    uint32_t desired =
-        cmd.has_relay() ? cmd.relay().outputs() : cmd.smart_plug().on();
+    uint32_t mask = Mask(cmd);
+    uint32_t desired = Desired(cmd);
     Journal state = journal_;
     state.outputs = (state.outputs & ~mask) | (desired & mask);
     state.ack_id = h.sequence;

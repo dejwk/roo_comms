@@ -17,6 +17,9 @@ class TerminalEvents {
   /// Supplies available meter readings before the endpoint sets the switch.
   virtual void plugMeasurements(roo::comms::SmartPlugState&) {}
 
+  /// Supplies available measurements before replying to a custom device read.
+  virtual void customMeasurements(roo::comms::CustomState&) {}
+
   /// Receives authenticated UTC, local monotonic receipt time and elapsed
   /// milliseconds.
   virtual void hubTime(uint64_t utc, uint64_t received_at, uint64_t elapsed) {}
@@ -117,6 +120,10 @@ class TerminalStation : public Station, private JournalStore, private Delivery {
   PowerState powerState() override { return events_.powerState(); }
   void plugMeasurements(roo::comms::SmartPlugState& sample) override {
     events_.plugMeasurements(sample);
+  }
+
+  void customMeasurements(roo::comms::CustomState& sample) override {
+    events_.customMeasurements(sample);
   }
 
   void hubTime(uint64_t utc, uint64_t now, uint64_t elapsed) override {

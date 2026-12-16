@@ -3,3 +3,9 @@ max_bytes = 128
 
 [fields."roo.comms.EnvironmentalSensorState.probe_temperatures_celsius"]
 max_count = 6
+
+[fields."roo.comms.PairingDescriptor.Custom.config"]
+max_bytes = 48
+
+[fields."roo.comms.CustomState.payload"]
+max_bytes = 128

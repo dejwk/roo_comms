@@ -7,22 +7,26 @@ namespace roo_comms {
 namespace radio {
 namespace {
 constexpr auto kOk = roo_pb::Status::kOk;
+constexpr uint32_t kCustom =
+    static_cast<uint32_t>(Descriptor::RoleCase::kCustom);
 enum class Schema { Descriptor, Command, State };
 
 // Generated parsers merge duplicates and coerce scalars. Check only details
 // lost during that conversion. Unknown additions still go through Input.
-enum Field { Extra, Boolean, Number, Fixed, Real, Wide, Packed };
+enum Field { Extra, Boolean, Number, Fixed, Real, Wide, Packed, Blob };
 
 Field Expected(Schema schema, uint32_t role, uint32_t field) {
   if (schema == Schema::Descriptor) {
+    if (role == kCustom && field <= 3) return field == 2 ? Blob : Number;
     if (role == 2 && field <= 3) return field == 3 ? Number : Boolean;
     if (role == 3 && field == 1) return Number;
     if (role == 5 && field <= 2) return Number;
     if (role == 6 && field <= 4) return Boolean;
   } else if (schema == Schema::Command) {
-    if (role == 3 && field <= 2) return Number;
+    if ((role == 3 || role == kCustom) && field <= 2) return Number;
     if (role == 6 && field == 1) return Boolean;
   } else {
+    if (role == kCustom && field <= 2) return field == 1 ? Blob : Fixed;
     if (role == 2 && field <= 5) return field == 1 ? Packed : Real;
     if (role == 3 && field == 1) return Fixed;
     if (role == 5 && field == 1) return Boolean;
@@ -40,7 +44,7 @@ bool Minimal(size_t bytes, uint64_t value) {
 
 bool CheckFields(roo_pb::Input& input, Schema schema, uint32_t role) {
   unsigned seen = 0;
-  bool canonical = schema == Schema::Command && role == 3;
+  bool canonical = schema == Schema::Command && (role == 3 || role == kCustom);
   while (input.remaining() != 0) {
     uint32_t tag;
     size_t start = input.position();
@@ -66,6 +70,8 @@ bool CheckFields(roo_pb::Input& input, Schema schema, uint32_t role) {
           (canonical && !Minimal(input.position() - start, value))) {
         return false;
       }
+    } else if (kind == Blob) {
+      if (wire != 2 || input.skip(tag) != kOk) return false;
     } else if (kind == Packed) {
       size_t length;
       if (wire != 2 || input.length(length) != kOk || length == 0 ||
@@ -127,25 +133,31 @@ bool Encode(const Message& msg, size_t offset, Body& body, size_t& size) {
 
 // Public codecs can also receive profiles constructed directly in C++.
 bool LegalOutputs(const Profile& p, uint32_t bits) {
-  if (!p.descriptor.has_relay()) return false;
-  uint32_t ports = p.descriptor.relay().port_count();
+  unsigned ports = OutputCount(p.descriptor);
   return ports >= 1 && ports <= 8 && bits < (1u << ports);
 }
 
 bool ValidCommand(const Profile& p, const Command& cmd) {
-  if ((p.flags & kActuator) == 0 ||
+  if (!p.supported() || (p.flags & kActuator) == 0 ||
+      static_cast<uint32_t>(p.descriptor.role_case()) != p.role ||
       static_cast<uint32_t>(cmd.contents_case()) != p.role) {
     return false;
   }
   if (cmd.has_smart_plug()) return true;
-  const auto& c = cmd.relay();
-  return cmd.has_relay() && c.has_mask() && c.has_outputs() &&
-         LegalOutputs(p, c.mask()) && (c.mask() != 0 || c.outputs() == 0);
+  const auto& c = cmd.has_custom() ? cmd.custom() : cmd.relay();
+  return (cmd.has_relay() || cmd.has_custom()) && c.has_mask() &&
+         c.has_outputs() && LegalOutputs(p, c.mask()) &&
+         (c.mask() != 0 || c.outputs() == 0);
 }
 
 bool ValidState(const Profile& p, const State& s) {
   if (!p.supported()) return true;
   if (static_cast<uint32_t>(s.contents_case()) != p.role) return false;
+  if (s.has_custom()) {
+    const auto& c = s.custom();
+    return c.has_outputs() == ((p.flags & kActuator) != 0) &&
+           (!c.has_outputs() || LegalOutputs(p, c.outputs()));
+  }
   if (s.has_relay()) {
     return s.relay().has_outputs() && LegalOutputs(p, s.relay().outputs());
   }
@@ -187,7 +199,18 @@ bool ValidState(const Profile& p, const State& s) {
 bool Charge(uint8_t percent) { return percent <= 100 || percent == 127; }
 }  // namespace
 
+unsigned OutputCount(const Descriptor& d) {
+  if (d.has_smart_plug()) return 1;
+  if (d.has_custom()) return d.custom().port_count();
+  return d.has_relay() ? d.relay().port_count() : 0;
+}
+
 bool Profile::supported() const {
+  if (role == kCustom) {
+    return descriptor.has_custom() && descriptor.custom().type() >= 1024 &&
+           OutputCount(descriptor) <= 8 &&
+           ((flags & kActuator) != 0) == (OutputCount(descriptor) != 0);
+  }
   return role >= 2 && role <= 6 &&
          (!descriptor.has_binary_sensor() ||
           static_cast<uint32_t>(descriptor.binary_sensor().type()) <= 6);
@@ -201,6 +224,7 @@ bool DecodeProfile(const uint8_t* data, size_t size, uint8_t flags,
   }
   p.flags = flags;
   const auto& d = p.descriptor;
+  if (p.role == kCustom) return p.supported();
   if (p.role < 2 || p.role > 6) return true;
   if (((flags & kActuator) != 0) != (d.has_relay() || d.has_smart_plug())) {
     return false;

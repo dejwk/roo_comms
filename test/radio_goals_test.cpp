@@ -56,6 +56,71 @@ Command Relay(uint32_t mask, uint32_t outputs) {
   return c;
 }
 
+// Verifies custom sensors and actuators use the same receipt and retry logic.
+TEST(CommandGoals, CustomTelemetryAndOutputs) {
+  Descriptor d;
+  auto* type = d.mutable_custom();
+  type->set_type(1024);
+  char bytes[128] = {};
+  type->set_config(bytes, 48);
+  auto decode = [&](uint8_t flags, Profile& p) {
+    uint8_t data[64];
+    size_t size;
+    return roo_pb::Serialize(d, data, sizeof(data), size) ==
+               roo_pb::Status::kOk &&
+           DecodeProfile(data, size, flags, p);
+  };
+  Profile p;
+  ASSERT_TRUE(decode(kPower, p));
+  Snapshot sample;
+  sample.state.mutable_custom()->set_payload(bytes, sizeof(bytes));
+  Body body;
+  size_t size;
+  ASSERT_TRUE(EncodeState(p, sample, body, size));
+  Snapshot decoded;
+  ASSERT_TRUE(DecodeState(p, body, size, decoded));
+  EXPECT_EQ(decoded.state.custom().payload().size(), 128u);
+  sample.state.mutable_custom()->set_outputs(0);
+  EXPECT_FALSE(EncodeState(p, sample, body, size));
+  type->set_type(1023);
+  EXPECT_FALSE(decode(kPower, p));
+  type->set_type(4096);
+  type->set_port_count(9);
+  EXPECT_FALSE(decode(kActuator, p));
+  type->set_port_count(2);
+  EXPECT_FALSE(decode(kPower, p));
+  ASSERT_TRUE(decode(kActuator | kPower, p));
+  Credentials c;
+  Sink a;
+  struct Measurements : Sink {
+    void customMeasurements(roo::comms::CustomState& s) override {
+      s.set_payload("x");
+      s.set_outputs(0);
+    }
+  } b;
+  Endpoint hub(true, c, p, a.saved, a, a);
+  Endpoint device(false, c, p, b.saved, b, b);
+  Packet request, response, unused;
+  Command cmd;
+  auto* write = cmd.mutable_custom();
+  write->set_mask(4);
+  write->set_outputs(2);
+  EXPECT_EQ(hub.command(0, cmd, request), 0u);
+  write->set_mask(2);
+  ASSERT_EQ(hub.command(0, cmd, request), 1u);
+  ASSERT_TRUE(device.receive(1, request, response));
+  unsigned count = b.applies;
+  ASSERT_TRUE(hub.poll(160, request));
+  ASSERT_TRUE(device.receive(161, request, response));
+  EXPECT_EQ(b.applies, count);
+  hub.receive(162, response, unused);
+  EXPECT_EQ(a.results.at(1), Outcome::Satisfied);
+  EXPECT_EQ(a.snapshot.state.custom().outputs(), 2u);
+  ASSERT_EQ(a.snapshot.state.custom().payload().size(), 1u);
+  EXPECT_EQ(a.snapshot.state.custom().payload().data()[0], 'x');
+  EXPECT_EQ(a.snapshot.power.battery_mv, 3300);
+}
+
 // Verifies an unapplied local target survives reboot and blocks a newer
 // remote write until reconciliation, even with no previous Command.
 TEST(CommandGoals, ReconcileBeforeFirstCommand) {

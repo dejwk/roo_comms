@@ -11,6 +11,9 @@ using Body = Bytes<208>;
 constexpr uint8_t kPower = 1;
 constexpr uint8_t kActuator = 2;
 
+/// Number of individually addressable binary outputs, or zero for sensors.
+unsigned OutputCount(const Descriptor& descriptor);
+
 /// Common framing and typed capabilities for one enrollment. An unknown
 /// role keeps its numeric ID and has no typed descriptor.
 struct Profile {

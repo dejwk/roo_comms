@@ -49,6 +49,13 @@ message PairingDescriptor {
     bool measures_energy = 4;   // Cumulative energy consumed.
   }
 
+  // Application-defined snapshot format with optional binary outputs.
+  message Custom {
+    uint32 type = 1;       // Application-assigned ID, at least 1024.
+    bytes config = 2;      // Up to 48 immutable bytes.
+    uint32 port_count = 3; // 0 for sensors or 1 through 8 for actuators.
+  }
+
   // The field number identifies the role across all three messages.
   oneof role {
     EnvironmentalSensor sensor = 2;
@@ -56,6 +63,7 @@ message PairingDescriptor {
     Repeater repeater = 4;
     BinarySensor binary_sensor = 5;
     SmartPlug smart_plug = 6;
+    Custom custom = 1024;
   }
 }
 
@@ -64,6 +72,7 @@ message Command {
   oneof contents {
     RelayCommand relay = 3;
     SmartPlugCommand smart_plug = 6;
+    RelayCommand custom = 1024;
   }
 }
 
@@ -74,6 +83,7 @@ message State {
     RelayState relay = 3;
     BinarySensorState binary_sensor = 5;
     SmartPlugState smart_plug = 6;
+    CustomState custom = 1024;
   }
 }
 
@@ -98,6 +108,11 @@ message EnvironmentalSensorState {
   optional float aht20_humidity_percent = 3;  // Relative humidity.
   optional float bmp280_temperature_celsius = 4;
   optional float bmp280_pressure_pa = 5;  // Absolute pressure in pascals.
+}
+
+message CustomState {
+  bytes payload = 1; // Up to 128 application-defined bytes.
+  optional fixed32 outputs = 2; // Present exactly for actuators.
 }
 
 message RelayState {

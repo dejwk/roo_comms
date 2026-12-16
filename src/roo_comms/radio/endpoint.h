@@ -92,6 +92,9 @@ class Delivery {
   /// Adds available meter readings. The endpoint supplies the switch value.
   virtual void plugMeasurements(roo::comms::SmartPlugState& state) {}
 
+  /// Supplies custom telemetry. The endpoint owns the output bitmap.
+  virtual void customMeasurements(roo::comms::CustomState& state) {}
+
   /// Reports a committed power sample, including on unsupported terminals.
   virtual void powerStateReceived(uint32_t generation, uint32_t sequence,
                                   const PowerState& power) {}
