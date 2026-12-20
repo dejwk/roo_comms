@@ -103,6 +103,10 @@ const Hub::Device* Hub::find(const tx::DeviceLocator& locator) const {
   if (!mac.parseFrom(text)) return nullptr;
   Address address;
   mac.writeTo(address.data());
+  return find(address);
+}
+
+const Hub::Device* Hub::find(const Address& address) const {
   for (const Device& device : devices_) {
     if (device.address == address) return &device;
   }
@@ -130,6 +134,11 @@ bool Hub::write(const tx::ActuatorLocator& locator, float value) {
   return device != nullptr &&
          device->adapter->makeWrite(locator.actuator_id(), value, command) &&
          station_.commandAndWait(device->address, command).valid();
+}
+
+bool Hub::makePollCommand(const Address& address, Command& out) const {
+  const Device* device = find(address);
+  return device != nullptr && device->adapter->makeUpdate(out);
 }
 
 void Hub::requestUpdate() {

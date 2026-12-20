@@ -2,12 +2,24 @@
 
 #include <algorithm>
 
+#include "roo_comms/internal/actuator_polling.h"
 #include "roo_comms/internal/protocol_time.h"
+#include "roo_comms/internal/spake.h"
 
 namespace roo_comms {
 namespace radio {
 
 namespace {
+
+// Reject writes from custom adapters before starting a background command.
+// The normal command encoder also checks the enrolled role and field bounds.
+bool IsPollRead(const Command& command) {
+  if (command.has_smart_plug()) return !command.smart_plug().has_on();
+  if (!command.has_relay() && !command.has_custom()) return false;
+  const auto& read = command.has_custom() ? command.custom() : command.relay();
+  return read.has_mask() && read.mask() == 0 && read.has_outputs() &&
+         read.outputs() == 0;
+}
 
 PairingSelection SelectionOf(const Commission& d, const Registry& registry) {
   PairingSelection out;
@@ -29,6 +41,7 @@ struct HubStation::Peer : JournalStore, Delivery {
   Bytes<8> pairing;
   Endpoint endpoint;
   roo_time::Uptime cache_until;
+  roo_time::Uptime next_poll = roo_time::Uptime::Max();
 
   Peer(HubStation& station, const Entry& entry, const Profile& role,
        const Journal& j)
@@ -38,7 +51,24 @@ struct HubStation::Peer : JournalStore, Delivery {
         pairing(entry.credentials.member.id),
         endpoint(true, entry.credentials, role, j, *this, *this,
                  roo_time::Duration(), station.options_.rotation_interval,
-                 station.link_.now()) {}
+                 station.link_.now()) {
+    if (station.options_.poll_interval > roo_time::Duration() &&
+        role.supported() && (role.flags & kActuator) != 0) {
+      schedulePoll(station.link_.now(), station.options_, true);
+    }
+  }
+
+  // On random source failure, skip this read and try again in one interval.
+  bool schedulePoll(roo_time::Uptime now, const HubOptions& options,
+                    bool initial) {
+    uint32_t draw;
+    const bool ok =
+        detail::Random(reinterpret_cast<uint8_t*>(&draw), sizeof(draw));
+    next_poll =
+        detail::Deadline(now, ok ? detail::PollDelay(options, initial, draw)
+                                 : options.poll_interval);
+    return ok;
+  }
 
   bool save(const Journal& j) override { return registry.save(pairing, j); }
 
@@ -148,7 +178,8 @@ bool HubStation::begin() {
     peer->endpoint.finishAll(Outcome::Unconfirmed);
   }
   peers_.clear();
-  if (!initialized || options_.rotation_interval < roo_time::Duration()) {
+  if (!initialized || options_.rotation_interval < roo_time::Duration() ||
+      !detail::ValidPolling(options_)) {
     return false;
   }
   for (const Entry& entry : registry_.entries()) {
@@ -389,7 +420,10 @@ roo_time::Uptime HubStation::deadline() const {
       }
     }
   }
-  for (const auto& p : peers_) due = std::min(due, p->endpoint.nextPoll());
+  for (const auto& p : peers_) {
+    due = std::min(due, p->endpoint.nextPoll());
+    due = std::min(due, p->next_poll);
+  }
   return due;
 }
 
@@ -405,9 +439,28 @@ void HubStation::onTimer(roo_time::Uptime now) {
       }
     }
   }
+  // Finish protocol work first. Leave other overdue peers for the next turn.
+  Peer* due = nullptr;
   for (auto& p : peers_) {
     if (p->endpoint.pollFor<true>(now, out)) sendEndpoint(p->endpoint, out);
+    if (p->next_poll <= now && p->next_poll != roo_time::Uptime::Max() &&
+        (due == nullptr || p->next_poll < due->next_poll)) {
+      due = p.get();
+    }
   }
+  if (due == nullptr || !active()) return;
+
+  // Draw from the actual dispatch time even when skipping a busy peer.
+  if (!due->schedulePoll(link_.now(), options_, false) || pairing() ||
+      due->endpoint.hasPendingCommands()) {
+    return;
+  }
+  Command read;
+  if (!events_.makePollCommand(due->mac, read) || !IsPollRead(read)) {
+    due->next_poll = roo_time::Uptime::Max();
+    return;
+  }
+  command(due->mac, read);
 }
 
 CommandId HubStation::command(const Address& device, const Command& msg,

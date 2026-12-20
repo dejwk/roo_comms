@@ -97,7 +97,8 @@ class Hub final : public roo_transceivers::Universe, private HubEvents {
   bool write(const roo_transceivers::ActuatorLocator& locator,
              float value) override;
 
-  /// Requests snapshots from actuators. Sensors publish independently.
+  /// Immediately requests snapshots from idle actuators, independently of
+  /// background polling. Sensors publish independently.
   void requestUpdate() override;
 
   /// Subscribes @p listener until removal. The caller retains ownership.
@@ -114,6 +115,10 @@ class Hub final : public roo_transceivers::Universe, private HubEvents {
   };
 
   const Device* find(const roo_transceivers::DeviceLocator& locator) const;
+
+  const Device* find(const Address& address) const;
+
+  bool makePollCommand(const Address& device, Command& out) const override;
 
   void refresh();
 

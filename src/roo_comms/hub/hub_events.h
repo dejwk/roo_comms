@@ -55,6 +55,13 @@ class HubEvents {
   virtual void powerStateReceived(const Address&, uint32_t generation,
                                   uint32_t sequence, const PowerState&) {}
 
+  /// Builds a read-only background command for a direct HubStation user.
+  /// Return false to stop polling this enrollment until reattachment. Hub
+  /// uses its device adapter instead. Do not reenter the station here.
+  virtual bool makePollCommand(const Address& device, Command& out) const {
+    return false;
+  }
+
   /// Reports one result with the remaining goal mask and any mismatched bits.
   virtual void commandFinished(const Address&, CommandId id, Outcome,
                                uint32_t remaining, uint32_t different) {}
@@ -66,12 +73,22 @@ class HubEvents {
   virtual void enrolled(const Address&) {}
 };
 
-/// Admission and key maintenance settings for a hub.
+/// Admission, key maintenance and background polling settings for a hub.
 struct HubOptions {
   uint8_t minimum_pin = ROO_COMMS_HUB_MIN_PIN_DIGITS;
 
   /// Nonnegative key lifetime. Zero disables calendar rotation only.
   roo_time::Duration rotation_interval = kDefaultRotationInterval;
+
+  /// Mean interval between background actuator reads. Zero disables polling.
+  /// Use whole milliseconds from 2 seconds through 24 hours. Each actuator
+  /// starts at a random offset. Manual refreshes leave this schedule intact.
+  roo_time::Duration poll_interval = {};
+
+  /// Randomize each repeat delay by up to this percentage in either direction.
+  /// Accepts 0 through 50 when polling is enabled. Invalid timing fails
+  /// begin().
+  uint8_t poll_jitter_percent = 20;
 };
 
 }  // namespace roo_comms

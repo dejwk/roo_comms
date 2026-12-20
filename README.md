@@ -57,6 +57,38 @@ Use `hub.getProfile(device, profile)` to choose a command. An accepted `hub.comm
 
 The `state(device, sequence, snapshot)` callback delivers the complete supported snapshot. Check `snapshot.has_ack` before using `snapshot.ack_id`. The separate `powerStateReceived()` hook also works for unfamiliar roles. `hub.lastOutputs(device)` returns the last durable actuator mask when known, including observations from a previous boot. An empty value means no observation. A zero mask means all outputs were off.
 
+### Poll idle actuators
+
+Background polling is off by default. To refresh relay banks and smart plugs
+about once a minute, pass these settings when constructing the hub.
+
+```cpp
+roo_comms::HubOptions options;
+options.poll_interval = roo_time::Minutes(1);
+options.poll_jitter_percent = 20;  // Default.
+roo_comms::Hub hub(scheduler, events, options);
+```
+
+Each actuator starts at a random time in the first minute. The hub draws a
+new delay of 48–72 seconds after each opportunity. Pairing and pending
+commands skip a read. Calling `hub.requestUpdate()` still requests all idle
+actuators immediately and leaves the background deadlines unchanged. A
+membership probe carries no output reading. Only an authenticated snapshot
+refreshes the last reading. Match your own command completions by full ID,
+since background reads also generate completion events.
+
+Use whole milliseconds from 2 seconds through 24 hours and jitter from 0 to
+50 percent. Invalid settings fail `begin()`. Zero interval disables polling
+and ignores jitter. A successful read updates persistent journals on both
+ends even for unchanged outputs. At one read per minute, budget about 1,440
+such updates per day per actuator on each side. See the
+[polling design](docs/design/proposed/randomized_actuator_polling.md)
+for traffic estimates.
+
+Custom adapters opt in by implementing a read-only
+`HubDevice::makeUpdate()`. Direct `HubStation` users supply
+`HubEvents::makePollCommand()` instead.
+
 ### Serve a hub through roo_transceivers
 
 `Hub` implements `roo_transceivers::Universe` directly. Include `roo_transceivers/remote/server.h` for the server. Keep the hub, channel, executor and event sink alive for the lifetime of the server. Dispatch the channel and executor on the hub task and defer mutations from callbacks.

@@ -18,16 +18,25 @@ namespace {
 namespace tx = roo_transceivers;
 
 struct Radio : Link {
-  roo_time::Uptime now() const override { return At(100); }
+  roo_time::Uptime now() const override { return clock; }
   uint8_t first() const override { return 1; }
   uint8_t count() const override { return 3; }
   Address address() const override { return {1}; }
   bool tune(uint8_t channel) override { return channel == 3; }
-  void setTimer(roo_time::Uptime) override {}
+  void setTimer(roo_time::Uptime due) override { alarm = due; }
+
+  // Dispatch one alarm, allowing deliberate scheduler delays.
+  void fireAt(roo_time::Uptime time) {
+    ASSERT_NE(alarm, roo_time::Uptime::Max());
+    ASSERT_GE(time, alarm);
+    clock = time;
+    alarm = roo_time::Uptime::Max();
+    timerExpired(clock);
+  }
 
   bool send(const Address&, const Packet& packet) override {
     sent.push_back(packet);
-    return true;
+    return send_ok;
   }
 
   bool sendAndWait(const Address& target, const Packet& packet,
@@ -43,6 +52,9 @@ struct Radio : Link {
              Address{255, 255, 255, 255, 255, 255}, 3, packet);
   }
 
+  roo_time::Uptime clock = At(100);
+  roo_time::Uptime alarm = roo_time::Uptime::Max();
+  bool send_ok = true;
   int waits = 0;
   bool transmit_ok = true;
   std::vector<Packet> sent;
@@ -89,16 +101,18 @@ struct Channel : tx::UniverseServerChannel, tx::Executor {
 
 class HubTest : public ::testing::Test {
  protected:
-  explicit HubTest(HubDeviceFactory factory = MakeHubDevice)
-      : universe(registry, link, events, {}, std::move(factory)) {}
+  explicit HubTest(HubDeviceFactory factory = MakeHubDevice,
+                   HubOptions options = {})
+      : universe(registry, link, events, options, std::move(factory)) {}
 
   void SetUp() override { ASSERT_TRUE(registry.createHub(3)); }
 
   // Provision an enrollment and retain its terminal-side key for the test.
-  void install(const Descriptor& role, uint8_t flags = 0, uint8_t pairing = 2) {
+  void install(const Descriptor& role, uint8_t flags = 0, uint8_t pairing = 2,
+               Address address = Address{2}) {
     Entry entry;
     entry.hub = link.address();
-    entry.device = Address{2};
+    entry.device = address;
     entry.channel = 3;
     entry.capabilities = flags;
     entry.credentials.network = registry.identity().network;
@@ -109,7 +123,7 @@ class HubTest : public ::testing::Test {
               roo_pb::Status::kOk);
     entry.descriptor_size = size;
     ASSERT_TRUE(entry.profile(profile));
-    ASSERT_TRUE(registry.install(entry, pairing != 2));
+    ASSERT_TRUE(registry.install(entry, registry.device(address) != nullptr));
     credentials = entry.credentials;
     ASSERT_TRUE(universe.begin());
   }
@@ -145,6 +159,172 @@ class HubTest : public ::testing::Test {
   Credentials credentials{};
   Profile profile;
 };
+
+// Verifies existing callers get no idle alarm and invalid timing fails startup.
+TEST_F(HubTest, PollingIsOptIn) {
+  Descriptor role;
+  role.mutable_relay()->set_port_count(4);
+  install(role, kActuator);
+  EXPECT_EQ(link.alarm, roo_time::Uptime::Max());
+
+  Radio other;
+  HubOptions options;
+  options.poll_interval = roo_time::Millis(1500);
+  Hub invalid(registry, other, events, options);
+  EXPECT_FALSE(invalid.begin());
+  EXPECT_EQ(other.alarm, roo_time::Uptime::Max());
+}
+
+HubOptions PollingOptions() {
+  HubOptions options;
+  options.poll_interval = roo_time::Seconds(2);
+  options.poll_jitter_percent = 0;
+  return options;
+}
+
+class PollingHubTest : public HubTest {
+ protected:
+  PollingHubTest() : HubTest(MakeHubDevice, PollingOptions()) {}
+
+  void reply(uint32_t sequence) {
+    Command command;
+    Header header{};
+    lastCommand(command, header);
+    ASSERT_TRUE(command.has_relay());
+    EXPECT_EQ(command.relay().mask(), 0u);
+    EXPECT_EQ(command.relay().outputs(), 0u);
+    Snapshot sample;
+    sample.has_ack = true;
+    sample.ack_id = header.sequence;
+    sample.state.mutable_relay()->set_outputs(2);
+    Packet packet;
+    report(sample, sequence, packet);
+    EXPECT_EQ(events.outcome, Outcome::Satisfied);
+  }
+};
+
+// Verifies interactive reads and authenticated replies preserve the poll clock.
+// A timeout leaves the last observation intact even after both retries.
+TEST_F(PollingHubTest, IndependentRefresh) {
+  Descriptor role;
+  role.mutable_relay()->set_port_count(4);
+  install(role, kActuator);
+  const roo_time::Uptime first = link.alarm;
+  EXPECT_GE(first, link.now());
+  EXPECT_LT(first, link.now() + roo_time::Seconds(2));
+
+  universe.requestUpdate();
+  ASSERT_EQ(link.sent.size(), 1u);
+  reply(1);
+  EXPECT_EQ(link.alarm, first);
+  const tx::SensorLocator port(device, "relay_2");
+  const roo_time::Uptime previous = universe.read(port).time();
+  link.fireAt(first);
+  ASSERT_EQ(link.sent.size(), 2u);
+  universe.requestUpdate();
+  EXPECT_EQ(link.sent.size(), 2u);
+  reply(2);
+  EXPECT_EQ(events.samples, 2);
+  EXPECT_EQ(universe.read(port).value(), 1);
+  const roo_time::Uptime received = universe.read(port).time();
+  EXPECT_GT(received, previous);
+  EXPECT_EQ(link.alarm, first + roo_time::Seconds(2));
+
+  link.fireAt(link.alarm);
+  for (int i = 0; i < 3; ++i) link.fireAt(link.alarm);
+  EXPECT_EQ(link.sent.size(), 5u);
+  EXPECT_EQ(link.waits, 0);
+  EXPECT_EQ(events.outcome, Outcome::Unconfirmed);
+  EXPECT_EQ(universe.read(port).time(), received);
+  EXPECT_EQ(link.alarm, first + roo_time::Seconds(4));
+}
+
+// Verifies late timers consume one opportunity per turn, in peer order for
+// ties. A pending write protects only its own peer and survives the poll.
+TEST_F(PollingHubTest, PairingAndBusyPeer) {
+  Descriptor role;
+  role.mutable_relay()->set_port_count(2);
+  install(role, kActuator);
+  install(role, kActuator, 4, Address{4});
+  ASSERT_TRUE(universe.openPairing());
+  // Both are overdue. Skipping both at the same time aligns their next polls.
+  link.fireAt(At(10000));
+  link.fireAt(At(10000));
+  EXPECT_TRUE(link.sent.empty());
+  universe.cancelPairing();
+  ASSERT_EQ(link.alarm, At(12000));
+
+  link.clock = At(12000);
+  ASSERT_TRUE(universe.write({device, "relay_1"}, 1));
+  link.fireAt(At(12000));
+  EXPECT_EQ(link.sent.size(), 1u);
+  ASSERT_EQ(link.alarm, At(12000));
+  link.fireAt(At(12000));
+  ASSERT_EQ(link.sent.size(), 2u);
+  Command command;
+  Header header{};
+  lastCommand(command, header);
+  EXPECT_EQ(header.pairing, credentials.member.id);
+  EXPECT_EQ(command.relay().mask(), 0u);
+  EXPECT_EQ(events.finished, 0u);
+  EXPECT_EQ(link.alarm, At(12160));
+
+  ASSERT_TRUE(universe.remove(Address{2}));
+  reply(1);
+  EXPECT_EQ(link.alarm, At(14000));
+  ASSERT_TRUE(universe.reset());
+  EXPECT_EQ(link.alarm, roo_time::Uptime::Max());
+}
+
+// Verifies the standard plug read leaves 'on' absent, and a local send
+// failure consumes the opportunity without immediate retry or catch-up.
+TEST_F(PollingHubTest, FailedPlugRead) {
+  Descriptor role;
+  role.mutable_smart_plug();
+  install(role, kActuator);
+  link.send_ok = false;
+  link.fireAt(At(15000));
+  ASSERT_EQ(link.sent.size(), 1u);
+  EXPECT_EQ(events.outcome, Outcome::LocalError);
+  EXPECT_EQ(link.alarm, At(17000));
+  Command command;
+  Header header{};
+  lastCommand(command, header);
+  ASSERT_TRUE(command.has_smart_plug());
+  EXPECT_FALSE(command.smart_plug().has_on());
+
+  link.send_ok = true;
+  link.fireAt(At(17000));
+  ASSERT_TRUE(universe.write({device, "on"}, 1));
+  EXPECT_EQ(link.sent.size(), 3u);
+  ASSERT_TRUE(universe.remove(Address{2}));
+  EXPECT_EQ(link.alarm, roo_time::Uptime::Max());
+}
+
+// Verifies restart and replacement discard retired deadlines and only the
+// current pairing receives a read. Sensors and repeaters get no alarms.
+TEST_F(PollingHubTest, EnrollmentLifetime) {
+  Descriptor role;
+  role.mutable_relay()->set_port_count(2);
+  install(role, kActuator);
+  link.clock = At(10000);
+  ASSERT_TRUE(universe.begin());
+  EXPECT_GE(link.alarm, At(10000));
+  EXPECT_LT(link.alarm, At(12000));
+
+  link.clock = At(20000);
+  install(role, kActuator, 3);
+  EXPECT_GE(link.alarm, At(20000));
+  EXPECT_LT(link.alarm, At(22000));
+  link.fireAt(link.alarm);
+  reply(1);
+  role.mutable_binary_sensor();
+  install(role, 0, 4);
+  EXPECT_EQ(link.alarm, roo_time::Uptime::Max());
+  role.mutable_repeater();
+  install(role, 0, 5);
+  EXPECT_EQ(link.alarm, roo_time::Uptime::Max());
+}
 
 // Verifies legacy sensor names, authenticated updates and cache invalidation
 // on replacement at the same address.
@@ -322,7 +502,7 @@ TEST_F(HubTest, BinarySensorReplacedByRepeater) {
 }
 
 // A one-byte temperature report and one remotely controlled switch.
-class Thermostat final : public HubDevice {
+class Thermostat : public HubDevice {
  public:
   void getDescriptor(tx::Descriptor& descriptor) const override {
     auto* sensor = descriptor.add_sensors();
@@ -365,6 +545,78 @@ Descriptor ThermostatRole() {
   custom->set_config("C");
   custom->set_port_count(1);
   return role;
+}
+
+// Verifies hidden devices never send reads or retain a recurring alarm.
+TEST_F(PollingHubTest, HiddenActuator) {
+  install(ThermostatRole(), kActuator);
+  link.fireAt(link.alarm);
+  EXPECT_TRUE(link.sent.empty());
+  EXPECT_EQ(link.alarm, roo_time::Uptime::Max());
+}
+
+class PollAdapter : public Thermostat {
+ public:
+  explicit PollAdapter(const Command& command) : command_(command) {}
+
+  bool makeUpdate(Command& out) const override {
+    out = command_;
+    return true;
+  }
+
+ private:
+  Command command_;
+};
+
+class PollAdapterTest : public HubTest {
+ protected:
+  PollAdapterTest()
+      : HubTest(
+            [this](const Address&, const Profile&) {
+              return std::make_unique<PollAdapter>(read);
+            },
+            PollingOptions()) {}
+
+  Command read;
+};
+
+// Verifies custom adapters can request a snapshot without changing outputs.
+TEST_F(PollAdapterTest, CustomRead) {
+  read.mutable_custom()->set_mask(0);
+  read.mutable_custom()->set_outputs(0);
+  install(ThermostatRole(), kActuator);
+  link.fireAt(link.alarm);
+  Command command;
+  Header header{};
+  lastCommand(command, header);
+  ASSERT_TRUE(command.has_custom());
+  EXPECT_EQ(command.custom().mask(), 0u);
+  EXPECT_EQ(command.custom().outputs(), 0u);
+}
+
+// Verifies even a valid OFF command from a faulty adapter disables background
+// polling without sending a write, for each supported actuator type.
+TEST_F(PollAdapterTest, RejectWrites) {
+  read.mutable_custom()->set_mask(1);
+  read.mutable_custom()->set_outputs(0);
+  install(ThermostatRole(), kActuator);
+  link.fireAt(link.alarm);
+  EXPECT_EQ(link.alarm, roo_time::Uptime::Max());
+
+  Descriptor role;
+  role.mutable_smart_plug();
+  read.mutable_smart_plug()->set_on(false);
+  install(role, kActuator, 3);
+  link.fireAt(link.alarm);
+  EXPECT_EQ(link.alarm, roo_time::Uptime::Max());
+
+  role.mutable_relay()->set_port_count(1);
+  read.mutable_relay()->set_mask(1);
+  read.mutable_relay()->set_outputs(0);
+  install(role, kActuator, 4);
+  link.fireAt(link.alarm);
+  EXPECT_EQ(link.alarm, roo_time::Uptime::Max());
+  EXPECT_TRUE(link.sent.empty());
 }
 
 // Verifies the standard factory leaves application-defined payloads private
