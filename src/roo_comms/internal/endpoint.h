@@ -253,6 +253,7 @@ class Endpoint {
                     Journal& state);
   bool duplicate(const Header& h, roo_time::Uptime now);
   bool applied_ = false;
+  bool startup_report_ = false;
   bool hub_;
   Credentials credentials_;
   MemberCipher cipher_;

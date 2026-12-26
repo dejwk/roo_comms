@@ -93,7 +93,14 @@ bool TerminalStation::begin() {
     return false;
   }
   if (store_.current() == nullptr) return activate(link_.first());
-  return attach() && activate(channel());
+  if (!attach()) return false;
+  // Defer until the enrolled channel is active and the caller has had a
+  // chance to resume checks. A fresh enrollment has no startup report.
+  if (endpoint_ != nullptr) {
+    endpoint_->startup_report_ =
+        endpoint_->applied_ && endpoint_->profile_.supported();
+  }
+  return activate(channel());
 }
 
 bool TerminalStation::begin(const Descriptor& hardware, uint8_t flags) {
@@ -221,14 +228,17 @@ roo_time::Uptime TerminalStation::deadline() const {
   if (!active()) return roo_time::Uptime::Max();
   roo_time::Uptime due =
       endpoint_ == nullptr ? roo_time::Uptime::Max() : endpoint_->nextPoll();
-  if (!pairing()) {
-    if (options_.periodic_probes && endpoint_ != nullptr) {
-      due = std::min(due, endpoint_->scheduledCheck());
-    }
-    return due;
+  if (pairing()) {
+    return std::min(
+        {due, window_,
+         local_ == nullptr ? scan_due_ : local_->session.nextPoll()});
   }
-  return std::min({due, window_,
-                   local_ == nullptr ? scan_due_ : local_->session.nextPoll()});
+  if (endpoint_ == nullptr) return due;
+  if (endpoint_->startup_report_) return roo_time::Uptime::Start();
+  if (options_.periodic_probes) {
+    due = std::min(due, endpoint_->scheduledCheck());
+  }
+  return due;
 }
 
 void TerminalStation::onTimer(roo_time::Uptime now) {
@@ -245,8 +255,17 @@ void TerminalStation::onTimer(roo_time::Uptime now) {
   if (endpoint_ == nullptr) return;
   if (endpoint_->pollFor<false>(now, out)) {
     sendEndpoint(*endpoint_, out);
-  } else if (options_.periodic_probes && !pairing() &&
-             endpoint_->checkDue(now) && endpoint_->probe(now, out)) {
+    return;
+  }
+  if (pairing()) return;
+  if (endpoint_->startup_report_) {
+    // Let this one snapshot carry the first due membership check.
+    endpoint_->startup_report_ = false;
+    if (endpoint_->publishState(now, {}, Check::IfDue, out)) {
+      sendEndpoint(*endpoint_, out);
+    }
+  } else if (options_.periodic_probes && endpoint_->checkDue(now) &&
+             endpoint_->probe(now, out)) {
     sendEndpoint(*endpoint_, out);
   }
 }

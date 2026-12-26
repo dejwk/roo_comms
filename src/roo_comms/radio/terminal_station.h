@@ -30,6 +30,8 @@ class TerminalStation : public Station, private JournalStore, private Delivery {
   ~TerminalStation() override;
 
   /// Restores the stored role for applications that already checked it.
+  /// After applying saved outputs, schedules one actuator snapshot on the
+  /// enrolled channel. An earlier State publication satisfies this request.
   bool begin() override;
 
   /// Restores only enrollments matching @p hardware and @p flags. A mismatch

@@ -142,6 +142,13 @@ Keep a `PairableDevice::Memory` in trusted RTC memory. Pass the descriptor and a
 
 For a [relay](examples/relay_device/relay_device.ino) or [smart plug](examples/smart_plug/smart_plug.ino), pass `PairableDevice::Options` as the third argument to `begin()`. Set `events` to a long-lived `DeviceEvents` implementing `apply()`. The device keeps the radio on, reconciles saved outputs and checks membership between reports. Use `setLocalOutputs()` for local controls. Sensors can also opt into `always_on`. Set `reports_power` and implement `powerState()` to add supply information at enrollment.
 
+After restoring a compatible actuator pairing, the terminal applies the saved
+outputs and automatically sends one State, including when all outputs are off.
+The first due membership check normally rides on that report. Setting
+`check_interval` to zero still allows the startup report. A missed report
+leaves the hub's previous observation intact until the next successful read
+or report. Application code need not publish again at startup.
+
 To forget a network, hold the button for two seconds to open pairing, release it, then hold again for five seconds. A shorter second press cancels pairing and keeps the previous enrollment. Calling `forget()` also preserves the PIN. Remove the old entry separately at the hub.
 
 ## Advanced station API

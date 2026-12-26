@@ -240,6 +240,8 @@ bool Endpoint::publishState(roo_time::Uptime now, const State& message,
            id,
            (generation() & 1) != 0};
   if (!cipher_.seal(h, body.data(), size, nullptr, out)) return false;
+  // A local update or command response can beat the startup timer.
+  startup_report_ = false;
   if (!ask) return true;
   sequence_ = id;
   pending_ = Kind::State;

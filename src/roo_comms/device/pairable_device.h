@@ -61,7 +61,8 @@ class PairableDevice final : private DeviceEvents {
   /// Keep @p descriptor alive and unchanged. @p on_state runs on the scheduler
   /// after transitions, including initial readiness. Routine sampling starts
   /// with Wi-Fi off. Use @p options to supply long-lived hardware callbacks
-  /// and configure checks. Actuators require DeviceEvents::apply().
+  /// and configure checks. Actuators require DeviceEvents::apply() and
+  /// report restored outputs automatically on successful startup.
   void begin(const Descriptor& descriptor,
              std::function<void(DeviceState)> on_state, Options options = {});
 

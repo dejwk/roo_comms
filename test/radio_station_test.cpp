@@ -648,6 +648,191 @@ TEST(Station, TerminalResetPreservesItsOnlyRepeater) {
   EXPECT_EQ(sensor.endpoint()->status(), RadioStatus::PairingLost);
 }
 
+class ActuatorBoot : public ::testing::Test {
+ protected:
+  struct Hardware : DeviceEvents {
+    bool apply(uint32_t value) override {
+      ++applications;
+      outputs = value;
+      return working;
+    }
+
+    bool working = true;
+    unsigned applications = 0;
+    uint32_t outputs = 0;
+  };
+
+  void SetUp() override {
+    ASSERT_TRUE(registry.createHub(3));
+    ASSERT_EQ(store.load(StorageSource::CurrentInstallation), Read::Ok);
+    role.mutable_relay()->set_port_count(4);
+  }
+
+  // Provision matching peers, with the terminal's saved output target.
+  void enroll(uint8_t outputs, bool lost = false) {
+    Entry entry{};
+    entry.device = radio.mac;
+    entry.hub = controller.mac;
+    entry.channel = 3;
+    entry.capabilities = kActuator;
+    entry.credentials.network = registry.identity().network;
+    entry.credentials.member.id[0] = 2;
+    size_t size;
+    ASSERT_EQ(roo_pb::Serialize(role, entry.descriptor.data(), 64, size),
+              roo_pb::Status::kOk);
+    entry.descriptor_size = size;
+    ASSERT_TRUE(registry.install(entry, false));
+    ASSERT_TRUE(store.install(entry));
+    Journal saved = store.journal();
+    saved.outputs = outputs;
+    saved.lost = lost;
+    ASSERT_TRUE(store.save(entry.credentials.member.id, saved));
+    ASSERT_TRUE(hub.begin());
+  }
+
+  // Deliver one frame on the receiver's current channel.
+  void deliver(TestLink& receiver) {
+    ASSERT_EQ(bus.size(), 1u);
+    const Air frame = bus.front();
+    bus.pop_front();
+    ASSERT_EQ(receiver.channel, frame.channel);
+    receiver.received(receiver.now(), roo_time::WallTime::Unset(), frame.source,
+                      frame.dest, frame.channel, frame.packet);
+  }
+
+  testing::MemoryBlobs hub_storage;
+  testing::MemoryBlobs device_storage;
+  Registry registry{hub_storage};
+  PairingStore store{device_storage};
+  std::deque<Air> bus;
+  TestLink controller{1, bus};
+  TestLink radio{2, bus};
+  Events events;
+  Hardware hardware;
+  Descriptor role;
+  HubStation hub{registry, controller, events};
+  TerminalStation device{store, radio, hardware,
+                         TerminalOptions{kDefaultCheckInterval, true}};
+};
+
+// Verifies one checked State reaches the hub without a read, even when the
+// restored target is zero. A reboot preserves the last acknowledged command.
+TEST_F(ActuatorBoot, RestoredRelay) {
+  enroll(0);
+  ASSERT_TRUE(device.begin(role, kActuator));
+  EXPECT_EQ(hardware.applications, 1u);
+  EXPECT_TRUE(bus.empty());
+  radio.advance(At(10));
+  deliver(controller);
+  EXPECT_EQ(hub.lastOutputs(radio.mac), 0u);
+  deliver(radio);
+  ASSERT_EQ(device.endpoint()->status(), RadioStatus::Recognized);
+  EXPECT_EQ(radio.due, At(10) + kDefaultCheckInterval);
+
+  Command write;
+  write.mutable_relay()->set_mask(15);
+  write.mutable_relay()->set_outputs(10);
+  const CommandId id = hub.command(radio.mac, write);
+  ASSERT_TRUE(id.valid());
+  deliver(radio);
+  ASSERT_EQ(bus.size(), 1u);
+  bus.clear();  // Lose the command reply and power-cycle just the relay.
+  hardware.outputs = 0;
+  ASSERT_EQ(store.load(StorageSource::CurrentInstallation), Read::Ok);
+  ASSERT_TRUE(device.begin(role, kActuator));
+  EXPECT_EQ(hardware.outputs, 10u);
+  radio.advance(At(20));
+  deliver(controller);
+  EXPECT_EQ(events.samples, 2);
+  EXPECT_EQ(hub.lastOutputs(radio.mac), 10u);
+  EXPECT_FALSE(hub.endpoint(radio.mac)->hasPendingCommands());
+  deliver(radio);
+  EXPECT_EQ(radio.due, At(20) + kDefaultCheckInterval);
+  EXPECT_TRUE(bus.empty());
+}
+
+// Verifies a failed application or incompatible hardware cannot announce
+// the stored target. Unpaired startup remains silent too.
+TEST_F(ActuatorBoot, NoRestoredOutputs) {
+  ASSERT_TRUE(device.begin());
+  EXPECT_EQ(radio.due, roo_time::Uptime::Max());
+  enroll(5);
+  Descriptor mismatch;
+  mismatch.mutable_relay()->set_port_count(1);
+  ASSERT_TRUE(device.begin(mismatch, kActuator));
+  EXPECT_EQ(hardware.applications, 0u);
+  EXPECT_EQ(radio.due, roo_time::Uptime::Max());
+  hardware.working = false;
+  EXPECT_FALSE(device.begin());
+  EXPECT_EQ(hardware.applications, 1u);
+  EXPECT_EQ(radio.due, roo_time::Uptime::Max());
+  EXPECT_TRUE(bus.empty());
+}
+
+// Verifies a persisted revocation blocks both output restoration and traffic.
+TEST_F(ActuatorBoot, Revoked) {
+  enroll(1, true);
+  ASSERT_TRUE(device.begin());
+  EXPECT_EQ(hardware.applications, 0u);
+  EXPECT_EQ(radio.due, roo_time::Uptime::Max());
+  EXPECT_TRUE(bus.empty());
+}
+
+// Verifies an offline hub does not block a smart plug's restoration or
+// trigger retransmission of an unconfirmed startup snapshot.
+TEST_F(ActuatorBoot, OfflineStartup) {
+  role.mutable_smart_plug();
+  enroll(1);
+  ASSERT_TRUE(device.begin());
+  radio.advance(At(0));
+  ASSERT_EQ(bus.size(), 1u);
+  Header header{};
+  ASSERT_TRUE(Inspect(registry.identity().network, bus.front().packet, header));
+  EXPECT_EQ(header.kind, Kind::State);
+  EXPECT_TRUE(header.check);
+  bus.clear();
+  radio.advance(At(160));
+  radio.advance(At(340));
+  radio.advance(At(550));
+  EXPECT_TRUE(bus.empty());
+  EXPECT_EQ(hardware.outputs, 1u);
+  EXPECT_EQ(device.endpoint()->status(), RadioStatus::Unconfirmed);
+  EXPECT_EQ(radio.due, At(0) + kDefaultCheckInterval);
+}
+
+// Verifies an earlier local change replaces the startup snapshot.
+TEST_F(ActuatorBoot, LocalChangeBeforeTimer) {
+  role.mutable_smart_plug();
+  enroll(0);
+  ASSERT_TRUE(device.begin());
+  ASSERT_TRUE(device.setLocalOutputs(1));
+  radio.advance(At(1));
+  deliver(controller);
+  EXPECT_EQ(hub.lastOutputs(radio.mac), 1u);
+  deliver(radio);
+  EXPECT_EQ(device.endpoint()->status(), RadioStatus::Recognized);
+  EXPECT_TRUE(bus.empty());
+  EXPECT_EQ(radio.due, At(0) + kDefaultCheckInterval);
+}
+
+// Verifies scanning defers a custom actuator's report to its saved channel.
+TEST_F(ActuatorBoot, WaitForEnrolledChannel) {
+  role.mutable_custom()->set_type(1024);
+  role.mutable_custom()->set_port_count(2);
+  enroll(3);
+  ASSERT_TRUE(device.begin());
+  ASSERT_TRUE(device.openPairing(role, "000042", 6, kActuator));
+  bus.clear();
+  radio.advance(At(1));
+  EXPECT_TRUE(bus.empty());
+  device.cancel();
+  radio.advance(At(2));
+  deliver(controller);
+  EXPECT_EQ(hub.lastOutputs(radio.mac), 3u);
+  deliver(radio);
+  EXPECT_EQ(radio.due, At(2) + kDefaultCheckInterval);
+}
+
 // Verifies removing another device preserves an outstanding relay command,
 // its alarm and the active admission window.
 TEST(Station, RemoveOnePeer) {

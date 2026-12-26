@@ -835,7 +835,7 @@ Finish applying a committed target before publishing it. On commit failure, stop
 
 | After a power outage with intact [durable records](#sequence-reservations-and-hard-resets) | Required behavior |
 | --- | --- |
-| Relay terminal restarts | Restore the last committed output bits and `ack_id`. Reapply the target locally before accepting Commands or publishing State, even when the hub is offline. |
+| Relay terminal restarts | Restore the last committed output bits and `ack_id`. Reapply the target locally before accepting Commands or publishing State, even when the hub is offline. On success, publish one snapshot on the enrolled channel with a fresh ID. A State already sent in response to a Command or local change satisfies this startup report. |
 | Hub restarts | Abandon pending Commands and resume above the reserved sequence range. Treat restored snapshots as last known observations. With ordinary IDs available the hub can immediately issue a masked set or clear without polling any terminal first. |
 
 For example, the hub last saw both ports OFF. While the hub is down, a local switch turns port 2 ON. After restart the hub sends `mask = 01`, `outputs = 01` in binary to turn port 1 ON. The terminal merges that change into `10` and reports `11`. Port 2 stays ON.

@@ -28,7 +28,7 @@ class DeviceEvents {
   /// Supplies available meter readings before the endpoint sets the switch.
   virtual void plugMeasurements(roo::comms::SmartPlugState&) {}
 
-  /// Supplies available measurements before replying to a custom device read.
+  /// Supplies measurements for a custom device report, including startup.
   virtual void customMeasurements(roo::comms::CustomState&) {}
 
   /// Receives authenticated UTC, local monotonic receipt time and the time

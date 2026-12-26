@@ -70,10 +70,11 @@ TEST_F(Sensor, PoweredActuator) {
   ASSERT_EQ(device.state(), DeviceState::Ready);
   EXPECT_EQ(indicators.ready, 1);
   EXPECT_EQ(hardware.outputs, 0u);
+  EXPECT_EQ(hardware.samples, 1);  // Startup even with routine checks disabled.
   EXPECT_FALSE(device.sleepFor(roo_time::Seconds(1)));
   ASSERT_TRUE(device.setLocalOutputs(2));
   EXPECT_EQ(hardware.outputs, 2u);
-  EXPECT_EQ(hardware.samples, 1);
+  EXPECT_EQ(hardware.samples, 2);
   PairingStore copy(storage);
   ASSERT_EQ(copy.load(StorageSource::CurrentInstallation), Read::Ok);
   EXPECT_EQ(copy.journal().outputs, 2u);

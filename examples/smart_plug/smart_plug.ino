@@ -7,6 +7,7 @@ namespace {
 
 using namespace roo_comms;
 constexpr int kIndicator = 2;
+constexpr auto kReportInterval = roo_time::Seconds(60);
 roo_scheduler::SchedulingService scheduler;
 radio::PreferenceBlobs primary("plug");
 radio::PreferenceBlobs backup("plug-b");
@@ -39,7 +40,7 @@ PairableDevice device(scheduler, 4, memory, nullptr, &records);
 void Report() {
   if (device.state() != DeviceState::Ready) return;
   device.publishState({}, [](ReportResult) {});
-  report.scheduleAfter(roo_time::Seconds(60));
+  report.scheduleAfter(kReportInterval);
 }
 
 void ReadConsole() {
@@ -69,8 +70,14 @@ void setup() {
   options.events = &events;
   device.begin(
       role,
-      [](DeviceState state) {
-        if (state == DeviceState::Ready) report.scheduleNow();
+      [startup = true](DeviceState state) mutable {
+        // Restoration already sends a snapshot. Report immediately after
+        // pairing.
+        if (state == DeviceState::Ready) {
+          report.scheduleAfter(startup ? kReportInterval
+                                       : roo_time::Duration());
+        }
+        startup = false;
         if (state == DeviceState::Unpaired ||
             state == DeviceState::Incompatible || state == DeviceState::Error) {
           events.apply(0);
