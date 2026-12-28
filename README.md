@@ -208,6 +208,8 @@ The [December 15 v1 bench](docs/validation/secure_radio/v1/README.md) records 1,
 
 ## Host emulation
 
+Bazel supplies OpenSSL headers and libcrypto through `@openssl//:crypto`. Host builds and downstream emulators need no system OpenSSL development package.
+
 Host builds use the roo_testing Arduino ESP32 profile. The host build also compiles the hardware bench sketch. Actual RF, deep sleep and power measurements require boards. With Bazelisk 1.21
 or newer, a plain command defaults to that profile and prints a notice.
 

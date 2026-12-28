@@ -10,13 +10,13 @@ cc_library(
         ],
         exclude = ["test/**"],
     ),
-    linkopts = ["-lcrypto"],
     includes = [
         "src",
     ],
     visibility = ["//visibility:public"],
     deps = [
         "@mbedtls",
+        "@openssl//:crypto",
         "@roo_pb",
         "@roo_prefs",
         "@roo_blink",
