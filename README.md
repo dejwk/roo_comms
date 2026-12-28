@@ -222,9 +222,12 @@ Follow their canonical-source headers when refreshing them.
 
 ## Protocol buffers
 
-Messages use `roo_pb` 1.0.0 and require C++17 and `roo_io` 2.5.0 or newer.
-Hub adapters use the `roo_pb` descriptor API from `roo_transceivers` 1.4.0.
-Use the current sibling checkouts of `roo_pb`, `roo_collections`, `roo_transceivers` and `roo_prefs` while the required updates are unreleased. The sleeping example uses `roo_prefs::RetainedPref`.
+Messages require C++17 and `roo_io` 2.5.0 or newer. Hub adapters use the
+descriptor API from `roo_transceivers` 1.4.0. The generated messages need
+`roo_pb` unknown-field support and the examples use `roo_prefs::RetainedPref`.
+Standalone Bazel builds pin compatible revisions of `roo_pb`, `roo_collections`
+and `roo_prefs` in `MODULE.bazel`. Downstream Bazel workspaces must select
+compatible revisions in their own root module until those APIs are released.
 
 The generated `src/comms.pb.h` is checked in for Arduino and PlatformIO builds.
 Regenerate it from any working directory with:

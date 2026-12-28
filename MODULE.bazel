@@ -18,3 +18,24 @@ bazel_dep(name = "roo_transceivers", version = "1.4.0")
 
 bazel_dep(name = "mbedtls", version = "3.6.8.bcr.1")
 bazel_dep(name = "openssl", version = "3.5.10.bcr.2")
+
+# Standalone builds need APIs newer than the published roo releases.
+# Remove these root-only pins once the corresponding releases are available.
+archive_override(
+    module_name = "roo_collections",
+    integrity = "sha256-5Z6PYf3ubGboHbbYz9XduIA6WikjID8pyZ7hq5gwlDg=",
+    strip_prefix = "roo_collections-6aa94ad08800f198394c6e9fb9207bf72c6d8626",
+    urls = ["https://github.com/dejwk/roo_collections/archive/6aa94ad08800f198394c6e9fb9207bf72c6d8626.zip"],
+)
+archive_override(
+    module_name = "roo_pb",
+    integrity = "sha256-YbEy1Ggq83lqiDwAgTRqiTtajN3tjH4iVFXSEcd/ih8=",
+    strip_prefix = "roo_pb-3d5850cf4935ca65c9d20d483500a77027f4cbf1",
+    urls = ["https://github.com/dejwk/roo_pb/archive/3d5850cf4935ca65c9d20d483500a77027f4cbf1.zip"],
+)
+archive_override(
+    module_name = "roo_prefs",
+    integrity = "sha256-y8S/CcqXL/7ZyxdVHCrE6nKhyyu3otSso0KSeqy/Pe0=",
+    strip_prefix = "roo_prefs-ec8d405c1f67b0d2032577df63e52b4204dc86e7",
+    urls = ["https://github.com/dejwk/roo_prefs/archive/ec8d405c1f67b0d2032577df63e52b4204dc86e7.zip"],
+)
