@@ -1,7 +1,6 @@
 #include "roo_comms/internal/crypto.h"
 
 #include <algorithm>
-#include <cstring>
 #if defined(ESP_PLATFORM) && !defined(ROO_TESTING)
 #include <mbedtls/build_info.h>
 #include <sodium.h>

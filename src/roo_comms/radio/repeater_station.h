@@ -1,5 +1,7 @@
 #pragma once
 
+#include <memory>
+
 #include "roo_comms/internal/forwarding_queue.h"
 #include "roo_time.h"
 #include "terminal_station.h"

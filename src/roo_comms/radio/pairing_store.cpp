@@ -1,6 +1,7 @@
 #include "pairing_store.h"
 
 #include <cstring>
+#include <vector>
 
 #include "roo_comms/internal/storage_internal.h"
 

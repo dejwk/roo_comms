@@ -1,6 +1,7 @@
 #include "roo_comms/internal/device_key.h"
 
 #include <algorithm>
+#include <vector>
 
 namespace roo_comms {
 namespace radio {

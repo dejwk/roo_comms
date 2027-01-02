@@ -1,7 +1,6 @@
 #include "roo_comms/internal/enrollment.h"
 
 #include <algorithm>
-#include <cstring>
 
 namespace roo_comms {
 namespace radio {

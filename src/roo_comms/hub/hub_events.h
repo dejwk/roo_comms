@@ -1,5 +1,7 @@
 #pragma once
 
+#include <array>
+
 #include "roo_comms/config.h"
 #include "roo_comms/messages.h"
 #include "roo_time.h"
